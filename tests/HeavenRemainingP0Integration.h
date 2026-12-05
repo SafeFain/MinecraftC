@@ -18,8 +18,9 @@ namespace HeavenRemainingP0 {
 inline void check(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
 template<class F> void rejects(F f,const char* why){bool failed=false;try{f();}catch(const std::exception&){failed=true;}check(failed,why);}
 inline void write(const std::filesystem::path& path,const std::string& body){std::filesystem::create_directories(path.parent_path());std::ofstream(path,std::ios::binary)<<body;}
-inline auto snapshot(const std::filesystem::path& root){
-    std::map<std::string,std::pair<std::string,std::filesystem::file_time_type>> result;
+using SaveSnapshot = std::map<std::string, std::pair<std::string, std::filesystem::file_time_type>>;
+inline SaveSnapshot snapshot(const std::filesystem::path& root){
+    SaveSnapshot result;
     for(const auto& f:std::filesystem::recursive_directory_iterator(root)){
         const auto key=f.path().lexically_relative(root).generic_string();
         if(f.is_directory())result[key+"/"]={"",f.last_write_time()};
@@ -30,7 +31,7 @@ inline auto snapshot(const std::filesystem::path& root){
 // directory timestamps when the first snapshot runs. Writes caused by the
 // refusal under test are still detected because the baseline is only taken
 // after two consecutive snapshots agree.
-inline auto quiescentSnapshot(const std::filesystem::path& root){
+inline SaveSnapshot quiescentSnapshot(const std::filesystem::path& root){
     auto result=snapshot(root);
     for(int attempt=0;attempt<20;++attempt){
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -38,7 +39,19 @@ inline auto quiescentSnapshot(const std::filesystem::path& root){
         if(next==result)return next;
         result=std::move(next);
     }
-    return result;
+    throw std::runtime_error("Save fixture did not settle before the refusal check: " + root.string());
+}
+inline void checkSnapshot(const std::filesystem::path& root, const SaveSnapshot& before, const char* why) {
+    const auto after = snapshot(root);
+    const std::string context = std::string(why) + ": ";
+    for (const auto& [key, expected] : before) {
+        const auto found = after.find(key);
+        if (found == after.end()) throw std::runtime_error(context + "removed " + key);
+        if (found->second.first != expected.first) throw std::runtime_error(context + "changed contents of " + key);
+        if (found->second.second != expected.second) throw std::runtime_error(context + "changed last-write time of " + key);
+    }
+    for (const auto& [key, entry] : after)
+        if (!before.contains(key)) throw std::runtime_error(context + "added " + key);
 }
 inline void solid(World& world,int x,int y,int z,BlockId id){
     auto* c=world.getChunk(HeavenPolicy::floorDiv(x,16),HeavenPolicy::floorDiv(z,16));
@@ -151,7 +164,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         auto requirements=Plugins::mutableContentState().requirements;Plugins::mutableContentState().requirements.clear();WorldMetadata old;old.generationVersion=20;old.displayName="Old set";SaveStore(root/"saves/old-set").saveMetadata(old);Plugins::mutableContentState().requirements=requirements;
         const auto before=quiescentSnapshot(root/"saves");
         rejects([&]{SaveStore(root/"saves/old-set").loadMetadata();},"old plugin set accepted");
-        check(snapshot(root/"saves")==before,"old-set refusal wrote files");
+        checkSnapshot(root/"saves",before,"old-set refusal wrote files");
         actionEquivalence(root);plugins.shutdown();
     }
     {
@@ -171,12 +184,12 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         for(auto item:creativeInventoryItems())check(!Plugins::heavenItemSlot(item),"creative catalog leaked Heaven");
         for(const auto& recipe:craftingRecipes()){check(!Plugins::heavenItemSlot(recipe.output.id),"Heaven recipe output leaked");for(auto item:recipe.ingredients)check(!Plugins::heavenItemSlot(item),"Heaven recipe ingredient leaked");}
         check(!findSmeltingRecipe(ItemId::CLOUDBERRY),"Heaven smelting leaked");
-        const auto before=snapshot(root/"saves");ScenarioSession session(root/"saves");
+        const auto before=quiescentSnapshot(root/"saves");ScenarioSession session(root/"saves");
         rejects([&]{session.startWorld("enabled",false,0);},"disabled provider world opened");
-        check(snapshot(root/"saves")==before,"refused session load wrote world/profile files");
+        checkSnapshot(root/"saves",before,"refused session load wrote world/profile files");
         const auto listed=WorldCatalog(root/"saves").list();check(listed.size()==2&&!listed[0].compatible&&!listed[1].compatible,"incompatible worlds disappeared from inspection");
         rejects([&]{Lan::ProfileStore(root/"saves/enabled/players").load({std::string(32,'a'),std::string(32,'b'),"P0"});},"disabled profile content loaded");
-        check(snapshot(root/"saves")==before,"profile refusal wrote files");
+        checkSnapshot(root/"saves",before,"profile refusal wrote files");
         const auto id=session.createWorld("Disabled",13,GameMode::Survival,Difficulty::Normal,true,WorldType::Superflat);
         const auto nativeOnly=[](const auto& dimensions){return dimensions.count(0)&&dimensions.count(2)&&!dimensions.count(1);};
         check(nativeOnly(SaveStore(root/"saves"/id).loadMetadata().generation),"disabled-provider save lost native dimensions or retained Heaven");
@@ -197,13 +210,13 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
     write(root/"plugins.json","{}");
     {
         Plugins::PluginManager plugins({assets,root});plugins.initialize();
-        const auto before=snapshot(root/"saves");
+        const auto before=quiescentSnapshot(root/"saves");
         rejects([&]{SaveStore(root/"saves/disabled").loadMetadata();},"off-world accepted after enabling provider");
         const auto requirements=Plugins::mutableContentState().requirements;Plugins::mutableContentState().requirements[0].second+="-changed";
         rejects([&]{SaveStore(root/"saves/enabled").loadMetadata();},"changed package fingerprint accepted");Plugins::mutableContentState().requirements=requirements;
         auto& revision=Plugins::mutableContentState().extensions.dimensions.at(1).revision;const auto original=revision;revision="changed";
         rejects([&]{SaveStore(root/"saves/enabled").loadMetadata();},"changed dimension revision accepted");revision=original;
-        check(snapshot(root/"saves")==before,"compatibility refusals wrote files");
+        checkSnapshot(root/"saves",before,"compatibility refusals wrote files");
         size_t index=0;for(size_t i=0;i<plugins.plugins().size();++i)if(plugins.plugins()[i].manifest.id=="official_heaven")index=i;
         plugins.setEnabled(index,false);check(Plugins::validDimension(1),"settings hot-unloaded active content");plugins.shutdown();
     }
