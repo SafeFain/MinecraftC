@@ -106,6 +106,8 @@ class ContentPackageTests(unittest.TestCase):
         package.stage(data_source, data)
         package.stage(native_source, builtin, builtin=True)
         self.assertTrue((data / "item_groups/stone.json").is_file())
+        self.assertTrue((data / "recipes/tonic.json").is_file())
+        self.assertTrue((data / "recipes/upgrade_pickaxe.json").is_file())
         subprocess.run([sys.executable, str(REPO / "tools/content_package.py"), "build",
                         str(native_source), "--output", str(native)], check=True)
         subprocess.run([OPTIONS.plugin_tests, "--recipe-tests", str(data),

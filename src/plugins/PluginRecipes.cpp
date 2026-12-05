@@ -1,12 +1,20 @@
 #include "plugins/PluginManager.h"
 #include "plugins/ContentMutation.h"
 #include "plugins/ContentQueries.h"
+#include "game/EnchantingRules.h"
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
+#include <span>
 
 namespace Plugins {
 namespace {
+constexpr uint32_t BREWING = MC_RECIPE_FURNACE + 1;
+constexpr uint32_t SMITHING = BREWING + 1;
+constexpr std::array BREWING_ROLES{"bottle", "reagent"};
+constexpr std::array SMITHING_ROLES{"template", "base", "addition"};
+
 void require(bool condition, const std::string& message) {
     if (!condition) throw std::runtime_error(message);
 }
@@ -27,6 +35,56 @@ ItemId recipeItem(const std::string& key, const std::string& field) {
     } catch (const std::exception& error) {
         throw std::runtime_error(field + " (" + key + "): " + error.what());
     }
+}
+std::vector<ItemId> ingredientItems(const ContentState& state, const std::string& entry,
+                                    const std::string& field) {
+    if (entry.front() != '#') return {recipeItem(entry, field)};
+    const auto group = state.itemGroups.find(entry.substr(1));
+    require(group != state.itemGroups.end(), field + ": Unknown item group " + entry);
+    return group->second;
+}
+
+std::vector<std::string> stableKeys(const std::vector<ItemId>& items) {
+    std::vector<std::string> keys;
+    for (const auto item : items) keys.push_back(itemKey(item));
+    std::sort(keys.begin(), keys.end());
+    return keys;
+}
+
+bool upgradeEquipment(const ItemProperties& properties) {
+    return properties.maxStack == 1 && properties.maxDurability > 0 &&
+        (properties.kind == ItemKind::Tool || properties.kind == ItemKind::Weapon ||
+         properties.kind == ItemKind::Armor);
+}
+
+void validateWorkstation(const WorkstationRecipe& recipe) {
+    const auto& output = getItemProps(recipe.output.id);
+    if (recipe.brewing) {
+        require(recipe.output.count == 1 && output.maxStack == 1,
+                "result: Brewing requires one item with stack limit one");
+        for (auto item : recipe.ingredients[0])
+            require(getItemProps(item).maxStack == 1,
+                    "ingredients/bottle (" + itemKey(item) + "): Expected stack limit one");
+    } else if (recipe.preserveBase) {
+        require(recipe.output.count == 1 && upgradeEquipment(output),
+                "result: preserve_base requires one unstackable piece of durable equipment");
+        for (auto item : recipe.ingredients[1]) {
+            const auto& base = getItemProps(item);
+            require(upgradeEquipment(base) && base.kind == output.kind && base.tool == output.tool &&
+                    (base.kind != ItemKind::Armor ||
+                     EnchantingRules::armorSlot(item) == EnchantingRules::armorSlot(recipe.output.id)) &&
+                    output.maxDurability >= base.maxDurability,
+                    "ingredients/base (" + itemKey(item) +
+                    "): preserve_base requires compatible equipment and sufficient result durability");
+        }
+    }
+}
+
+void requireFields(const Json& json, std::initializer_list<std::string_view> fields) {
+    require(json.type == Json::Type::Object, json.source + ": Expected recipe object");
+    for (const auto& [key, value] : json.object)
+        require(std::find(fields.begin(), fields.end(), key) != fields.end(),
+                value.source + ": Unexpected field " + key);
 }
 }
 
@@ -95,10 +153,44 @@ void PluginManager::recipeV1(MC_PluginContext& ctx, const MC_RecipeDefinitionV1&
         hasIngredient = true;
     }
     require(hasIngredient, "A recipe needs at least one ingredient");
+    queueRecipe(ctx, key, std::move(recipe));
+}
+
+void PluginManager::queueRecipe(MC_PluginContext& ctx, const std::string& key,
+                                MC_PluginContext::PendingRecipe recipe) {
     const auto& state = content();
     require(!state.crafting.count(key) && !state.smelting.count(key) &&
+            !state.craftingV1.count(key) && !state.smeltingV1.count(key) &&
+            !state.workstationRecipes.count(key) &&
             ctx.pendingRecipes.emplace(key, std::move(recipe)).second, "Duplicate recipe: " + key);
     m_definitionSources.try_emplace({"recipes", key}, m_info[ctx.index].manifest.id + " / C SDK");
+}
+
+void PluginManager::brewingRecipe(MC_PluginContext& ctx, const MC_BrewingRecipeV2& definition) {
+    require(definition.size >= sizeof(definition) && definition.key && definition.bottle &&
+            definition.reagent && definition.output, "Invalid brewing recipe descriptor");
+    const std::string key = definition.key;
+    owned(ctx, key);
+    reference(ctx, definition.output);
+    for (const auto* input : {definition.bottle, definition.reagent})
+        reference(ctx, input[0] == '#' ? input + 1 : input);
+    queueRecipe(ctx, key, {{definition.bottle, definition.reagent}, definition.output,
+                          BREWING, 1, 0, 0, 0, 0, 0});
+}
+
+void PluginManager::smithingRecipe(MC_PluginContext& ctx, const MC_SmithingRecipeV2& definition) {
+    require(definition.size >= sizeof(definition) && definition.key && definition.template_item &&
+            definition.base && definition.addition && definition.output &&
+            definition.count >= 1 && definition.count <= 64 && definition.preserve_base <= 1,
+            "Invalid smithing recipe descriptor");
+    const std::string key = definition.key;
+    owned(ctx, key);
+    reference(ctx, definition.output);
+    for (const auto* input : {definition.template_item, definition.base, definition.addition})
+        reference(ctx, input[0] == '#' ? input + 1 : input);
+    queueRecipe(ctx, key, {{definition.template_item, definition.base, definition.addition},
+                          definition.output, SMITHING, definition.count, 0, 0, 0, 0, 0,
+                          definition.preserve_base != 0});
 }
 
 void PluginManager::loadRecipeData(MC_PluginContext& ctx, const Json& data) {
@@ -136,6 +228,28 @@ void PluginManager::loadRecipeData(MC_PluginContext& ctx, const Json& data) {
         const auto output = result.at("item").text();
         definition.output = output.c_str();
         definition.count = number(result, "count", 1);
+
+        if (type == "brewing" || type == "smithing") {
+            const auto& ingredients = json.at("ingredients");
+            requireFields(result, {"item", "count"});
+            if (type == "brewing") {
+                requireFields(json, {"key", "type", "ingredients", "result"});
+                requireFields(ingredients, {"bottle", "reagent"});
+                require(definition.count == 1, result.source + ": Brewing result count must be one");
+                const auto bottle = ingredients.at("bottle").text(), reagent = ingredients.at("reagent").text();
+                brewingRecipe(ctx, {sizeof(MC_BrewingRecipeV2), key.c_str(), bottle.c_str(),
+                                    reagent.c_str(), output.c_str()});
+            } else {
+                requireFields(json, {"key", "type", "ingredients", "result", "preserve_base"});
+                requireFields(ingredients, {"template", "base", "addition"});
+                const auto pattern = ingredients.at("template").text(), base = ingredients.at("base").text(),
+                           addition = ingredients.at("addition").text();
+                smithingRecipe(ctx, {sizeof(MC_SmithingRecipeV2), key.c_str(), pattern.c_str(), base.c_str(),
+                                     addition.c_str(), output.c_str(), definition.count,
+                                     json.flag("preserve_base", false) ? 1u : 0u});
+            }
+            continue;
+        }
 
         if (type == "shaped") definition.kind = MC_RECIPE_SHAPED;
         else if (type == "shapeless") definition.kind = MC_RECIPE_SHAPELESS;
@@ -182,10 +296,7 @@ void PluginManager::resolveRecipes(MC_PluginContext& ctx) {
                 ids.push_back(recipeItem(members[i], "items/" + std::to_string(i)));
             std::sort(ids.begin(), ids.end());
             require(std::adjacent_find(ids.begin(), ids.end()) == ids.end(), "Duplicate item group member");
-            std::vector<std::string> stableKeys;
-            for (auto id : ids) stableKeys.push_back(itemKey(id));
-            std::sort(stableKeys.begin(), stableKeys.end());
-            state.networkDescription["item-group/" + key] = nlohmann::json(stableKeys).dump();
+            state.networkDescription["item-group/" + key] = nlohmann::json(stableKeys(ids)).dump();
             state.itemGroups.emplace(key, std::move(ids));
         });
     }
@@ -194,6 +305,22 @@ void PluginManager::resolveRecipes(MC_PluginContext& ctx) {
             const ItemStack output{recipeItem(recipe.output, "result/item"), static_cast<uint8_t>(recipe.count)};
             require(output.count <= getItemProps(output.id).maxStack, "result/count exceeds stack limit");
             const auto result = nlohmann::json::array({itemKey(output.id), output.count});
+            if (recipe.kind == BREWING || recipe.kind == SMITHING) {
+                WorkstationRecipe workstation{{}, output, recipe.kind == BREWING, recipe.preserveBase};
+                const std::span<const char* const> roles = workstation.brewing
+                    ? std::span<const char* const>(BREWING_ROLES) : std::span<const char* const>(SMITHING_ROLES);
+                auto ingredients = nlohmann::json::array();
+                for (size_t i = 0; i < roles.size(); ++i) {
+                    workstation.ingredients[i] = ingredientItems(state, recipe.ingredients[i],
+                                                                 std::string("ingredients/") + roles[i]);
+                    ingredients.push_back(stableKeys(workstation.ingredients[i]));
+                }
+                validateWorkstation(workstation);
+                state.networkDescription[(workstation.brewing ? "brewing-v2/" : "smithing-v2/") + key] =
+                    nlohmann::json::array({ingredients, result, workstation.preserveBase}).dump();
+                state.workstationRecipes.emplace(key, std::move(workstation));
+                return;
+            }
             if (recipe.kind == MC_RECIPE_FURNACE) {
                 const auto input = recipeItem(recipe.ingredients[0], "ingredients/0");
                 state.smeltingV1.emplace(key, SmeltingRecipe{input, output, static_cast<uint16_t>(recipe.cookTicks),
@@ -210,9 +337,7 @@ void PluginManager::resolveRecipes(MC_PluginContext& ctx) {
                 if (entry.empty()) {
                     ingredients.push_back(nullptr);
                 } else if (entry.front() == '#') {
-                    const auto group = state.itemGroups.find(entry.substr(1));
-                    require(group != state.itemGroups.end(), "ingredients/" + std::to_string(i) + ": Unknown item group " + entry);
-                    (*choices)[i] = group->second;
+                    (*choices)[i] = ingredientItems(state, entry, "ingredients/" + std::to_string(i));
                     ingredients.push_back(entry);
                 } else {
                     const auto item = recipeItem(entry, "ingredients/" + std::to_string(i));
@@ -235,5 +360,18 @@ void PluginManager::resolveRecipes(MC_PluginContext& ctx) {
     }
     ctx.pendingItemGroups.clear();
     ctx.pendingRecipes.clear();
+}
+
+void PluginManager::indexWorkstationRecipes() {
+    auto& state = mutableContentState();
+    for (const auto& [key, recipe] : state.workstationRecipes) {
+        auto& index = recipe.brewing ? state.brewingIndex : state.smithingIndex;
+        for (size_t slot = 0; slot < recipe.ingredients.size(); ++slot) {
+            const auto& items = recipe.ingredients[slot];
+            index.slots[slot].insert(items.begin(), items.end());
+        }
+        for (auto item : recipe.ingredients[recipe.brewing ? 0 : 1])
+            index.byPrimary[item].push_back(key);
+    }
 }
 } // namespace Plugins

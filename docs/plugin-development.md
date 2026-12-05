@@ -141,7 +141,7 @@ Check returned table/descriptor sizes before accessing optional fields.
 | Environment, presentation | 1, 2 | [Presentation](plugin-capabilities.md#environment-and-presentation), [V2](plugins.md#registered-localization-travel-and-presentation) |
 | Localization, material sequences | 1 | [Registered resources](plugins.md#registered-localization-travel-and-presentation) |
 | Multiplayer | 1 | [Actor-aware host API](plugins.md#lan-multiplayer-and-abi-1-extension) |
-| Recipes | 1 | [Item groups and typed recipes](plugins.md#item-groups-and-typed-recipes) |
+| Recipes | 1, 2 | [Item groups and typed recipes](plugins.md#item-groups-and-typed-recipes), [brewing and smithing](plugins.md#brewing-and-smithing) |
 
 Some newer tables have no dedicated C++ helper. Use `Host::extension(name, version)`
 and the exact SDK table type. Dimension handles, entity instance IDs and dynamic

@@ -23,6 +23,7 @@ struct MC_PluginContext {
         std::array<std::string, MC_MAX_RECIPE_INGREDIENTS> ingredients;
         std::string output;
         uint32_t kind, count, width, height, mirror, cookTicks, experienceMilli;
+        bool preserveBase = false;
     };
     std::map<std::string, std::vector<std::string>> pendingItemGroups;
     std::map<std::string, PendingRecipe> pendingRecipes;
@@ -105,6 +106,8 @@ public:
     int32_t recipe(MC_PluginContext&,const MC_Recipe&);
     void itemGroup(MC_PluginContext&,const MC_ItemGroupV1&);
     void recipeV1(MC_PluginContext&,const MC_RecipeDefinitionV1&);
+    void brewingRecipe(MC_PluginContext&, const MC_BrewingRecipeV2&);
+    void smithingRecipe(MC_PluginContext&, const MC_SmithingRecipeV2&);
     int32_t subscribe(MC_PluginContext&,uint32_t,int32_t,MC_EventCallback,void*);
     int32_t addCommand(MC_PluginContext&,const char*,MC_EventCallback,void*,uint32_t flags=0);
     int32_t enqueue(MC_PluginContext&,std::function<bool()>);
@@ -214,6 +217,8 @@ private:
     void loadData(MC_PluginContext&,const Json&);
     void loadRecipeData(MC_PluginContext&,const Json&);
     void resolveRecipes(MC_PluginContext&);
+    void queueRecipe(MC_PluginContext&, const std::string& key, MC_PluginContext::PendingRecipe);
+    void indexWorkstationRecipes();
     std::vector<PackageDefinition> readPackage(MC_PluginContext&);
     void loadPackage(MC_PluginContext&,const std::vector<PackageDefinition>&,bool primary);
     void loadRenderData(MC_PluginContext&,const Json&);

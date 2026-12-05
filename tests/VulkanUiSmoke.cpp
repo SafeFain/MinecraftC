@@ -37,6 +37,7 @@
 #include "ui/TouchControls.h"
 #include "world/BlockEntity.h"
 #include "game/NetherProgression.h"
+#include <algorithm>
 #include <iostream>
 #include <functional>
 #include <chrono>
@@ -60,6 +61,36 @@ struct Access final : IContainerAccess,ITradeAccess {
     const Entity* tradeEntity(uint64_t) const override { return &villager; }
     bool tradeUsable(uint64_t,const glm::dvec3&,const glm::vec3&,float) const override { return true; }
     void executeTrade(uint64_t,uint8_t,InventoryModel&) override {}
+};
+
+struct ContainerCommands final : IInventoryCommands {
+    InventoryModel& inventory;
+    BlockEntity& block;
+    InventoryTransaction transaction;
+    InventoryWindowView view;
+    uint64_t sequence = 0;
+
+    ContainerCommands(InventoryModel& model, BlockEntity& entity) : inventory(model), block(entity) {}
+    bool usesInventoryCommands() const override { return true; }
+    InventoryWindowView inventoryWindow() const override {
+        auto snapshot = view;
+        if (view.kind == InventoryWindowKind::Container) snapshot.container = block;
+        snapshot.cursor = transaction.cursor();
+        return snapshot;
+    }
+    void openInventoryWindow(InventoryWindowKind kind, glm::ivec3 position) override {
+        view.kind = kind;
+        view.position = position;
+    }
+    void submitInventoryAction(InventoryAction action) override {
+        InventoryContext context;
+        context.container = &block;
+        action.sequence = ++sequence;
+        action.revision = transaction.revision();
+        if (!transaction.apply(inventory, action, context).accepted)
+            throw std::runtime_error("Vulkan workstation gesture was rejected");
+    }
+    void closeInventoryWindow() override { view.kind = InventoryWindowKind::Closed; }
 };
 
 void verifyUiGraphicsRecovery(VulkanRenderer& renderer, UIRenderer& ui,
@@ -585,6 +616,45 @@ int main(int argc,char** argv) try {
             recipeScreen.onClose();
             if(recipeInventory.count(Plugins::resolveItem("recipe_demo:blank"))!=1)
                 throw std::runtime_error("Vulkan recipe book did not fill and craft the plugin recipe");
+
+            Access workstations;
+            ContainerCommands commands(recipeInventory, workstations.block);
+            ContainerScreen stationScreen(recipeInventory);
+            stationScreen.setInventoryCommands(&commands);
+            const UiCanvasFit stationFit(static_cast<float>(width), static_cast<float>(height), 460, 480);
+            const auto quickTake = [&](float localX, float localY) {
+                const int x = static_cast<int>(stationFit.x + localX * stationFit.scale);
+                const int y = static_cast<int>(stationFit.y + localY * stationFit.scale);
+                stationScreen.onMouseButton(MouseButton::Left, ButtonAction::Press, x, y, KeyModifier::Shift);
+                stationScreen.onMouseButton(MouseButton::Left, ButtonAction::Release, x, y, KeyModifier::Shift);
+            };
+            const auto renderStation = [&] { stationScreen.render(ui, width, height, 0, 0); };
+            auto& station = workstations.block;
+            station.type = BlockEntityType::BrewingStand;
+            station.chest[0] = {ItemId::WATER_BOTTLE, 1};
+            station.chest[3] = {ItemId::GRANITE, 1};
+            station.chest[4] = {ItemId::BLAZE_POWDER, 1};
+            for (int tick = 0; tick < BREWING_TICKS - 1; ++tick) tickBrewingStand(station);
+            stationScreen.open(workstations, {});
+            draw("plugin-brewing-active", renderStation, 2);
+            tickBrewingStand(station);
+            draw("plugin-brewing-result", renderStation, 2);
+            quickTake(122, 289);
+            if (recipeInventory.count(Plugins::resolveItem("recipe_demo:tonic")) != 1 || !station.chest[0].empty())
+                throw std::runtime_error("Vulkan brewing screen did not take the completed item");
+
+            station = {};
+            station.type = BlockEntityType::SmithingTable;
+            station.chest[0] = {ItemId::FLINT, 1};
+            station.chest[1] = {ItemId::IRON_PICKAXE, 1, 25};
+            station.chest[2] = {ItemId::DIORITE, 1};
+            station.output = smithingResult(station.chest[0], station.chest[1], station.chest[2]);
+            draw("plugin-smithing-preview", renderStation, 2);
+            quickTake(390, 339);
+            if (!station.output.empty() || !station.chest[1].empty() ||
+                std::ranges::find(recipeInventory.storage(), ItemStack{ItemId::DIAMOND_PICKAXE, 1, 25}) ==
+                    recipeInventory.storage().end())
+                throw std::runtime_error("Vulkan smithing screen did not take the upgraded item");
 
             for(const auto& info:plugins.plugins())if(info.manifest.id=="package_demo"&&!info.active)throw std::runtime_error(info.status);
             const auto block=Plugins::resolveBlock("package_demo:blue_brick");

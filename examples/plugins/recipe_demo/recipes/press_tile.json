@@ -1,0 +1,6 @@
+{
+  "key": "recipe_demo:press_tile",
+  "type": "smithing",
+  "ingredients": {"template":"minecraftc:flint","base":"recipe_demo:blank","addition":"#recipe_demo:stone"},
+  "result": {"item":"recipe_demo:tile","count":2}
+}

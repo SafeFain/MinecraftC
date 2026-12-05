@@ -250,6 +250,37 @@ should set `game_min` to the first released build that includes this extension.
 See the [data example](../examples/plugins/recipe_demo/README.md) and
 [C example](../examples/plugins/recipe_native/README.md).
 
+### Brewing and smithing
+
+The `brewing` and `smithing` recipe types use a named `ingredients` object
+and the same `key` and `result` fields as other typed recipes. Every input
+role accepts an item key or an item group. The result is a concrete item key.
+
+| Type | Ingredient roles | Result |
+|---|---|---|
+| `brewing` | `bottle`, `reagent` | One item with a stack limit of one. Every bottle candidate also has a stack limit of one. |
+| `smithing` | `template`, `base`, `addition` | A fresh stack. Set `preserve_base: true` for a one-item upgrade that copies wear, enchantments, name and repair cost. |
+
+`preserve_base` requires unstackable durable equipment of the same kind
+and tool type or armor slot. The result must support at least the maximum
+durability of every candidate base. The default is `false`.
+
+A brewing stand processes matching slots together after 400 ticks. One
+reagent and one charge of blaze-powder fuel cover the whole batch. Changing
+the reagent, losing all matching slots, or running out of fuel resets the
+timer. Replacing a bottle keeps the timer if a match remains. Output items
+use their existing gameplay behavior, including native potion effects.
+
+Built-in brewing and smithing recipes have priority. Plugin ties are
+resolved by ascending recipe key. Smithing consumes one of each input
+only when the receiving inventory destination can take the entire output.
+
+Native plugins query `minecraftc.recipes` version 2 for
+`register_brewing` and `register_smithing`. The returned table includes
+the version 1 table. Both versions and JSON definitions resolve together
+before the package commits. See the [data example](../examples/plugins/recipe_demo/README.md)
+and the [C example](../examples/plugins/recipe_native/README.md).
+
 ## Native SDK and events
 
 Include [`sdk/minecraftc/plugin.h`](../sdk/minecraftc/plugin.h) (C) or `plugin.hpp`

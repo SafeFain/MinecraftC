@@ -1,0 +1,7 @@
+{
+  "key": "recipe_demo:upgrade_pickaxe",
+  "type": "smithing",
+  "ingredients": {"template":"minecraftc:flint","base":"minecraftc:iron_pickaxe","addition":"#recipe_demo:stone"},
+  "result": {"item":"minecraftc:diamond_pickaxe"},
+  "preserve_base": true
+}

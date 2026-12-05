@@ -9,6 +9,7 @@
 #include "game/FallingAnvilState.h"
 #include "game/EnchantmentHitContext.h"
 #include "game/EnchantingRules.h"
+#include "game/NetherProgression.h"
 #include "Config.h"
 #include "core/Platform.h"
 #include "entity/EntityLogic.h"
@@ -592,7 +593,16 @@ PersistedBlockEntity readBlockEntity(Reader& reader, uint32_t version) {
     } else if(entity.value.type==BlockEntityType::BrewingStand||entity.value.type==BlockEntityType::SmithingTable) {
         const int count=entity.value.type==BlockEntityType::BrewingStand?5:3;
         for(int i=0;i<count;++i)entity.value.chest[i]=readStack(reader);
-        if(entity.value.type==BlockEntityType::BrewingStand){entity.value.input=readStack(reader);entity.value.burnRemaining=reader.read<uint16_t>();entity.value.cookProgress=reader.read<uint16_t>();entity.value.cookTotal=400;if(entity.value.burnRemaining>20||entity.value.cookProgress>=400)throw std::runtime_error("Invalid brewing progress");}
+        if (entity.value.type == BlockEntityType::BrewingStand) {
+            auto& stand = entity.value;
+            stand.input = readStack(reader);
+            stand.burnRemaining = reader.read<uint16_t>();
+            stand.cookProgress = reader.read<uint16_t>();
+            stand.cookTotal = BREWING_TICKS;
+            if (stand.burnRemaining > 20 || stand.cookProgress >= BREWING_TICKS)
+                throw std::runtime_error("Invalid brewing progress");
+            if (reader.recoverPlugins) resetBrewingProgress(stand);
+        }
     } else if(entity.value.type==BlockEntityType::Redstone) {
         const auto size=reader.read<uint8_t>();if(size>64)throw std::runtime_error("Circuit state exceeds safety limit");
         for(unsigned i=0;i<size;++i)entity.value.circuitState.push_back(reader.read<uint8_t>());

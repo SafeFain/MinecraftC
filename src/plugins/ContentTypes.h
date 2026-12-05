@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,16 @@ struct MaterialContent {
     glm::vec4 color{1.0f};
     bool replace=false;
 };
+struct WorkstationRecipe {
+    std::array<std::vector<ItemId>, 3> ingredients;
+    ItemStack output;
+    bool brewing = false;
+    bool preserveBase = false;
+};
+struct WorkstationRecipeIndex {
+    std::array<std::set<ItemId>, 3> slots;
+    std::map<ItemId, std::vector<std::string>> byPrimary;
+};
 struct ContentState {
     std::array<uint8_t,65536> validBlocks=[] {
         std::array<uint8_t,65536> mask{};
@@ -79,6 +90,8 @@ struct ContentState {
     std::map<std::string,std::vector<ItemId>> itemGroups;
     std::map<std::string,CraftingRecipe> craftingV1;
     std::map<std::string,SmeltingRecipe> smeltingV1;
+    std::map<std::string,WorkstationRecipe> workstationRecipes;
+    WorkstationRecipeIndex brewingIndex, smithingIndex;
     std::vector<std::string> removeCrafting, removeSmelting;
     std::vector<std::pair<std::string,std::string>> requirements;
     std::map<std::string,std::string> networkDescription;

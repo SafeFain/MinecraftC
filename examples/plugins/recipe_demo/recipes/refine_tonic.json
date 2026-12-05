@@ -1,0 +1,6 @@
+{
+  "key": "recipe_demo:refine_tonic",
+  "type": "brewing",
+  "ingredients": {"bottle":"recipe_demo:tonic","reagent":"#recipe_demo:stone"},
+  "result": {"item":"minecraftc:healing_potion"}
+}

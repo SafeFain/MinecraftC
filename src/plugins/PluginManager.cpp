@@ -410,7 +410,8 @@ void PluginManager::itemIcon(MC_PluginContext& ctx,const MC_ItemIcon& d) {
 int32_t PluginManager::recipe(MC_PluginContext& ctx,const MC_Recipe& v) {
     check(v.size>=sizeof(v)&&v.operation<=2,"Invalid recipe descriptor");const auto key=required(v.key);owned(ctx,key);
     auto& c=mutableContentState();const std::string target=optional(v.target);
-    check(v.operation==2||(!c.craftingV1.count(key)&&!c.smeltingV1.count(key)&&!ctx.pendingRecipes.count(key)),
+    check(v.operation==2||(!c.craftingV1.count(key)&&!c.smeltingV1.count(key)&&
+          !c.workstationRecipes.count(key)&&!ctx.pendingRecipes.count(key)),
           "Duplicate recipe key used by recipes extension");
     if(v.operation) {
         check(validKey(target),"Recipe patch needs explicit target");
@@ -831,6 +832,7 @@ void PluginManager::initialize(bool safeMode) {
     std::stable_sort(m_listeners.begin(),m_listeners.end(),[](const auto& a,const auto& b){return a.priority>b.priority;});
     std::stable_sort(mutableContentState().extensions.renderPasses.begin(),mutableContentState().extensions.renderPasses.end(),
         [](const auto& a,const auto& b){return a.priority>b.priority;});
+    indexWorkstationRecipes();
     freezeContent();
     buildNetworkDescription();m_phase=MC_INITIALIZE;dispatcher()=[this](MC_Event& e){dispatch(e);};commandDispatcher()=[this](const std::string& s){return command(s);};
     auto ready=event(MC_INITIALIZE);dispatch(ready);

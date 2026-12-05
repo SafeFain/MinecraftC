@@ -103,7 +103,8 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         auto ready=Plugins::event(MC_WORLD_READY);plugins.dispatch(ready);
         require(host.openLanRoom(0,2,true),"plugin world opens LAN");
         double now=0;
-        for (const char* entry : {"item-group/recipe_demo:stone", "smelting-v1/recipe_demo:tile"}) {
+        for (const char* entry : {"item-group/recipe_demo:stone", "smelting-v1/recipe_demo:tile",
+                                  "brewing-v2/recipe_demo:tonic", "smithing-v2/recipe_demo:press_tile"}) {
             auto changed = GameSession::lanCompatibility();
             auto value = nlohmann::json::parse(changed.content.at(entry));
             if (std::string_view(entry).starts_with("item-group/")) value.erase(0);
@@ -159,6 +160,80 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
             for (int i=0; i<100 && client.inventoryWindowPending(); ++i) pump();
             require(guest.player.inventory().count(blank) == 1 && client.inventory().count(blank) == 1 &&
                     host.inventory().count(blank) == 0, "LAN authority did not craft for the guest");
+        }
+        {
+            const auto tonic = Plugins::resolveItem("recipe_demo:tonic");
+            const auto blank = Plugins::resolveItem("recipe_demo:blank");
+            const auto tile = Plugins::resolveItem("recipe_demo:tile");
+            auto& terrain = SessionScenario::world(host);
+            const glm::ivec3 position(0, 2, 2);
+            guest.player.setPosition({.5, 1.01, .5});
+            guest.player.setOrientation(0, 0);
+            const auto waitForInventory = [&] {
+                for (int i = 0; i < 100 && client.inventoryWindowPending(); ++i) pump();
+                require(!client.inventoryWindowPending(), "Workstation inventory action was not acknowledged");
+            };
+            terrain.setBlock(position.x, position.y, position.z, BlockId::BREWING_STAND);
+            auto* stand = terrain.getBlockEntity(position);
+            require(stand && stand->type == BlockEntityType::BrewingStand, "Missing authoritative brewing stand");
+            stand->chest[0] = {ItemId::WATER_BOTTLE, 1};
+            stand->chest[3] = {ItemId::GRANITE, 1};
+            stand->chest[4] = {ItemId::BLAZE_POWDER, 1};
+            for (int i = 0; i < BREWING_TICKS - 1; ++i) tickFurnace(*stand);
+            client.openInventoryWindow(InventoryWindowKind::Container, position);
+            waitForInventory();
+            auto view = client.inventoryWindow();
+            require(view.container && view.container->cookProgress == 399 &&
+                    view.container->chest[0].id == ItemId::WATER_BOTTLE, "Guest did not see active plugin brewing");
+            tickFurnace(*stand);
+            guest.lastStateSent = -1;
+            for (int i = 0; i < 100; ++i) {
+                view = client.inventoryWindow();
+                if (view.container && view.container->chest[0].id == tonic) break;
+                pump();
+            }
+            view = client.inventoryWindow();
+            require(view.container && view.container->chest[0].id == tonic && stand->chest[3].empty(),
+                    "Guest did not see completed plugin brewing");
+            InventoryAction take;
+            take.operation = InventoryOperation::QuickMove;
+            take.slot = {InventoryArea::Container, 0};
+            client.submitInventoryAction(take);
+            waitForInventory();
+            require(stand->chest[0].empty() && client.inventory().count(tonic) == 1 &&
+                    guest.player.inventory().count(tonic) == 1, "Guest could not take brewed item");
+            client.closeInventoryWindow();
+            waitForInventory();
+
+            terrain.setBlock(position.x, position.y, position.z, BlockId::SMITHING_TABLE);
+            auto* smith = terrain.getBlockEntity(position);
+            require(smith && smith->type == BlockEntityType::SmithingTable, "Missing authoritative smithing table");
+            smith->chest[0] = {ItemId::FLINT, 2};
+            smith->chest[1] = {blank, 2};
+            smith->chest[2] = {ItemId::DIORITE, 1};
+            client.openInventoryWindow(InventoryWindowKind::Container, position);
+            waitForInventory();
+            view = client.inventoryWindow();
+            require(view.container && view.container->output == ItemStack{tile, 2}, "Guest did not see plugin smithing preview");
+            take.slot.index = 3;
+            client.submitInventoryAction(take);
+            ++smith->chest[2].count;
+            waitForInventory();
+            require(client.inventory().count(tile) == 0 && smith->chest[0].count == 2 &&
+                    smith->chest[1].count == 2 && smith->chest[2].count == 2,
+                    "Host accepted an obsolete smithing preview");
+            client.submitInventoryAction(take);
+            waitForInventory();
+            require(client.inventory().count(tile) == 2 && guest.player.inventory().count(tile) == 2 &&
+                    host.inventory().count(tile) == 0 && smith->chest[0].count == 1 &&
+                    smith->chest[1].count == 1 && smith->chest[2].count == 1,
+                    "Guest smithing was not committed atomically by the host");
+            const auto contents = terrain.takeBlockEntityContents(position);
+            require(contents == std::vector<ItemStack>{{ItemId::FLINT, 1}, {blank, 1}, {ItemId::DIORITE, 1}},
+                    "Smithing preview was counted as a real item on break");
+            terrain.setBlock(position.x, position.y, position.z, BlockId::AIR);
+            client.closeInventoryWindow();
+            waitForInventory();
         }
         const auto item=Plugins::resolveItem("official_content:crystal");const auto block=Plugins::resolveBlock("official_content:crystal_block");
         guest.player.inventory().slot(0)={item,1,0};guest.player.setPosition({.5,1.01,.5});guest.player.setOrientation(0,0);

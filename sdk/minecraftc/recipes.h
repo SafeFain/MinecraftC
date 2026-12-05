@@ -43,6 +43,36 @@ typedef struct MC_RecipesV1 {
     int32_t (*register_recipe)(MC_PluginContext*, const MC_RecipeDefinitionV1*);
 } MC_RecipesV1;
 
+/* Each input is an item key or "#namespace:group". Both the bottle and
+   the output must have a stack limit of one. Brewing uses the host timer. */
+typedef struct MC_BrewingRecipeV2 {
+    uint32_t size;
+    const char* key;
+    const char* bottle;
+    const char* reagent;
+    const char* output;
+} MC_BrewingRecipeV2;
+
+typedef struct MC_SmithingRecipeV2 {
+    uint32_t size;
+    const char* key;
+    const char* template_item;
+    const char* base;
+    const char* addition;
+    const char* output;
+    uint32_t count;
+    /* 0 creates a new stack. 1 copies wear and components of the base. */
+    uint32_t preserve_base;
+} MC_SmithingRecipeV2;
+
+typedef struct MC_RecipesV2 {
+    uint32_t size, version;
+    /* Same registration phase and reference rules as version 1. */
+    int32_t (*register_brewing)(MC_PluginContext*, const MC_BrewingRecipeV2*);
+    int32_t (*register_smithing)(MC_PluginContext*, const MC_SmithingRecipeV2*);
+    const MC_RecipesV1* v1;
+} MC_RecipesV2;
+
 #ifdef __cplusplus
 }
 #endif

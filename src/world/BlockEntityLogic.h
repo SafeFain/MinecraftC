@@ -59,11 +59,7 @@ inline bool containerAccepts(const BlockEntity& entity,int slot,ItemId id) {
         case BlockEntityType::Chest:return true;
         case BlockEntityType::Furnace:return slot==0?findSmeltingRecipe(id)!=nullptr:slot==1&&fuelTicks(id)>0;
         case BlockEntityType::BrewingStand:return slot<3?isBrewingBottle(id):slot==3?isBrewingIngredient(id):id==ItemId::BLAZE_POWDER;
-        case BlockEntityType::SmithingTable:
-            if(slot==0)return id==ItemId::NETHERITE_UPGRADE_TEMPLATE;
-            if(slot==2)return id==ItemId::NETHERITE_INGOT;
-            if(slot==1)return !smithingResult({ItemId::NETHERITE_UPGRADE_TEMPLATE,1,0},{id,1,0},{ItemId::NETHERITE_INGOT,1,0}).empty();
-            return false;
+        case BlockEntityType::SmithingTable:return isSmithingInput(slot,id);
         default:return false;
     }
 }

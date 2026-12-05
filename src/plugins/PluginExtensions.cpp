@@ -345,6 +345,17 @@ int32_t PluginManager::renderPass(MC_PluginContext& ctx,const MC_RenderPass& d) 
 const void* PluginManager::extension(MC_PluginContext*,const char* name,uint32_t version) {
     if(const auto* result=capability(name,version))return result;
     if(!name)return nullptr;
+    if (version == 2 && std::string(name) == MC_RECIPES_EXTENSION) {
+        static const MC_RecipesV2 recipes{sizeof(MC_RecipesV2), 2,
+            [](MC_PluginContext* c, const MC_BrewingRecipeV2* d) {
+                return call(c, [&] { require(d, "Missing brewing recipe"); owner(c).brewingRecipe(*c, *d); }, true);
+            },
+            [](MC_PluginContext* c, const MC_SmithingRecipeV2* d) {
+                return call(c, [&] { require(d, "Missing smithing recipe"); owner(c).smithingRecipe(*c, *d); }, true);
+            },
+            static_cast<const MC_RecipesV1*>(extension(nullptr, MC_RECIPES_EXTENSION, 1))};
+        return &recipes;
+    }
     if(version==1&&std::string(name)==MC_RECIPES_EXTENSION) {
         static const MC_RecipesV1 recipes{sizeof(MC_RecipesV1),1,
             [](MC_PluginContext* c,const MC_ItemGroupV1* d){return call(c,[&]{require(d,"Missing item group");owner(c).itemGroup(*c,*d);},true);},

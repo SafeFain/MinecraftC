@@ -158,9 +158,8 @@ InventoryOutcome InventoryTransaction::apply(InventoryModel& inventory,const Inv
             break;
         }
         if(action.slot.area==InventoryArea::Container&&next.container&&next.container->type==BlockEntityType::SmithingTable&&action.slot.index==3) {
-            const auto result=smithingResult(next.container->chest[0],next.container->chest[1],next.container->chest[2]);
-            auto inventory=next.inventory;
-            if(!result.empty()&&inventory.add(result)==0) {ItemStack taken;accepted=takeSmithingResult(*next.container,taken);if(accepted)next.inventory=std::move(inventory);}
+            ItemStack output;
+            accepted = takeSmithingResult(*next.container, output) && next.inventory.add(output) == 0;
             break;
         }
         auto* source=next.slot(action.slot);if(!source) break;
@@ -258,6 +257,9 @@ InventoryOutcome InventoryTransaction::apply(InventoryModel& inventory,const Inv
     if (!context.creative) for (size_t i = 0; i < 4; ++i)
         if (inventory.armor()[i].enchantment(EnchantmentId::BindingCurse) && inventory.armor()[i] != next.inventory.armor()[i]) return {};
     if(!accepted) return {};
+    if (context.container && next.container->type == BlockEntityType::BrewingStand &&
+        context.container->chest[3].id != next.container->chest[3].id)
+        resetBrewingProgress(*next.container);
     if (context.container && context.container->type == BlockEntityType::Anvil && action.operation != InventoryOperation::Rename && context.container->chest[0] != next.container->chest[0]) next.container->rename.reset();
     std::map<std::string,uint64_t> experience;
     if(context.container && context.container->type==BlockEntityType::Furnace &&

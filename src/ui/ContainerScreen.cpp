@@ -170,7 +170,7 @@ void ContainerScreen::render(UIRenderer& ui, int width, int height, int mx, int 
         UiTheme::textWithShadow(ui,label,m_panelRect.x+190*scale,m_panelRect.y+280*scale,scale,entity->workTooExpensive ? glm::vec3(1,.3f,.3f) : glm::vec3(.4f,1,.4f));
     } else if(entity->type==BlockEntityType::BrewingStand) {
         UiTheme::progressBar(ui,m_containerRects[3].x,m_containerRects[3].y-30*scale,44*scale,10*scale,
-            entity->cookProgress/400.f,UiTheme::ACCENT);
+            entity->cookProgress/static_cast<float>(BREWING_TICKS),UiTheme::ACCENT);
         UiTheme::textWithShadow(ui,std::to_string(entity->burnRemaining),m_containerRects[4].x,m_containerRects[4].y-20*scale,scale,UiTheme::TEXT);
     } else if(entity->type==BlockEntityType::SmithingTable) {
         UiTheme::sprite(ui,m_containerRects[2].x+66*scale,m_containerRects[2].y+16*scale,2*scale,UiTheme::ARROW_RIGHT,UiTheme::ARROW_PALETTE);

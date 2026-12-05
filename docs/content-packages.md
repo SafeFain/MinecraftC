@@ -164,7 +164,7 @@ using the crystal queues one. Brick placement remains normal. Its original proce
 color, code and translations are documented in LICENSE.md.
 
 The [kiln recipe demo](../examples/plugins/recipe_demo/README.md) adds an
-item group, an unordered recipe and furnace experience. The
+item group, an unordered recipe, furnace experience, brewing and smithing. The
 [native demo](../examples/plugins/recipe_native/README.md) registers equivalent
 definitions from C. See the [recipe reference](plugins.md#item-groups-and-typed-recipes)
 for the format and minimum-version guidance.
