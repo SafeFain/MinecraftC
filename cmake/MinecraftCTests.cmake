@@ -94,6 +94,11 @@ if(BUILD_TESTING)
     minecraftc_add_test(NAME vulkan_zero_base_vertex_index_rebasing
         COMMAND vulkan_index_rebase_tests)
 
+    add_executable(startup_tests tests/StartupTests.cpp)
+    target_include_directories(startup_tests PRIVATE src)
+    target_link_libraries(startup_tests PRIVATE ${MINECRAFTC_VULKAN_TARGET})
+    minecraftc_add_test(NAME startup_animation_and_presentation COMMAND startup_tests)
+
     add_executable(vulkan_extent_tests tests/VulkanExtentTests.cpp)
     target_include_directories(vulkan_extent_tests PRIVATE src)
     target_link_libraries(vulkan_extent_tests PRIVATE

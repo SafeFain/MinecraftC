@@ -1,5 +1,8 @@
 #pragma once
 
+#include "renderer/backend/vulkan/VulkanStartup.h"
+#include <future>
+
 #include "plugins/Runtime.h"
 #include "renderer/backend/vulkan/VulkanRenderer.h"
 
@@ -270,7 +273,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         std::vector<FreeRange> freeIndices;
     };
 
-    explicit Impl(Window& owner, std::filesystem::path root)
+    explicit Impl(Window& owner, std::filesystem::path root, bool startup = false)
         : window(owner), assetRoot(std::move(root)) {
         createInstance();
         surface = reinterpret_cast<VkSurfaceKHR>(
@@ -281,8 +284,27 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         createAllocator();
         LOG_INFO("Vulkan memory allocator initialized");
         createCommandPool();
-        createTimingPools();
         LOG_INFO("Vulkan command pool initialized");
+        frameSync = vkp::VulkanFrameSync::create(device);
+        LOG_INFO("Vulkan synchronization initialized");
+        if (startup) {
+            presentationOnly = true;
+            island = loadRgbaTexture(assetRoot / "startup" / "island.png");
+            if (island.width != 96 || island.height != 384)
+                throw std::runtime_error("Invalid startup island layers");
+            createSwapchain();
+        } else {
+            createGameResources();
+        }
+    }
+
+    bool presentationOnly = false;
+    bool startupLogged = false;
+    TextureData island;
+    std::future<BlockAtlasData> startupAtlas;
+
+    void createGameResources() {
+        createTimingPools();
         createDescriptorLayout();
         createDescriptorPool();
         descriptors.attach(device);
@@ -304,8 +326,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         createShadowImage(ShadowQuality::Low);
         createSkyResources();
         LOG_INFO("Vulkan frame resources initialized");
-        frameSync = vkp::VulkanFrameSync::create(device);
-        LOG_INFO("Vulkan synchronization initialized");
+        presentationOnly = false;
         createSwapchain();
         LOG_INFO("VulkanRenderer initialized with VMA");
     }
@@ -1684,11 +1705,6 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
     }
 
     void createSwapchain() {
-        const VoxelGiConfig giConfig = effectiveVoxelGiConfig();
-        voxelGiRuntime.requested = giConfig.enabled;
-        if (voxelGiRuntime.availability == VoxelGiAvailability::AllocationFailed)
-            voxelGiRuntime.availability = VoxelGiAvailability::Available;
-        ensureVoxelGiResources(giConfig);
         vkp::VulkanSwapchainBundle::CreateParams params;
         params.device = device;
         params.allocator = allocator;
@@ -1701,6 +1717,16 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         params.windowWidth = window.width();
         params.windowHeight = window.height();
         params.synchronizePresentation = window.synchronizePresentation();
+        if (presentationOnly) {
+            swapchain = vkp::VulkanSwapchainBundle::createPresentation(params);
+            swapchainDirty = !swapchain.handle;
+            return;
+        }
+        const VoxelGiConfig giConfig = effectiveVoxelGiConfig();
+        voxelGiRuntime.requested = giConfig.enabled;
+        if (voxelGiRuntime.availability == VoxelGiAvailability::AllocationFailed)
+            voxelGiRuntime.availability = VoxelGiAvailability::Available;
+        ensureVoxelGiResources(giConfig);
         params.blockLayout = descriptors.descriptorSetLayout;
         params.actorPass=shadow.shadowRenderPass;
         params.chunkFrameLayout = descriptors.chunkDescriptorSetLayout;
@@ -1727,7 +1753,10 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         params.shaderRoot = assetRoot / "shaders" / "vulkan";
         try {
             try {
-                swapchain = vkp::VulkanSwapchainBundle::create(params);
+                // Promote the initial swapchain in place, including its per-image
+                // semaphores and fences. Ordinary rebuilds start with an empty bundle.
+                swapchain = vkp::VulkanSwapchainBundle::create(
+                    params, swapchain.handle ? &swapchain : nullptr);
             } catch (const std::exception& e) {
                 if(!params.waterDepth)throw;
                 LOG_WARN("Retrying without water distance: " << e.what());
@@ -3141,12 +3170,36 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         vkCmdEndRenderPass(command);
     }
 
-    void drawFrame() {
+    void recordStartup(uint32_t imageIndex, double seconds) {
+        const auto cmd = swapchain.commandBuffers[imageIndex];
+        require(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer(startup)");
+        VkCommandBufferBeginInfo begin{};
+        begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        require(vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer(startup)");
+        VkClearValue background{};
+        background.color = swapchain.framebufferSrgb
+            ? VkClearColorValue{{.003035f, .006512f, .024158f, 1.f}}
+            : VkClearColorValue{{10.f/255, 19.f/255, 43.f/255, 1.f}};
+        VkRenderPassBeginInfo pass{};
+        pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        pass.renderPass = swapchain.presentRenderPass;
+        pass.framebuffer = swapchain.presentFramebuffers[imageIndex];
+        pass.renderArea.extent = swapchain.swapchainExtent;
+        pass.clearValueCount = 1;
+        pass.pClearValues = &background;
+        vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
+        vkp::drawIsland(cmd, pass.renderArea.extent, swapchain.framebufferSrgb,
+                        island.pixels, seconds);
+        vkCmdEndRenderPass(cmd);
+        require(vkEndCommandBuffer(cmd), "vkEndCommandBuffer(startup)");
+    }
+
+    bool drawFrame(std::optional<double> startupTime = std::nullopt) {
         if (window.isMinimized() || window.width() <= 0 || window.height() <= 0)
-            return;
+            return false;
         if (presentationSuspended) {
             resumePresentation();
-            if (presentationSuspended || !swapchain.handle) return;
+            if (presentationSuspended || !swapchain.handle) return false;
         }
         if (voxelGiRuntime.availability == VoxelGiAvailability::AllocationFailed &&
             effectiveVoxelGiConfig().enabled &&
@@ -3154,7 +3207,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
                 RuntimeClock{}.now())) >= 5.0)
             swapchainDirty = true;
         if (swapchainDirty) recreateSwapchain();
-        if (!swapchain.handle) return;
+        if (!swapchain.handle) return false;
         performance = {};
         RuntimeClock clock;
         auto mark = clock.now();
@@ -3173,11 +3226,11 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
             VK_NULL_HANDLE, &imageIndex);
         if (acquire == VK_ERROR_SURFACE_LOST_KHR) {
             suspendPresentation();
-            return;
+            return false;
         }
         if (acquire == VK_ERROR_OUT_OF_DATE_KHR) {
             swapchainDirty = true;
-            return;
+            return false;
         }
         if (acquire != VK_SUCCESS && acquire != VK_SUBOPTIMAL_KHR)
             require(acquire, "vkAcquireNextImageKHR");
@@ -3189,26 +3242,30 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
             RuntimeClock::elapsed(mark, clock.now())) * 1000.0;
         swapchain.imagesInFlight[imageIndex] = frameSync.fences[currentFrame];
         mark = clock.now();
-        preparePlugins(imageIndex);
-        if(diagnosticSceneTime)submittedSky.weather.w=*diagnosticSceneTime;
-        prepareSkyBuffer();
-        prepareModelBuffer();
-        prepareChunkBuffer();
-        prepareCloudBuffer();
-        prepareParticleBuffer();
-        prepareUiBuffers();
-        const auto giPackStart = clock.now();
-        prepareVoxelGiUploads();
-        voxelGiRuntime.cpuPackMs = RuntimeClock::seconds(
-            RuntimeClock::elapsed(giPackStart, clock.now())) * 1000.0;
-        prepareBufferUploads();
-        prepareVoxelGiUniform(imageIndex);
-        performance.cpuPrepareMs = RuntimeClock::seconds(
-            RuntimeClock::elapsed(mark, clock.now())) * 1000.0;
-        mark = clock.now();
-        recordCommandBuffer(imageIndex);
-        performance.cpuRecordMs = RuntimeClock::seconds(
-            RuntimeClock::elapsed(mark, clock.now())) * 1000.0;
+        if (startupTime) {
+            recordStartup(imageIndex, *startupTime);
+        } else {
+            preparePlugins(imageIndex);
+            if(diagnosticSceneTime)submittedSky.weather.w=*diagnosticSceneTime;
+            prepareSkyBuffer();
+            prepareModelBuffer();
+            prepareChunkBuffer();
+            prepareCloudBuffer();
+            prepareParticleBuffer();
+            prepareUiBuffers();
+            const auto giPackStart = clock.now();
+            prepareVoxelGiUploads();
+            voxelGiRuntime.cpuPackMs = RuntimeClock::seconds(
+                RuntimeClock::elapsed(giPackStart, clock.now())) * 1000.0;
+            prepareBufferUploads();
+            prepareVoxelGiUniform(imageIndex);
+            performance.cpuPrepareMs = RuntimeClock::seconds(
+                RuntimeClock::elapsed(mark, clock.now())) * 1000.0;
+            mark = clock.now();
+            recordCommandBuffer(imageIndex);
+            performance.cpuRecordMs = RuntimeClock::seconds(
+                RuntimeClock::elapsed(mark, clock.now())) * 1000.0;
+        }
         mark = clock.now();
         require(vkResetFences(device, 1, &frameSync.fences[currentFrame]), "vkResetFences");
         const VkPipelineStageFlags waitStage =
@@ -3224,7 +3281,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         submit.pSignalSemaphores = &swapchain.renderFinished[imageIndex];
         require(vkQueueSubmit(graphicsQueue, 1, &submit, frameSync.fences[currentFrame]),
                 "vkQueueSubmit");
-        if (timingPools[currentFrame]) timingSamples[currentFrame] = ++timingSequence;
+        if (!startupTime && timingPools[currentFrame]) timingSamples[currentFrame] = ++timingSequence;
         VkPresentInfoKHR present{};
         present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
         present.waitSemaphoreCount = 1;
@@ -3239,16 +3296,22 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
             suspendPresentation();
         } else if (result == VK_ERROR_OUT_OF_DATE_KHR ||
             result == VK_SUBOPTIMAL_KHR ||
-            acquire == VK_SUBOPTIMAL_KHR) {
+            (result == VK_SUCCESS && acquire == VK_SUBOPTIMAL_KHR)) {
             swapchainDirty = true;
         } else if (result != VK_SUCCESS) {
             require(result, "vkQueuePresentKHR");
         }
-        if (!firstFrameLogged) {
+        currentFrame = (currentFrame + 1) % FRAMES_IN_FLIGHT;
+        if (!vkp::presented(result)) return false;
+        if (startupTime) {
+            if (!startupLogged) LOG_INFO("Vulkan startup frame presented");
+            startupLogged = true;
+        } else if (!firstFrameLogged) {
             LOG_INFO("Vulkan first frame presented");
             firstFrameLogged = true;
+            island = {};
         }
-        currentFrame = (currentFrame + 1) % FRAMES_IN_FLIGHT;
+        return true;
     }
 
     void recreateSwapchain() {

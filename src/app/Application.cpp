@@ -3,6 +3,7 @@
 #include "plugins/PluginManager.h"
 #include "ui/PluginMenu.h"
 #include "app/Application.h"
+#include "renderer/StartupAnimation.h"
 #include "app/ApplicationInputController.h"
 #include "app/ApplicationInputRouter.h"
 #include "app/GameFlowController.h"
@@ -62,6 +63,7 @@
 #include "renderer/backend/vulkan/VulkanRenderer.h"
 #include "renderer/backend/vulkan/VulkanUIRenderer.h"
 #include <stdexcept>
+#include <exception>
 #include <chrono>
 #include <cmath>
 #include <algorithm>
@@ -94,16 +96,20 @@ public:
     ~Application() override { shutdown(); }
     void start() { initialize(); }
     bool iterate() override {
+        if (!m_running || m_window.shouldClose()) return false;
+        if (m_backgrounded) { RuntimeClock::sleepMilliseconds(100); return true; }
+        if (m_startup != Startup::Playing) return advanceStartup();
         if (m_graphicsResetPending) restoreGraphics();
-        if (m_backgrounded) { RuntimeClock::sleepMilliseconds(100); return m_running; }
         return runFrame();
     }
     void event(ApplicationEvent event, const void* nativeEvent) override {
         if (nativeEvent) m_window.handleEvent(nativeEvent);
         switch (event) {
             case ApplicationEvent::EnterBackground:
+                m_animation.pause();
                 m_renderer->suspendPresentation();
                 m_backgrounded = true;
+                if (m_startup != Startup::Playing) break;
                 m_lanDiscovery.stopBrowsing(); m_lanDiscovery.stopAdvertising();
                 m_inputs.touchControls.cancelAll();
                 m_flow.saveCurrentWorld();
@@ -122,7 +128,7 @@ public:
                 LOG_WARN("The platform reported low memory");
                 break;
             case ApplicationEvent::Terminating:
-                m_flow.saveCurrentWorld();
+                if (m_startup == Startup::Playing) m_flow.saveCurrentWorld();
                 m_savedForTermination = true;
                 m_running = false;
                 break;
@@ -140,7 +146,7 @@ private:
     bool m_safeMode=false;
     platform::sdl::SdlClipboard m_clipboard;
     Window      m_window;
-    std::unique_ptr<IGameRenderer> m_renderer;
+    std::unique_ptr<VulkanRenderer> m_renderer;
     GameSession m_session;
     Platform::LanDiscovery m_lanDiscovery;
     GameScenePresenter m_scene;
@@ -174,7 +180,107 @@ private:
                          m_paths.logFile());
         Debug::installCrashHandlers();
 
-        m_plugins.initialize(m_safeMode);
+        m_renderer->startPresentation(m_window, m_paths.assetRoot);
+        m_window.setResizeCallback([this](int width, int height) {
+            m_renderer->resize(width, height);
+        });
+    }
+
+    enum class Startup { FirstFrame, Plugins, Atlas, Models, Scene, Audio, Ui, Menu, Ready, Playing };
+    Startup m_startup = Startup::FirstFrame;
+    startup::Timeline m_animation;
+
+    bool advanceStartup() {
+        if (m_window.isMinimized()) {
+            m_animation.pause();
+            RuntimeClock::sleepMilliseconds(50);
+            m_window.finishEventFrame();
+            return true;
+        }
+        const auto started = m_runtimeClock.now();
+        if (m_startup == Startup::Ready && m_animation.finished) {
+            if (m_graphicsResetPending) restoreGraphics();
+            m_lastFrameTick = started;
+            const bool running = runFrame();
+            if (m_renderer->firstFramePresented()) {
+                m_router.bind();
+                m_startup = Startup::Playing;
+            }
+            return running;
+        }
+        const double now = RuntimeClock::seconds(started);
+        const double time = m_animation.sample(now);
+        if (m_renderer->presentStartup(time)) {
+            m_animation.presented(now, time);
+            switch (m_startup) {
+                case Startup::FirstFrame:
+                    m_startup = Startup::Plugins;
+                    break;
+                case Startup::Plugins:
+                    initializePlugins();
+                    if (m_window.shouldClose() || !m_running) return false;
+                    m_renderer->prepareStartupAtlas();
+                    m_startup = Startup::Atlas;
+                    break;
+                case Startup::Atlas:
+                    if (m_renderer->finishStartupAtlas()) m_startup = Startup::Models;
+                    break;
+                case Startup::Models:
+                    m_session.initializeEntityModels(m_paths.assetRoot, *m_renderer);
+                    m_startup = Startup::Scene;
+                    break;
+                case Startup::Scene:
+                    m_scene.initialize(*m_renderer, m_paths.assetRoot);
+                    m_startup = Startup::Audio;
+                    break;
+                case Startup::Audio:
+                    m_audio.initialize(&m_assets);
+                    m_startup = Startup::Ui;
+                    break;
+                case Startup::Ui:
+                    initializeUiGraphics();
+                    m_startup = Startup::Menu;
+                    break;
+                case Startup::Menu:
+                    initializeMenu();
+                    m_startup = Startup::Ready;
+                    break;
+                case Startup::Ready:
+                case Startup::Playing:
+                    break;
+            }
+        } else {
+            m_animation.pause();
+        }
+        m_window.finishEventFrame();
+        m_runtimeClock.sleepUntil(started + RuntimeClock::fromSeconds(1.0 / 60.0));
+        return true;
+    }
+
+    void initializePlugins() {
+        // Package registration is main-thread only. Yield at definition boundaries
+        // without allowing a rendering error to be mistaken for a rejected plugin.
+        std::exception_ptr failure;
+        auto next = m_runtimeClock.now() + RuntimeClock::fromSeconds(1.0 / 60);
+        m_plugins.initialize(m_safeMode, [&] {
+            const auto tick = m_runtimeClock.now();
+            if (failure || tick < next) return;
+            next = tick + RuntimeClock::fromSeconds(1.0 / 60);
+            try {
+                pumpStartupEvents(*this);
+                if (!m_running || m_window.shouldClose() || m_window.isMinimized() || m_backgrounded) {
+                    m_animation.pause();
+                    return;
+                }
+                const double now = RuntimeClock::seconds(tick);
+                const double time = m_animation.sample(now);
+                if (m_renderer->presentStartup(time)) m_animation.presented(now, time);
+                else m_animation.pause();
+            } catch (...) {
+                failure = std::current_exception();
+            }
+        });
+        if (failure) std::rethrow_exception(failure);
         m_ui.inventory=CreativeInventory{};
         Plugins::contextProvider()=[this]{return m_session.pluginContext();};
         m_plugins.renderDraw=[this](size_t owner,const MC_RenderDraw& draw){return m_renderer->pluginDraw(owner,draw);};
@@ -214,22 +320,10 @@ private:
         m_ui.renderer.setLocalization(m_ui.localization);
         applyClientSettings(false);
 
-        static_cast<VulkanRenderer&>(*m_renderer).setModelAssets(m_modelAssets);
-        m_renderer->initialize(m_window, m_paths.assetRoot);
-        m_renderer->setVisualQuality(m_clientSettings.visualQuality);
-        m_renderer->setEnhancedVisualSettings(m_clientSettings.enhancedVisual);
-        m_renderer->setLeafTransparency(m_clientSettings.transparentLeaves);
-        m_session.configureVisuals(
-            m_clientSettings.enhancedVisual, m_clientSettings.visualQuality);
-        m_renderer->resize(m_window.width(), m_window.height());
-        m_session.initializeEntityModels(m_paths.assetRoot, *m_renderer);
-        m_scene.initialize(*m_renderer, m_paths.assetRoot);
-        m_audio.initialize(&m_assets);
-        initializeUiGraphics();
-        m_window.setResizeCallback([this](int width, int height) {
-            m_renderer->resize(width, height);
-        });
+        m_renderer->setModelAssets(m_modelAssets);
+    }
 
+    void initializeMenu() {
         // Start with cursor visible (main menu)
         m_window.setCursorLocked(false);
 
@@ -472,9 +566,6 @@ private:
             });
         };
 
-        // ── Input callbacks ───────────────────────────────────────────
-        m_router.bind();
-
         // ── Show main menu ────────────────────────────────────────────
         m_flow.showMainMenu();
 
@@ -632,7 +723,7 @@ private:
             return !m_window.shouldClose() && m_running;
         }
         m_plugins.pollFaults();
-        m_router.handleFrameInput(frame.dt);
+        if (m_startup == Startup::Playing) m_router.handleFrameInput(frame.dt);
         if(Plugins::runtimeFault().empty())updateFrameState(frame.dt, frame.now);
         if(!Plugins::runtimeFault().empty()) {
             if(m_flow.state()!=GameState::MainMenu)m_flow.abortPluginSession(Plugins::runtimeFault());
@@ -647,8 +738,11 @@ private:
     }
     void cleanup() {
         m_lanDiscovery.stopBrowsing(); m_lanDiscovery.stopAdvertising();
-        if(!Plugins::runtimeFault().empty())m_session.abortPluginWorld();
-        else {if (!m_savedForTermination) m_flow.saveCurrentWorld();m_session.leaveWorld();}
+        if (m_startup == Startup::Playing) {
+            if(!Plugins::runtimeFault().empty())m_session.abortPluginWorld();
+            else {if (!m_savedForTermination) m_flow.saveCurrentWorld();m_session.leaveWorld();}
+        }
+        m_renderer->waitForStartupAtlas();
         m_plugins.shutdown();
         Debug::Log::shutdown();
         // Resources cleaned up by destructors

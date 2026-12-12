@@ -1,5 +1,6 @@
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL_init.h>
+#include <SDL3/SDL_events.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_messagebox.h>
 #ifdef __ANDROID__
@@ -43,6 +44,16 @@ ApplicationEvent translateLifecycle(Uint32 type) {
             return ApplicationEvent::Input;
     }
 }
+}
+
+void pumpStartupEvents(ApplicationHost& app) {
+    SDL_PumpEvents();
+    SDL_Event event;
+    while (SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_EVENT_WINDOW_FIRST,
+                          SDL_EVENT_WINDOW_LAST) > 0)
+        app.event(ApplicationEvent::Input, &event);
+    if (SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_EVENT_QUIT, SDL_EVENT_QUIT) > 0)
+        app.event(ApplicationEvent::Input, &event);
 }
 
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {

@@ -27,5 +27,8 @@ public:
         : std::runtime_error(message) {}
 };
 
+// Service window events inside lengthy main-thread content registration.
+void pumpStartupEvents(ApplicationHost& app);
+
 // Returns null after handling a command-line request that exits immediately.
 std::unique_ptr<ApplicationHost> createApplication(int argc, char** argv);

@@ -257,7 +257,51 @@ void VulkanRenderer::initialize(Window& window,
     m_window = &window;
     m_assetRoot = assetRoot;
     m_impl = std::make_unique<Impl>(window, assetRoot);
-    const BlockAtlasData atlas = buildBlockAtlasData(assetRoot);
+    initializeMaterials(buildBlockAtlasData(assetRoot));
+}
+
+void VulkanRenderer::startPresentation(Window& window, const std::filesystem::path& root) {
+    m_window = &window;
+    m_assetRoot = root;
+    m_impl = std::make_unique<Impl>(window, root, true);
+    window.setIslandIcon(m_impl->island.pixels);
+}
+
+bool VulkanRenderer::presentStartup(double seconds) {
+    return m_impl->drawFrame(seconds);
+}
+
+bool VulkanRenderer::firstFramePresented() const {
+    return m_impl && m_impl->firstFrameLogged;
+}
+
+void VulkanRenderer::prepareStartupAtlas() {
+    // Plugin registration has frozen the content registry. Keep storage and
+    // registry alive until this CPU-only build is joined, including early quit.
+    m_impl->startupAtlas = std::async(std::launch::async, [root = m_assetRoot] {
+        return buildBlockAtlasData(root);
+    });
+}
+
+void VulkanRenderer::waitForStartupAtlas() {
+    if (m_impl && m_impl->startupAtlas.valid()) m_impl->startupAtlas.wait();
+}
+
+bool VulkanRenderer::finishStartupAtlas() {
+    auto& pending = m_impl->startupAtlas;
+    if (pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return false;
+    auto atlas = pending.get();
+    // Promotion may discard the presentation bundle on an allocation failure.
+    // Retire the last splash submission before transferring ownership.
+    waitIdle();
+    m_impl->createGameResources();
+    initializeMaterials(atlas);
+    return true;
+}
+
+void VulkanRenderer::initializeMaterials(const BlockAtlasData& atlas) {
+    const auto& assetRoot = m_assetRoot;
     const size_t sequenceBytes = atlas.sequences.size() * sizeof(MaterialSequence);
     m_impl->materialSequences = m_impl->createBuffer(sequenceBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
         VMA_MEMORY_USAGE_AUTO, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |

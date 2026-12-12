@@ -52,6 +52,8 @@ set(MINECRAFTC_VULKAN_BACKEND_SOURCES
     src/renderer/backend/vulkan/VulkanResources.cpp
     src/renderer/backend/vulkan/VulkanUIRenderer.cpp
     src/renderer/backend/vulkan/VulkanUIRenderer.h
+    src/renderer/StartupAnimation.h
+    src/renderer/backend/vulkan/VulkanStartup.h
     src/renderer/backend/vulkan/VulkanRendererInternal.h
     src/renderer/backend/vulkan/VmaImplementation.cpp)
 add_library(minecraftc_platform STATIC

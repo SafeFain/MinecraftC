@@ -262,7 +262,9 @@ struct VulkanSwapchainBundle {
     std::vector<VkSemaphore> renderFinished;
 
     // Returns an empty bundle if the surface cannot be drawn to until a later frame.
-    static VulkanSwapchainBundle create(const CreateParams& params);
+    static VulkanSwapchainBundle createPresentation(const CreateParams& params);
+    static VulkanSwapchainBundle create(const CreateParams& params,
+                                        VulkanSwapchainBundle* presentation = nullptr);
 
     VulkanSwapchainBundle() = default;
     VulkanSwapchainBundle(const VulkanSwapchainBundle&) = delete;

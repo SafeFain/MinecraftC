@@ -99,8 +99,6 @@ struct SwapchainSetGuard {
         if (out.pipeline) vkDestroyPipeline(device, out.pipeline, nullptr);
         if (out.pipelineLayout)
             vkDestroyPipelineLayout(device, out.pipelineLayout, nullptr);
-        if (out.presentRenderPass)
-            vkDestroyRenderPass(device, out.presentRenderPass, nullptr);
         if (out.bloomRenderPass)
             vkDestroyRenderPass(device, out.bloomRenderPass, nullptr);
         if (out.screenEffectRenderPass)
@@ -280,6 +278,53 @@ void VulkanPipelineFactory::createShadowSet(
     guard.active = false;
 }
 
+VkRenderPass VulkanPipelineFactory::createPresentPass(VkFormat format) const {
+    VkRenderPass pass{};
+    // ── Present render pass (swapchain color) ───────────────────────────
+    VkAttachmentDescription presentAttachment{};
+    presentAttachment.format = format;
+    presentAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
+    presentAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    presentAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    presentAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    presentAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    presentAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    presentAttachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    const VkAttachmentReference presentColor{
+        0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription presentSubpass{};
+    presentSubpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    presentSubpass.colorAttachmentCount = 1;
+    presentSubpass.pColorAttachments = &presentColor;
+    std::array<VkSubpassDependency, 2> presentDependencies{};
+    presentDependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+    presentDependencies[0].dstSubpass = 0;
+    presentDependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    presentDependencies[0].dstStageMask =
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    presentDependencies[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    presentDependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    presentDependencies[1].srcSubpass = 0;
+    presentDependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+    presentDependencies[1].srcStageMask =
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    presentDependencies[1].dstStageMask = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+    presentDependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    VkRenderPassCreateInfo presentInfo{};
+    presentInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+    presentInfo.attachmentCount = 1;
+    presentInfo.pAttachments = &presentAttachment;
+    presentInfo.subpassCount = 1;
+    presentInfo.pSubpasses = &presentSubpass;
+    presentInfo.dependencyCount = presentDependencies.size();
+    presentInfo.pDependencies = presentDependencies.data();
+    require(vkCreateRenderPass(m_device, &presentInfo, nullptr,
+                               &pass),
+            "vkCreateRenderPass(present)");
+
+    return pass;
+}
+
 void VulkanPipelineFactory::createSwapchainSet(
     const SwapchainPipelineInputs& inputs,
     SwapchainPipelineOutputs& outputs) const {
@@ -397,48 +442,6 @@ void VulkanPipelineFactory::createSwapchainSet(
     info.pDependencies = dependencies.data();
     require(vkCreateRenderPass(m_device, &info, nullptr, &outputs.renderPass),
             "vkCreateRenderPass");
-
-    // ── Present render pass (swapchain color) ───────────────────────────
-    VkAttachmentDescription presentAttachment{};
-    presentAttachment.format = inputs.swapchainFormat;
-    presentAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
-    presentAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    presentAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    presentAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    presentAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    presentAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    presentAttachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-    const VkAttachmentReference presentColor{
-        0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-    VkSubpassDescription presentSubpass{};
-    presentSubpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-    presentSubpass.colorAttachmentCount = 1;
-    presentSubpass.pColorAttachments = &presentColor;
-    std::array<VkSubpassDependency, 2> presentDependencies{};
-    presentDependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
-    presentDependencies[0].dstSubpass = 0;
-    presentDependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-    presentDependencies[0].dstStageMask =
-        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    presentDependencies[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    presentDependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    presentDependencies[1].srcSubpass = 0;
-    presentDependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
-    presentDependencies[1].srcStageMask =
-        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    presentDependencies[1].dstStageMask = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
-    presentDependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    VkRenderPassCreateInfo presentInfo{};
-    presentInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-    presentInfo.attachmentCount = 1;
-    presentInfo.pAttachments = &presentAttachment;
-    presentInfo.subpassCount = 1;
-    presentInfo.pSubpasses = &presentSubpass;
-    presentInfo.dependencyCount = presentDependencies.size();
-    presentInfo.pDependencies = presentDependencies.data();
-    require(vkCreateRenderPass(m_device, &presentInfo, nullptr,
-                               &outputs.presentRenderPass),
-            "vkCreateRenderPass(present)");
 
     if (inputs.bloomLevels > 0) {
         VkAttachmentDescription bloomAttachment{};
@@ -734,7 +737,7 @@ void VulkanPipelineFactory::createSwapchainSet(
         uiInfo.pColorBlendState = &uiBlend;
         uiInfo.pDynamicState = &uiDynamic;
         uiInfo.layout = outputs.pipelineLayout;
-        uiInfo.renderPass = outputs.presentRenderPass;
+        uiInfo.renderPass = inputs.presentRenderPass;
         require(vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &uiInfo,
                                           nullptr, &outputs.uiPipeline),
                 "vkCreateGraphicsPipelines");
@@ -990,7 +993,7 @@ void VulkanPipelineFactory::createSwapchainSet(
         pipelineInfo.pColorBlendState = &blend;
         pipelineInfo.pDynamicState = &dynamic;
         pipelineInfo.layout = outputs.postPipelineLayout;
-        pipelineInfo.renderPass = outputs.presentRenderPass;
+        pipelineInfo.renderPass = inputs.presentRenderPass;
         require(vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1,
                                           &pipelineInfo, nullptr,
                                           &outputs.postPipeline),

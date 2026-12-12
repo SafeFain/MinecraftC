@@ -88,6 +88,13 @@ minecraftc_header_boundary(src/plugins/AtlasPublication.h minecraftc_atlas_bindi
 minecraftc_header_boundary(src/world/BlockTextureDefinitions.h minecraftc_gameplay_rules
     src/world/Block.cpp
     src/renderer/BlockAtlasData.cpp)
+minecraftc_header_boundary(src/renderer/StartupAnimation.h minecraftc_render_vulkan
+    src/renderer/backend/vulkan/
+    src/app/Application.cpp
+    tests/StartupTests.cpp)
+minecraftc_header_boundary(src/renderer/backend/vulkan/VulkanStartup.h minecraftc_render_vulkan
+    src/renderer/backend/vulkan/VulkanRendererInternal.h
+    tests/StartupTests.cpp)
 minecraftc_header_boundary(src/renderer/backend/vulkan/VulkanRendererInternal.h minecraftc_render_vulkan
     src/renderer/backend/vulkan/)
 minecraftc_header_boundary(src/renderer/GameRenderer.h minecraftc_render_data

@@ -51,6 +51,12 @@ cmake --build build-local --target texture_generator
 Available build switches are `--generate`, `--validate`, `--build-atlas`,
 `--build-items-atlas`, `--build-entity-atlas`, `--build-entity-skins`,
 `--build-ios-icon`, `--build-android-icon`, and `--build-desktop-icons`.
+Run all three icon switches together after editing the floating island.
+The desktop switch also writes the transparent 96×384 startup strip to
+`assets/startup/island.png` (stone, grass and soil, tree, water). iOS uses
+a flattened transparent copy on its launch screen. These startup assets are
+independent of the texture atlas and plugin material overrides.
+
 Generation and review options include `--seed`, `--output`,
 `--candidate-count`, `--contact-sheet`, `--preview`, `--visual-report`,
 the platform-icon output options, item/block definition overrides, and

@@ -2296,50 +2296,120 @@ def build_entity_atlas(output,seed):
     (output/"entity_atlas.json").write_text(
         json.dumps(metadata,indent=2,sort_keys=True)+"\n",encoding="utf-8")
 
+def island_art(seed):
+    """Four independent 96 px layers, back to front, shared with the splash."""
+    size=96
+    layers=[[(0,0,0,0)]*(size*size) for _ in range(4)]
+    def rgb(c):
+        return tuple(bytes.fromhex(c))+(255,)
+    def paint(i,x,y,w,h,c):
+        assert 0<=x<=x+w<=size and 0<=y<=y+h<=size
+        for j in range(y,y+h):
+            layers[i][j*size+x:j*size+x+w]=[rgb(c)]*w
+    def noise(x,y):
+        n=(x*43717+y*971+seed)&0xffffffff
+        n=(n^(n>>13))*2654435761
+        return (n>>17)&255
+    # A 2:1 projection. Terraced stone narrows towards the base.
+    for x in range(8,88):
+        d=abs(2*x-95)//4
+        front=62-d
+        left=x<48
+        # The bare rock has its own top face until the soil covers it.
+        if d<16:
+            for y in range(41+d,front+10):
+                k=noise((2*y+x)//8,(2*y-x)//8)
+                paint(0,x,y,1,1,('8699c2','7589ad','a1afcf')[k%3])
+        for y in range(front,front+26):
+            h=y-front
+            if h>=10+(16 if d<4 else 11 if d<10 else 6 if d<16 else 1): break
+            k=noise((x-8)//4,(h//4))
+            if h<3+(k%3):
+                p=('46b746','379949','64cb39') if left else ('21804b','1d714b','2f9751')
+                i=1
+            elif h<9+(k%4):
+                p=('c47a45','995039','e39751') if left else ('78413c','61343b','8d4935')
+                i=1
+            else:
+                p=('6575a0','465685','8493b3') if left else ('303c68','233057','3a4a78')
+                i=0
+            paint(i,x,y,1,1,p[k%3])
+        for y in range(23+d,front):
+            u=(y-23)*2+x-48
+            v=(y-23)*2-x+48
+            k=noise(u//6,v//6)
+            c=('9ee43d','b0eb44','81d63c','8fdd36')[k%4]
+            if (x-41)**2+4*(y-42)**2<330: c=('48af43','58be37')[k%2]
+            if y==front-1: c='e3fb65' if left else '8ae441'
+            paint(1,x,y,1,1,c)
+    # Broken ledges, blades, flowers.
+    for x,y in [(16,43),(24,47),(31,44),(47,50),(72,42),(68,38),(53,39)]:
+        paint(2,x,y-3,2,4,'178449')
+        paint(2,x-2,y-2,2,2,'49af32')
+        paint(2,x+2,y-4,2,3,'5cbe35')
+        if x in (24,47,72):
+            paint(2,x-1,y-5,4,3,'ff6057' if x!=47 else 'fff6bc')
+            paint(2,x,y-5,2,2,'ffde44')
+    # Two lit faces on the trunk and stepped leaf clusters.
+    paint(2,35,24,10,19,'68393a')
+    paint(2,35,31,5,12,'a45632')
+    paint(2,35,35,2,7,'dc8947')
+    paint(2,40,38,2,6,'84422f')
+    for x,y,w,h in [(20,21,38,12),(26,14,29,12),(32,7,19,11)]:
+        for a in range(w):
+            for b in range(h):
+                k=noise((a+x)//3,(b+y)//3)
+                band=0 if b<3 else 1 if a<w*.54 else 2
+                if b>=h-3: band+=1
+                p=(('c4f635','a7eb31'),('6dd32c','50c32d'),('179c43','1eac3e'),('096346','107c47'))[band]
+                paint(2,x+a,y+b,1,1,p[k%2])
+    for x,y in [(22,19),(33,6),(46,10),(54,27),(30,28),(18,25),(42,31)]:
+        paint(2,x,y,4,4,'60cb2e' if y<26 else '149346')
+    paint(2,25,26,3,3,'ff6240')
+    paint(2,26,26,2,1,'ffed80')
+    # Stream and split waterfall with glints.
+    for y in range(41,57):
+        x=57+(55-y)//2
+        paint(3,x,y,12,1,'29bffa')
+        paint(3,x+1,y,3,1,'78f7ff')
+    for i,h in enumerate((22,22,24,24,28,28,25,25,21,21,17,17)):
+        x=57+i
+        y=62-abs(2*x-95)//4-2
+        c=('64eaff','12abf6','1184f2','36d7ff','2089fc','1360dc')[i//2]
+        paint(3,x,y,1,h,c)
+        paint(3,x,y,1,2,'c9ffff')
+    for x,y in [(58,63),(63,70),(60,78),(66,60),(62,86),(69,74),(54,72)]:
+        paint(3,x,y,2,3,'92fbff')
+    return layers
+
+
+def island_background(y):
+    return (10+y*14//95,19+y*29//95,43+y*37//95,255)
+
+
+def island_sprite(seed,opaque):
+    layers=island_art(seed)
+    return [next((layer[i] for layer in reversed(layers) if layer[i][3]),
+                 island_background(i//96) if opaque else (0,0,0,0)) for i in range(96*96)]
+
+
 def build_app_icon(output,seed):
-    """Build an opaque, nearest-filtered grass cube application icon."""
-    size=64
-    canvas=[]
-    for y in range(size):
-        shade=27+(y*18)//(size-1)
-        canvas.extend([(shade,shade+8,shade+14,255)]*size)
-    top=generate_texture("grass_top",seed)
-    side=generate_texture("grass_side",seed)
-    dirt=generate_texture("dirt",seed)
-    for y in range(20,57):
-        inset=(y-20)//2
-        for x in range(8+inset,33):
-            u=((x-(8+inset))*15)//max(1,32-(8+inset))
-            v=((y-20)*15)//36
-            canvas[y*size+x]=side[v*SIZE+u]
-        for x in range(33,57-inset):
-            u=((x-33)*15)//max(1,(56-inset)-33)
-            v=((y-20)*15)//36
-            color=dirt[v*SIZE+u]
-            canvas[y*size+x]=(max(1,color[0]-12),max(1,color[1]-12),
-                              max(1,color[2]-12),255)
-    for y in range(8,35):
-        half_width=min(y-8,34-y)*2
-        if half_width<0: continue
-        left=32-half_width; right=32+half_width
-        for x in range(left,right+1):
-            u=((x-left)*15)//max(1,right-left)
-            v=((y-8)*15)//26
-            canvas[y*size+x]=top[v*SIZE+u]
-    scale=16
-    pixels=[]
-    for color in canvas:
-        pixels.extend([color]*scale)
-    scaled=[]
-    row=size*scale
-    for y in range(size):
-        source=pixels[y*row:(y+1)*row]
-        for _ in range(scale): scaled.extend(source)
+    canvas=island_sprite(seed,True)
     output.parent.mkdir(parents=True,exist_ok=True)
-    write_png(output,size*scale,size*scale,scaled)
+    write_png(output,1024,1024,resize_nearest(canvas,96,96,1024))
+
+
+def build_startup_art(output,seed):
+    output.parent.mkdir(parents=True,exist_ok=True)
+    write_png(output,96,384,sum(island_art(seed),[]))
+
 
 def build_ios_app_icon(output,seed):
     build_app_icon(output,seed)
+    if output.parent.name=="AppIcon.appiconset":
+        launch=output.parent.parent/"LaunchIsland.imageset"/"LaunchIsland.png"
+        launch.parent.mkdir(parents=True,exist_ok=True)
+        write_png(launch,384,384,resize_nearest(island_sprite(seed,False),96,96,384))
 
 def resize_nearest(pixels,width,height,size):
     return [pixels[(y*height//size)*width+(x*width//size)]
@@ -2744,9 +2814,11 @@ def main(argv=None):
         if args.build_items_atlas: build_items_atlas(args.output,args.seed,args.item_definitions,args.block_definitions,args.item_overrides,args.legacy_items,args.allow_item_fallback)
         if args.build_entity_atlas: build_entity_atlas(args.output,args.seed)
         if args.build_entity_skins: build_entity_skins(args.output,args.seed)
-        if args.build_ios_icon: build_app_icon(args.ios_icon_output,args.seed)
+        if args.build_ios_icon: build_ios_app_icon(args.ios_icon_output,args.seed)
         if args.build_android_icon: build_app_icon(args.android_icon_output,args.seed)
-        if args.build_desktop_icons: build_desktop_app_icons(Path("packaging/icons"),args.seed)
+        if args.build_desktop_icons:
+            build_desktop_app_icons(Path("packaging/icons"),args.seed)
+            build_startup_art(Path("assets/startup/island.png"),args.seed)
         if args.contact_sheet: build_contact_sheet(args.output,args.seed,args.candidate_count,local_seeds)
         if args.preview:
             build_preview(args.output,args.seed,args.candidate_count,local_seeds)

@@ -462,7 +462,8 @@ int32_t PluginManager::storage(MC_PluginContext& c,bool world,bool write,const c
     else {check(output&&capacity,"Invalid read buffer");std::string text="{}";if(std::filesystem::exists(path)){check(std::filesystem::file_size(path)<=65536,"Plugin state exceeds size limit");std::ifstream file(path);check(static_cast<bool>(file),"Cannot read plugin state");text.assign(std::istreambuf_iterator<char>(file),{});}check(text.size()<capacity&&text.size()<=65536,"State buffer is too small");std::copy(text.begin(),text.end(),output);output[text.size()]='\0';}
     return 0;
 }
-std::vector<PackageDefinition> PluginManager::readPackage(MC_PluginContext& ctx) {
+std::vector<PackageDefinition> PluginManager::readPackage(
+    MC_PluginContext& ctx, const std::function<void()>& progress) {
     const auto& info=m_info.at(ctx.index);std::vector<PackageDefinition> result;uintmax_t bytes=0;
     const auto packageRoot=std::filesystem::weakly_canonical(info.root);
     for(const auto& category:packageCategories()) {
@@ -476,6 +477,7 @@ std::vector<PackageDefinition> PluginManager::readPackage(MC_PluginContext& ctx)
         }
         std::sort(files.begin(),files.end(),[&](const auto& a,const auto& b){return a.lexically_relative(packageRoot).generic_string()<b.lexically_relative(packageRoot).generic_string();});
         for(const auto& file:files) {
+            if (progress) progress();
             const auto path=file.lexically_relative(packageRoot).generic_string();
             try {
                 check(result.size()<4096,"Too many package definitions");bytes+=std::filesystem::file_size(file);
@@ -490,12 +492,14 @@ std::vector<PackageDefinition> PluginManager::readPackage(MC_PluginContext& ctx)
     try {orderPackageRenderResources(result);}catch(const std::exception& e){throw std::runtime_error(info.manifest.id+" / "+e.what());}
     return result;
 }
-void PluginManager::loadPackage(MC_PluginContext& ctx,const std::vector<PackageDefinition>& definitions,bool primary) {
+void PluginManager::loadPackage(MC_PluginContext& ctx,const std::vector<PackageDefinition>& definitions,
+                                bool primary, const std::function<void()>& progress) {
     const auto& info=m_info.at(ctx.index);
     for(const auto& d:definitions) {
         const auto& categories=packageCategories();
         const bool early=std::find(categories.begin(),categories.begin()+6,d.category)!=categories.begin()+6;
         if(early!=primary)continue;
+        if (progress) progress();
         try {
             m_definitionSources[{d.category,d.identity}]=info.manifest.id+" / "+d.path;
             Json data;data.type=Json::Type::Object;auto& entries=data.object[d.category];entries.type=Json::Type::Array;entries.array.push_back(d.value);
@@ -714,7 +718,7 @@ void PluginManager::buildNetworkDescription() {
     }
 
 }
-void PluginManager::initialize(bool safeMode) {
+void PluginManager::initialize(bool safeMode, const std::function<void()>& progress) {
     check(!m_initialized,"Plugin manager already initialized");m_initialized=true;
     {std::lock_guard<std::mutex> lock(generationFaultMutex());generationFault().clear();}
     setRuntimeFault({});
@@ -818,8 +822,8 @@ void PluginManager::initialize(bool safeMode) {
         try {
             if(info.manifest.builtin&&m_paths.assetRoot.empty()&&!info.root.empty())
                 info.root=materializeBuiltinResources(info.root,m_paths.dataRoot,info.manifest.id);
-            const auto packageDefinitions=info.manifest.packageFormat?readPackage(*loaded.context):std::vector<PackageDefinition>{};
-            if(info.manifest.packageFormat)loadPackage(*loaded.context,packageDefinitions,true);
+            const auto packageDefinitions=info.manifest.packageFormat?readPackage(*loaded.context,progress):std::vector<PackageDefinition>{};
+            if(info.manifest.packageFormat)loadPackage(*loaded.context,packageDefinitions,true,progress);
             if(info.manifest.builtin){auto descriptor=std::find_if(m_builtins.begin(),m_builtins.end(),[&](const auto& d){return info.manifest.id==d.id;});check(descriptor!=m_builtins.end(),"Unknown built-in plugin");loaded.api=descriptor->query?descriptor->query(MC_PLUGIN_ABI):nullptr;}
             else if(!info.manifest.entry.empty()) {
 #ifdef __ANDROID__
@@ -842,7 +846,7 @@ void PluginManager::initialize(bool safeMode) {
             for(const auto& listener:registrationListeners)
                 if(listener.kind==MC_REGISTER)check(listener.callback(loaded.context.get(),&registration,listener.userdata)==0,"Registration callback failed");
             if(!info.manifest.data.empty())loadData(*loaded.context,readJson(containedPath(info.root,info.manifest.data)));
-            if(info.manifest.packageFormat)loadPackage(*loaded.context,packageDefinitions,false);
+            if(info.manifest.packageFormat)loadPackage(*loaded.context,packageDefinitions,false,progress);
             check(!loaded.context->registrationFailed,"Plugin ignored a failed registration");
             resolveRecipes(*loaded.context);
             validateContent();

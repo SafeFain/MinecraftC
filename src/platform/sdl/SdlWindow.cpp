@@ -82,6 +82,31 @@ Window::Window(
     SDL_free(devices);
 }
 
+void Window::setIslandIcon(const std::vector<uint8_t>& layers) {
+#if !defined(__APPLE__) && !defined(__ANDROID__)
+    constexpr int side = 96;
+    constexpr int stride = side * side * 4;
+    if (layers.size() != stride * 4) return;
+    std::vector<uint8_t> icon(stride);
+    for (int i = 0; i < stride; i += 4) {
+        const int y = i / (side * 4);
+        icon[i] = 10 + y * 14 / 95;
+        icon[i+1] = 19 + y * 29 / 95;
+        icon[i+2] = 43 + y * 37 / 95;
+        icon[i+3] = 255;
+        for (int j = i; j < stride * 4; j += stride)
+            if (layers[j+3]) std::copy_n(layers.data() + j, 4, icon.data() + i);
+    }
+    if (auto* surface = SDL_CreateSurfaceFrom(side, side, SDL_PIXELFORMAT_RGBA32,
+                                               icon.data(), side * 4)) {
+        SDL_SetWindowIcon(sdlWindow(m_window), surface);
+        SDL_DestroySurface(surface);
+    }
+#else
+    (void)layers;
+#endif
+}
+
 Window::~Window() {
     if (m_textInputEnabled && m_window) SDL_StopTextInput(sdlWindow(m_window));
     if (m_window) SDL_DestroyWindow(sdlWindow(m_window));

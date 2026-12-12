@@ -7,11 +7,18 @@
 #include <memory>
 
 class Window;
+struct BlockAtlasData;
 namespace model { class VulkanModelBackend; class ModelAssetCache; }
 
 class VulkanRenderer final : public IGameRenderer {
 public:
     VulkanRenderer();
+    void startPresentation(Window& window, const std::filesystem::path& assetRoot);
+    bool presentStartup(double seconds);
+    void prepareStartupAtlas();
+    bool finishStartupAtlas();
+    void waitForStartupAtlas();
+    bool firstFramePresented() const;
     VulkanRenderer(Window& window, const std::filesystem::path& assetRoot);
     ~VulkanRenderer();
     void setModelAssets(std::shared_ptr<model::ModelAssetCache> assets) { m_modelAssets=std::move(assets); }
@@ -101,6 +108,7 @@ public:
 private:
     friend class model::VulkanModelBackend;
     friend class VulkanDiagnostics;
+    void initializeMaterials(const BlockAtlasData& atlas);
     struct Impl;
     std::unique_ptr<Impl> m_impl;
     Window* m_window = nullptr;

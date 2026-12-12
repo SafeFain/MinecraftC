@@ -139,7 +139,7 @@ void VulkanShadowResources::destroy() {
     destroyImage();
 }
 
-VulkanSwapchainBundle VulkanSwapchainBundle::create(const CreateParams& params) {
+VulkanSwapchainBundle VulkanSwapchainBundle::createPresentation(const CreateParams& params) {
     VulkanSwapchainBundle result;
     result.m_device = params.device;
     result.m_allocator = params.allocator;
@@ -239,6 +239,54 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(const CreateParams& params) 
                                   &result.imageViews[i]),
                 "vkCreateImageView");
     }
+
+    result.presentRenderPass = VulkanPipelineFactory(params.device, params.shaderRoot)
+        .createPresentPass(result.swapchainFormat);
+    result.presentFramebuffers.resize(result.imageViews.size());
+    for (size_t i = 0; i < result.imageViews.size(); ++i) {
+        VkFramebufferCreateInfo presentInfo{};
+        presentInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+        presentInfo.renderPass = result.presentRenderPass;
+        presentInfo.attachmentCount = 1;
+        presentInfo.pAttachments = &result.imageViews[i];
+        presentInfo.width = result.swapchainExtent.width;
+        presentInfo.height = result.swapchainExtent.height;
+        presentInfo.layers = 1;
+        require(vkCreateFramebuffer(params.device, &presentInfo, nullptr,
+                                    &result.presentFramebuffers[i]),
+                "vkCreateFramebuffer(present)");
+    }
+    result.commandBuffers.resize(result.images.size());
+    VkCommandBufferAllocateInfo allocateInfo{};
+    allocateInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    allocateInfo.commandPool = params.commandPool;
+    allocateInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    allocateInfo.commandBufferCount = result.commandBuffers.size();
+    require(vkAllocateCommandBuffers(params.device, &allocateInfo,
+                                     result.commandBuffers.data()),
+            "vkAllocateCommandBuffers");
+    result.imagesInFlight.assign(result.images.size(), VK_NULL_HANDLE);
+    result.renderFinished.assign(result.images.size(), VK_NULL_HANDLE);
+    VkSemaphoreCreateInfo presentSemaphore{};
+    presentSemaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    for (auto& semaphore : result.renderFinished)
+        require(vkCreateSemaphore(params.device, &presentSemaphore, nullptr, &semaphore),
+                "vkCreateSemaphore(present)");
+
+    LOG_INFO("Vulkan swapchain: " << extent->width << "x" << extent->height
+             << ", " << imageCount << " images, format "
+             << static_cast<int>(result.swapchainFormat) << ", "
+             << (result.framebufferSrgb ? "hardware sRGB"
+                                        : "shader gamma fallback")
+             << ", surface transform " << static_cast<uint32_t>(info.preTransform));
+    return result;
+}
+
+VulkanSwapchainBundle VulkanSwapchainBundle::create(
+    const CreateParams& params, VulkanSwapchainBundle* presentation) {
+    auto result = presentation ? std::move(*presentation) : createPresentation(params);
+    if (!result.handle) return {};
+    result.m_descriptorPool = params.descriptorPool;
 
     // ── Scene format and sample count ───────────────────────────────────
     const std::array<VkFormat, 3> sceneCandidates{
@@ -575,7 +623,7 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(const CreateParams& params) 
     pipelineInputs.descriptorPool = params.descriptorPool;
     pipelineInputs.sceneFormat = result.sceneFormat;
     pipelineInputs.depthFormat = result.depthFormat;
-    pipelineInputs.swapchainFormat = result.swapchainFormat;
+    pipelineInputs.presentRenderPass = result.presentRenderPass;
     pipelineInputs.sampleCount = result.sampleCount;
     pipelineInputs.waterDepth=result.waterDepth;
     pipelineInputs.opaqueDistanceViews=&result.opaqueDistanceImageViews;
@@ -598,7 +646,6 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(const CreateParams& params) 
     SwapchainPipelineOutputs pipelineOutputs;
     pipelineFactory.createSwapchainSet(pipelineInputs, pipelineOutputs);
     result.renderPass = pipelineOutputs.renderPass;
-    result.presentRenderPass = pipelineOutputs.presentRenderPass;
     result.pipelineLayout = pipelineOutputs.pipelineLayout;
     result.pipeline = pipelineOutputs.pipeline;
     result.translucentPipeline = pipelineOutputs.translucentPipeline;
@@ -641,7 +688,6 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(const CreateParams& params) 
 
     // ── Framebuffers and command buffers ────────────────────────────────
     result.framebuffers.resize(result.imageViews.size());
-    result.presentFramebuffers.resize(result.imageViews.size());
     for (size_t i = 0; i < result.imageViews.size(); ++i) {
         const bool multisampled =
             result.sampleCount != VK_SAMPLE_COUNT_1_BIT;
@@ -683,18 +729,6 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(const CreateParams& params) 
                                     &result.framebuffers[i]),
                 "vkCreateFramebuffer");
 
-        VkFramebufferCreateInfo presentInfo{};
-        presentInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-        presentInfo.renderPass = result.presentRenderPass;
-        presentInfo.attachmentCount = 1;
-        presentInfo.pAttachments = &result.imageViews[i];
-        presentInfo.width = result.swapchainExtent.width;
-        presentInfo.height = result.swapchainExtent.height;
-        presentInfo.layers = 1;
-        require(vkCreateFramebuffer(params.device, &presentInfo, nullptr,
-                                    &result.presentFramebuffers[i]),
-                "vkCreateFramebuffer(present)");
-
         if (result.surfaceDataEnabled) {
             if (result.screenEffectFramebuffers.empty())
                 result.screenEffectFramebuffers.assign(
@@ -732,33 +766,6 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(const CreateParams& params) 
                     "vkCreateFramebuffer(bloom)");
         }
     }
-    result.commandBuffers.resize(result.images.size());
-    VkCommandBufferAllocateInfo allocateInfo{};
-    allocateInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    allocateInfo.commandPool = params.commandPool;
-    allocateInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    allocateInfo.commandBufferCount = result.commandBuffers.size();
-    require(vkAllocateCommandBuffers(params.device, &allocateInfo,
-                                     result.commandBuffers.data()),
-            "vkAllocateCommandBuffers");
-    result.imagesInFlight.assign(result.images.size(), VK_NULL_HANDLE);
-    result.renderFinished.assign(result.images.size(), VK_NULL_HANDLE);
-    VkSemaphoreCreateInfo presentSemaphore{};
-    presentSemaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-    for (auto& semaphore : result.renderFinished)
-        require(vkCreateSemaphore(params.device, &presentSemaphore, nullptr, &semaphore),
-                "vkCreateSemaphore(present)");
-
-    LOG_INFO("Vulkan swapchain: " << extent->width << "x" << extent->height
-             << ", " << imageCount << " images, format "
-             << static_cast<int>(result.swapchainFormat) << ", "
-             << (result.framebufferSrgb ? "hardware sRGB"
-                                        : "shader gamma fallback")
-             << ", enhanced bloom " << result.bloomLevelCount << " levels"
-             << ", BSL screen effects "
-             << (result.surfaceDataEnabled ? "on" : "off")
-             << ", surface transform "
-             << static_cast<uint32_t>(info.preTransform));
     return result;
 }
 

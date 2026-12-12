@@ -85,7 +85,7 @@ public:
     ~PluginManager();
     PluginManager(const PluginManager&)=delete;
     PluginManager& operator=(const PluginManager&)=delete;
-    void initialize(bool safeMode=false);
+    void initialize(bool safeMode=false, const std::function<void()>& progress = {});
     void shutdown();
     void dispatch(MC_Event& event);
     bool command(const std::string& command);
@@ -219,8 +219,9 @@ private:
     void resolveRecipes(MC_PluginContext&);
     void queueRecipe(MC_PluginContext&, const std::string& key, MC_PluginContext::PendingRecipe);
     void indexWorkstationRecipes();
-    std::vector<PackageDefinition> readPackage(MC_PluginContext&);
-    void loadPackage(MC_PluginContext&,const std::vector<PackageDefinition>&,bool primary);
+    std::vector<PackageDefinition> readPackage(MC_PluginContext&, const std::function<void()>&);
+    void loadPackage(MC_PluginContext&,const std::vector<PackageDefinition>&,bool primary,
+                     const std::function<void()>&);
     void loadRenderData(MC_PluginContext&,const Json&);
     void validateContent();
     void buildNetworkDescription();

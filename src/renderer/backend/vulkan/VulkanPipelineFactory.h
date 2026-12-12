@@ -199,7 +199,7 @@ struct SwapchainPipelineInputs {
     VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
     VkFormat sceneFormat = VK_FORMAT_UNDEFINED;
     VkFormat depthFormat = VK_FORMAT_UNDEFINED;
-    VkFormat swapchainFormat = VK_FORMAT_UNDEFINED;
+    VkRenderPass presentRenderPass = VK_NULL_HANDLE;
     VkSampleCountFlagBits sampleCount = VK_SAMPLE_COUNT_1_BIT;
     bool surfaceDataEnabled = false;
     bool waterDepth = false;
@@ -223,7 +223,6 @@ struct SwapchainPipelineInputs {
 
 struct SwapchainPipelineOutputs {
     VkRenderPass renderPass = VK_NULL_HANDLE;
-    VkRenderPass presentRenderPass = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipeline translucentPipeline = VK_NULL_HANDLE;
@@ -278,6 +277,7 @@ public:
 
     // Render passes plus every pipeline that references them, in the exact
     // creation order the swapchain rebuild path expects.
+    VkRenderPass createPresentPass(VkFormat format) const;
     void createSwapchainSet(const SwapchainPipelineInputs& inputs,
                             SwapchainPipelineOutputs& outputs) const;
     void createShadowSet(const ShadowPipelineInputs& inputs,

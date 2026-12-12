@@ -4,7 +4,7 @@ Requirements: Android SDK 35, NDK 28.2.13676358, SDK CMake 3.31.5, JDK 17, and
 Gradle 8.9 or newer. The first configuration downloads the pinned SDL 3.4.10
 source archive and verifies its SHA-256 checksum.
 
-The launcher icon shares the deterministic grass-block artwork used by iOS.
+The launcher icon shares the deterministic floating-island artwork used by iOS.
 Regenerate it from the repository root with
 `python3 tools/texture_generator.py --build-android-icon`.
 

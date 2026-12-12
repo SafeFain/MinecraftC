@@ -154,6 +154,34 @@ class TextureGeneratorTests(unittest.TestCase):
             self.assertTrue(all(pixel[3] == 255 for pixel in pixels))
             self.assertGreater(len(set(pixels)), 16)
 
+    def test_startup_island_matches_platform_artwork(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            strip = Path(directory) / "island.png"
+            tg.build_startup_art(strip, tg.DEFAULT_SEED)
+            width, height, pixels = tg.read_generated_png(strip)
+            self.assertEqual((width, height), (96, 384))
+            self.assertEqual((width, height, pixels),
+                             tg.read_generated_png(root / "assets/startup/island.png"))
+            for i in range(4):
+                self.assertTrue(any(p[3] for p in pixels[i*96**2:(i+1)*96**2]))
+            icon = Path(directory) / "AppIcon.appiconset/AppIcon.png"
+            tg.build_ios_app_icon(icon, tg.DEFAULT_SEED)
+            launch = "LaunchIsland.imageset/LaunchIsland.png"
+            self.assertEqual(tg.read_generated_png(Path(directory) / launch),
+                             tg.read_generated_png(root / "ios/Assets.xcassets" / launch))
+            _, _, full = tg.read_generated_png(icon)
+            # The compressor can differ across platforms. Compare the rendered pixels.
+            self.assertEqual((1024, 1024, full),
+                             tg.read_generated_png(root / "packaging/icons/minecraftc.png"))
+            canonical = (root / "packaging/icons/minecraftc.png").read_bytes()
+            for name in ("ios/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+                         "android/app/src/main/res/drawable-nodpi/app_icon.png"):
+                self.assertEqual(canonical, (root / name).read_bytes())
+            tiny = tg.resize_nearest(full, 1024, 1024, 16)
+            self.assertTrue(any(g > 160 and g > b for r,g,b,a in tiny))
+            self.assertTrue(any(b > 210 and b > r for r,g,b,a in tiny))
+
     def test_desktop_app_icons_are_deterministic_and_well_formed(self):
         with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
             a, b = Path(first), Path(second)

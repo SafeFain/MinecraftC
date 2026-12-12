@@ -77,6 +77,7 @@ public:
     bool shouldClose() const { return m_shouldClose; }
     void handleEvent(const void* event) { processEvent(event); }
     void finishEventFrame();
+    void setIslandIcon(const std::vector<uint8_t>& layers);
     void setTitle(const std::string& title);
 
     int width() const { return m_pixelWidth; }

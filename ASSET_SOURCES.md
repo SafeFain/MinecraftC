@@ -24,6 +24,17 @@ under `assets/plugins/official_heaven/`; shared atlases are derived output.
   `--review build-local/natural-pixels-review` for paginated comparisons, 3x3
   repeats, native/enlarged tiles, item boards and mip previews.
 
+## Floating island startup artwork
+
+MinecraftC's original floating island, tree and waterfall were drawn with the
+deterministic `island_art` recipe on 2026-12-12. All four 96×96 pixel layers
+in `assets/startup/island.png`, the desktop icons in `packaging/icons/`, the
+Android launcher and the iOS app and launch images share this source. The
+artwork uses the project GPL-3.0-only license and has no external image inputs.
+
+Rebuild the default-seed artwork from the repository root with
+`python3 tools/texture_generator.py --build-ios-icon --build-android-icon --build-desktop-icons`.
+
 ## Template
 
 - Logical names:
