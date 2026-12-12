@@ -98,6 +98,12 @@ bool projectRay(vec3 point,out vec2 uv){
     return all(greaterThan(uv,vec2(0.001)))&&all(lessThan(uv,vec2(0.999)));
 }
 
+// Never filter the signed water tag with positive distances on land.
+float surfaceDistance(vec2 uv){
+    ivec2 size=textureSize(surfaceData,0);
+    return texelFetch(surfaceData,clamp(ivec2(uv*vec2(size)),ivec2(0),size-1),0).z;
+}
+
 vec3 reflectWater(vec3 p,vec3 ray,vec3 sky){
     int steps=int(post.reflection.x);
     float previous=0.0;
@@ -107,7 +113,7 @@ vec3 reflectWater(vec3 p,vec3 ray,vec3 sky){
         vec3 point=p+ray*travel;
         vec2 uv;
         if(!projectRay(point,uv))break;
-        float hit=textureLod(surfaceData,uv,0).z;
+        float hit=surfaceDistance(uv);
         if(hit>0.01&&length(point-environment.cameraPosition.xyz)>=hit){
             float low=previous,high=travel;
             for(int j=0;j<int(post.reflection.y);++j){
@@ -115,7 +121,7 @@ vec3 reflectWater(vec3 p,vec3 ray,vec3 sky){
                 vec3 q=p+ray*mid;
                 vec2 probe;
                 if(!projectRay(q,probe))break;
-                float depth=textureLod(surfaceData,probe,0).z;
+                float depth=surfaceDistance(probe);
                 if(depth>0.01&&length(q-environment.cameraPosition.xyz)>=depth){
                     high=mid;
                     uv=probe;
@@ -136,34 +142,52 @@ vec3 reflectWater(vec3 p,vec3 ray,vec3 sky){
 vec3 shadeWater(vec3 hdr,vec4 surface){
     vec4 farPoint=environment.inverseVP*vec4(vUv*2.0-1.0,1.0,1.0);
     vec3 ray=normalize(farPoint.xyz/farPoint.w-environment.cameraPosition.xyz);
+    // Inverse of the water-only encoding in chunk.frag. Never interpolate
+    // the bands. A mixed edge has no reliable normal or optical path.
+    float shade=floor(surface.x*0.5+0.25);
+    surface.x-=shade*2.0;
+    if(surface.x<0.0||surface.x>1.0)return hdr;
+    float openSky=smoothstep(0.0,0.93,1.0-shade/15.0);
     vec3 n=decodeNormal(surface.xy);
     if(dot(n,ray)>0.0)n=-n;
     vec3 position=environment.cameraPosition.xyz-ray*surface.z;
     vec3 reflected=reflect(ray,n);
     vec3 sky=waterSky(reflected);
     float fresnel=0.021+0.979*pow(1.0-clamp(-dot(ray,n),0.0,1.0),5.0);
-    if(environment.horizon.w<0.5)return mix(hdr,sky,fresnel*post.reflection.w);
-    float bed=textureLod(opaqueDepth,vUv,0).r;
-    // Distance is radial in both buffers. Reject mixed MSAA and missing samples.
-    float path=bed>0.0?clamp(bed+surface.z,0.0,32.0):12.0;
-    if(path<=0.01)return hdr;
-    vec2 offset=vec2(n.x,-n.z)*post.texelTime.xy*min(28.0,path*5.0);
+    if(environment.horizon.w<0.5)return mix(hdr,sky,openSky*fresnel*post.reflection.w);
+    // Include the texel itself and the footprint toward the top-left.
+    // At an open edge an MSAA resolve against zero can also look like a
+    // plausible *shallow* bed. Use the deep limit when the footprint meets sky.
+    vec4 beds=textureGather(opaqueDepth,vUv-0.25*post.texelTime.xy);
+    float bed=beds.y;
+    // Partial MSAA coverage can resolve a deep bed against zero (sky).
+    // The resulting bed in front of the water is not a zero-length path.
+    bool validBed=bed+surface.z>=0.0 && min(min(beds.x,beds.w),beds.z)>0.0;
+    float path=validBed?min(bed+surface.z,48.0):48.0;
+    // Project the ripple slope into the current camera, including camera yaw.
+    vec2 slope=(environment.vp*vec4(n.x,0.0,n.z,0.0)).xy;
+    vec2 offset=slope*min(0.036,path*0.009)*abs(n.y);
     vec2 sampleUv=clamp(vUv+offset,vec2(0.001),vec2(0.999));
-    float neighbor=textureLod(surfaceData,sampleUv,0).z;
+    float neighbor=surfaceDistance(sampleUv);
     float bottom=textureLod(opaqueDepth,sampleUv,0).r;
-    if(neighbor<0.0&&abs(neighbor-surface.z)<0.6&&bottom+neighbor>0.02&&abs(bottom-bed)<2.0)
+    if(validBed&&neighbor<0.0&&abs(neighbor-surface.z)<0.6&&bottom+neighbor>0.02&&abs(bottom-bed)<2.0)
         hdr=textureLod(sceneColor,sampleUv,0).rgb;
-    vec3 transmission=exp(-path*vec3(0.173,0.082,0.048));
+    // The block-light field already attenuates incident daylight in water.
+    // Only account for the return path here.
+    vec3 transmission=exp(-path*vec3(0.143,0.068,0.046));
     float light=clamp(environment.ambientColorIntensity.w+environment.directColorIntensity.w*
         max(environment.lightDirection.y,0.0)*0.25,0.0,1.0);
-    // Open sky is absent in caves. A submerged wall may be torch-lit.
-    float openSky=smoothstep(0.008,0.14,dot(hdr,vec3(.2126,.7152,.0722)));
-    light*=mix(0.22,1.0,openSky);
-    vec3 scatter=vec3(0.026,0.123,0.185)*light;
+    // Reflection and volume illumination depend on light at the interface,
+    // even when no direct sky reaches the bed.
+    vec3 scatter=vec3(0.022,0.152,0.201)*light*openSky;
+    scatter+=hdr*0.14*(1.0-openSky);
     // At the streaming horizon, converge to the same air colour as the bed.
     float farRange=environment.fogColorDistance.w;
     scatter=mix(scatter,environment.fogColorDistance.rgb,
-        smoothstep(farRange*0.55,farRange,-surface.z));
+        openSky*smoothstep(farRange*0.55,farRange,-surface.z));
+    // A missing bed is open water, not a view of the sky through a
+    // twelve-block slab. Let long paths converge to this same limit.
+    transmission*=1.0-smoothstep(24.0,48.0,path);
     vec3 through=mix(scatter,hdr,transmission);
     vec3 reflection=reflectWater(position+n*0.04,reflected,sky*openSky);
     return mix(through,reflection,min(0.96,fresnel*post.reflection.w));
@@ -179,11 +203,20 @@ void main(){
     }
     vec3 hdr=texture(sceneColor,clamp(uv,vec2(0.0),vec2(1.0))).rgb;
     ivec2 surfaceSize=textureSize(surfaceData,0);
-    vec4 surface=post.gradeScreen.w<0.0?
-        texelFetch(surfaceData,clamp(ivec2(vUv*vec2(surfaceSize)),ivec2(0),surfaceSize-1),0):
-        texture(surfaceData,vUv);
-    if(post.effects.w>0.001&&post.reflection.w>0.001&&surface.z< -0.01&&underwater<0.01)
-        hdr=shadeWater(hdr,surface);
+    ivec2 pixel=clamp(ivec2(vUv*vec2(surfaceSize)),ivec2(0),surfaceSize-1);
+    vec4 surface=texelFetch(surfaceData,pixel,0);
+    if(post.effects.w>0.001&&post.reflection.w>0.001&&surface.z< -0.01&&underwater<0.01){
+        // After the LOD clear, uncovered MSAA samples contain zero in every
+        // channel. Recover the interface before decoding its normal and depth.
+        // Over opaque land alpha contains roughness, not water coverage.
+        float coverage=1.0;
+        if(surface.w>0.0&&surface.w<1.0&&environment.horizon.w>0.5&&
+           texelFetch(opaqueDepth,pixel,0).r==0.0){
+            coverage=surface.w;
+            surface.xyz/=coverage;
+        }
+        hdr=mix(hdr,shadeWater(hdr,surface),coverage);
+    }
     if(abs(post.gradeScreen.w)>0.5){
         vec4 screen=post.gradeScreen.w<0.0?guidedGi(vUv,surface):texture(screenEffects,vUv);
         if(post.gradeScreen.w<0.0){

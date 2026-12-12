@@ -12,7 +12,7 @@ layout(location=1) flat in uint faceVisible;
 layout(location=2) in vec2 relativePosition;
 layout(location=3) in vec3 viewRay;
 layout(location=4) in vec4 edgeDistance;
-layout(location=5) flat in float thickness;
+layout(location=5) in float thickness;
 layout(location=0) out vec4 outColor;
 void main(){
     if(faceVisible==0u)discard;
@@ -33,9 +33,10 @@ void main(){
     float low=1.0-smoothstep(0.04,0.5,sun.y);
     vec3 beam=mix(vec3(1.0,0.985,0.955),vec3(1.0,0.67,0.39),low);
     vec3 fill=mix(vec3(0.58,0.70,0.86),vec3(0.82,0.88,0.96),faceNormal.y*0.5+0.5);
-    float thin=1.0-0.09*thickness;
-    float edge=rim*abs(faceNormal.y);
-    float scatter=(edge*0.085+thin*0.095+through*(0.18+0.24*edge))*detail;
-    vec3 color=cloud.color.rgb*(fill+beam*(direct*0.30+scatter)*clear);
+    float core=smoothstep(0.12,0.94,thickness);
+    float edge=rim*abs(faceNormal.y)*(1.0-core);
+    float scatter=(0.033*edge+0.085*(1.0-core)+through*(0.10+0.16*edge))*detail;
+    fill*=1.0-0.14*core*detail*max(-faceNormal.y,0.0);
+    vec3 color=cloud.color.rgb*(fill+beam*(direct*0.28+scatter)*clear);
     outColor=vec4(color,1.0);
 }

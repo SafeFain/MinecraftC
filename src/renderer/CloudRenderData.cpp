@@ -201,6 +201,17 @@ std::vector<CloudInstance> buildCloudLodInstances(uint64_t worldSeed,
                 layer == 0 ? 3.0f : 2.0f,
                 layer == 0 ? CloudNegativeY : CloudPositiveY};
             if (layer == 0 && !(cell.layers & 2)) box.visibleFaces |= CloudPositiveY;
+            // Share density at every touching corner. A two-layer column
+            // contributes twice the optical thickness of a single layer.
+            for(int corner=0;corner<4;++corner){
+                const int cx=cell.x+(corner&1)*cell.size;
+                const int cz=cell.z+(corner>>1)*cell.size;
+                int layers=0;
+                for(int dz=-1;dz<=0;++dz)for(int dx=-1;dx<=0;++dx)
+                    for(uint8_t mask : {uint8_t(1),uint8_t(2)})
+                        layers+=occupied(cx+dx,cz+dz,mask)?1:0;
+                box.cornerDensity[corner]=static_cast<uint8_t>(layers*255/8);
+            }
             const auto addSide = [&](uint32_t face, bool alongZ, int nx, int nz) {
                 int start = -1;
                 for (int i = 0; i <= cell.size; ++i) {

@@ -1,5 +1,5 @@
 layout(set=LIGHT_SET,binding=0) uniform ChunkEnvironment {
-    vec4 cameraPosition;
+    vec4 cameraPosition; // w: clear daylight weight
     vec4 lightDirection; // xyz: direct-light direction; w: dimension ambient visibility floor
     vec4 directColorIntensity;
     vec4 ambientColorIntensity;
@@ -22,6 +22,7 @@ layout(set=LIGHT_SET,binding=0) uniform ChunkEnvironment {
     mat4 vp;
     vec4 horizon;
     vec4 zenith;
+    uvec4 terrainTiles; // sand, dirt, stone, grass top
 } environment;
 layout(set=LIGHT_SET,binding=1) uniform sampler2D shadowMap;
 layout(set=LIGHT_SET,binding=2) uniform sampler2D actorShadow;

@@ -50,6 +50,7 @@ struct ChunkEnvironmentUniforms {
     std::array<glm::uvec4,32> coverage{};
     glm::mat4 inverseVP{1},vp{1};
     glm::vec4 horizon{0},zenith{0};
+    glm::uvec4 terrainTiles{~0u};
 };
 
 struct ShadowConstants {
@@ -159,7 +160,8 @@ static_assert(sizeof(CloudUniforms) == 128);
 static_assert(offsetof(CloudUniforms, nearRegion) == 112);
 static_assert(sizeof(FrameUniforms) == 128);
 static_assert(offsetof(FrameUniforms, chunkOrigin) == 80);
-static_assert(sizeof(ChunkEnvironmentUniforms) == 1248);
+static_assert(sizeof(ChunkEnvironmentUniforms) == 1264);
+static_assert(offsetof(ChunkEnvironmentUniforms, terrainTiles) == 1248);
 static_assert(offsetof(ChunkEnvironmentUniforms, cascadeTexel) == 448);
 static_assert(offsetof(ChunkEnvironmentUniforms, actorMatrix) == 480);
 static_assert(offsetof(ChunkEnvironmentUniforms, coverage) == 576);

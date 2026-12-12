@@ -141,18 +141,23 @@ void main() {
     int slotIndex=max(int(floor(tile)),0);
     float slot=float(slotIndex);
     int physicalSlot=slotIndex;
+    bvec4 terrain=equal(uvec4(slotIndex),environment.terrainTiles);
+    bool grass=uint(slotIndex)==environment.materialOrigin.w;
+    bool varyTile=!isLod&&(any(terrain)||grass);
+    uint variation=0u;
     if(slotIndex<sequences.length()&&sequences[slotIndex].parameters.x>0u){
         uvec4 p=sequences[slotIndex].parameters;
         float encoded=face>=64.0?face-64.0:face;
         float direction=encoded>=32.0?encoded-32.0:encoded>=16.0?encoded-16.0:encoded;
         uint variant=0u;
-        if(p.x>1u&&direction<5.5){
+        if((p.x>1u&&direction<5.5)||varyTile){
             ivec3 cell=ivec3(floor(materialPosition+environment.materialOriginFraction.xyz-faceNormal(direction)*0.001));
             uint h=p.w;
             h=(h^(uint(cell.x)+environment.materialOrigin.x))*16777619u;h=(h^(uint(cell.y)+environment.materialOrigin.y))*16777619u;
             h=(h^(uint(cell.z)+environment.materialOrigin.z))*16777619u;h=(h^uint(direction))*16777619u;
             h^=h>>16;h*=2246822519u;h^=h>>13;
-            variant=h%p.x;
+            if(direction<5.5)variant=h%p.x;
+            variation=h;
         }
         uint animationFrame=uint(floor(mod(max(environment.weatherParams.x,0.0)*float(p.z)/1000.0,float(p.y))));
         physicalSlot=int(sequences[slotIndex].slots[variant*p.y+animationFrame]);
@@ -160,10 +165,15 @@ void main() {
     ivec2 tileOrigin=ivec2(physicalSlot%tileCount,physicalSlot/tileCount);
     float tiles=float(tileCount);
     vec2 origin=vec2(tileOrigin);
-    vec2 localPixel=mix(vec2(0.5),vec2(15.5),fract(tileUv));
+    // Mirror only isotropic ground tiles. Differentiate before the per-cell
+    // transform to keep greedy quad boundaries out of the mip calculation.
+    vec2 flip=vec2(1.0);
+    if(varyTile&&!grass)
+        flip=vec2(1.0)-2.0*vec2((variation>>8)&1u,(variation>>9)&1u);
+    vec2 localPixel=8.0+(fract(tileUv)-0.5)*15.0*flip;
     vec2 uv=(origin+localPixel/16.0)/tiles;
-    vec2 dx=dFdx(tileUv)*(15.0/16.0)/tiles;
-    vec2 dy=dFdy(tileUv)*(15.0/16.0)/tiles;
+    vec2 dx=dFdx(tileUv)*flip*(15.0/16.0)/tiles;
+    vec2 dy=dFdy(tileUv)*flip*(15.0/16.0)/tiles;
     vec4 texel=textureGrad(blockAtlas,uv,dx,dy);
     float encodedFace=face>=64.0?face-64.0:face;
     bool alwaysCutoutLeaf=encodedFace>=32.0;
@@ -178,6 +188,7 @@ void main() {
     vec4 properties=vec4(0.82,0.0,0.0,1.0);
     if(materialDetail){
         tangentNormal=textureGrad(normalAtlas,uv,dx,dy).xyz*2.0-1.0;
+        tangentNormal.xy*=flip;
         properties=textureGrad(propertyAtlas,uv,dx,dy);
     }
     texel.a*=lighting.w;
@@ -207,25 +218,37 @@ void main() {
                              detailStrength*environment.materialParams.w);
     // Integer harmonics keep phases continuous at floating-origin wraps.
     vec2 phase=stableXZ*(6.28318530718/4096.0);
+    if(varyTile){
+        float tint=float((variation>>16)&255u)/255.0-0.5;
+        if(grass){
+            texel.rgb*=1.0+tint*vec3(0.32,0.22,0.13);
+        }else{
+            float region=sin(dot(phase,vec2(74,109)))*sin(dot(phase,vec2(-125,48)));
+            texel.rgb*=1.0+(0.050*tint+0.044*region);
+            if(terrain.x)texel.rgb*=vec3(1.045,1.035,1.065);
+            if(terrain.y)texel.rgb*=vec3(1.025,1.0,0.975);
+        }
+    }
     if(isWater&&surfaceFace<0.5){
         float time=environment.weatherParams.x;
-        vec2 wave=vec2(sin(phase.x*469.0+time*1.35)+
-                       sin(phase.y*854.0-time*0.84),
-                       cos(phase.y*437.0-time*1.08)+
-                       cos(phase.x*763.0+time*0.73));
+        // Superpose travelling slopes instead of two independent axial ripples.
+        float distanceToEye=length(worldPosition-environment.cameraPosition.xyz);
+        float swell=sin(dot(phase,vec2(359,137))+time*1.07);
+        float crossWave=cos(dot(phase,vec2(-541,473))-time*1.46+1.45*swell);
+        vec2 wave=vec2(0.82,0.31)*swell+vec2(-0.55,0.49)*crossWave
+                 +vec2(0.34,0.50)*cos(dot(phase,vec2(705,1037))+time*1.82+1.32*crossWave);
         float motion=environment.visualParams.x;
         if(motion>0.001){
-            wave+=vec2(
-                sin(phase.x*1415.0-time*1.91)+
-                cos(phase.y*1584.0+time*1.37),
-                cos(phase.y*1362.0+time*1.63)+
-                sin(phase.x*1767.0-time*1.12))*0.34*motion;
+            float detail=1.0-smoothstep(10.0,42.0,distanceToEye);
+            wave+=detail*motion*(
+                vec2(0.39,-0.14)*cos(dot(phase,vec2(2293,-819))-time*2.73)
+               +vec2(0.11,0.33)*sin(dot(phase,vec2(1175,3525))+time*3.33));
             float rainRipple=sin((phase.x+phase.y)*3455.0+time*8.0)*
-                environment.weatherParams.y*motion;
+                environment.weatherParams.y*motion*detail;
             wave+=vec2(rainRipple,-rainRipple)*0.24;
         }
         normal=normalize(geometricNormal+vec3(wave.x,0.0,wave.y)*
-            (0.025+0.006*motion)*mix(1.0,0.38,smoothstep(12.0,56.0,length(worldPosition-environment.cameraPosition.xyz))));
+            (0.030+0.012*motion)*mix(1.0,0.16,smoothstep(8.0,47.0,distanceToEye)));
     }else if(leafSurface&&environment.visualParams.x>0.001){
         float leafWave=sin(environment.weatherParams.x*1.07+
             dot(phase,vec2(398.0,541.0)));
@@ -254,6 +277,8 @@ void main() {
     }
 
     float roughness=isWater?0.08:mix(properties.r,0.82,step(5.5,surfaceFace));
+    if(terrain.x)roughness=max(roughness,0.89);
+    if(terrain.z)roughness=max(roughness,0.72);
     if(wetness>0.001&&!isWater){
         float pool=smoothstep(0.58,0.76,valueNoise(stableXZ*0.075+vec2(17.0,31.0)));
         roughness=mix(roughness,0.16,wetness*(0.48+pool*0.44));
@@ -282,8 +307,6 @@ void main() {
     float distanceToCamera=length(worldPosition-environment.cameraPosition.xyz);
     float outside=environment.lightDirection.w>0.0?1.0:skyLight;
     vec3 localFog=mix(ambient*0.34,environment.fogColorDistance.rgb,outside);
-    color=airPerspective(color,localFog,distanceToCamera,environment.materialParams.z,
-        environment.fogColorDistance.w,environment.weatherParams.y,outside);
     opaqueDistance=distanceToCamera;
     float opacity=texel.a*frame.tint.a;
     if(isWater){
@@ -291,17 +314,40 @@ void main() {
         if(environment.horizon.w>0.5&&!isLod){
             opacity=surfaceFace<0.5?0.075:0.20;
             color+=highlight*3.0;
+        }else if(surfaceFace<0.5&&environment.zenith.w<0.01){
+            // No bed attachment. At grazing angles the return path through
+            // open water outlasts the visible bed. Fade out transmission
+            // before the background switches from terrain to sky.
+            float facing=abs(dot(viewDir,geometricNormal));
+            float longPath=(1.0-smoothstep(0.36,0.80,facing))*
+                smoothstep(1.0,5.0,distanceToCamera);
+            opacity=mix(opacity*0.74,1.0,longPath);
+            vec3 volume=vec3(0.022,0.152,0.201)*illumination;
+            color=mix(color,volume+highlight,longPath*0.85);
+            color=mix(color,environment.horizon.rgb*0.76,skyLight*grazing);
         }else{
             opacity=mix(opacity*0.74,0.84,grazing);
             color=mix(color,environment.fogColorDistance.rgb,skyLight*grazing);
         }
     }
-    outColor=vec4(color,opacity);
+    color=airPerspective(color,localFog,distanceToCamera,environment.materialParams.z,
+        environment.fogColorDistance.w,environment.weatherParams.y,outside,environment.cameraPosition.w);
+    // A far-facing wall at the end of a water strip is an exit surface.
+    // Do not let its later draw overwrite the entry plane in the same chunk.
+    // zenith.w carries the underwater state. Inside, the exit is visible.
+    bool exitWall=isWater&&surfaceFace>1.5&&environment.zenith.w<0.01&&
+        dot(viewDir,geometricNormal)<0.0;
+    outColor=vec4(color,exitWall?0.0:opacity);
     float signedDistance=isWater?-distanceToCamera:distanceToCamera;
     float emissiveMarker=(isLava||properties.b>0.01)?2.0:0.0;
-    float surfaceCoverage=isWater?1.0:
+    float surfaceCoverage=isWater?(exitWall?0.0:1.0):
         step(0.995,texel.a*frame.tint.a);
-    outSurface=vec4(encodeNormal(normal),signedDistance,
+    vec2 encodedNormal=encodeNormal(normal);
+    // Water owns negative distances. Alpha must stay one to replace the bed
+    // in this blended attachment. Keep exposed water in the most precise
+    // FP16 interval and leave guard bands for partially resolved shoreline pixels.
+    if(isWater)encodedNormal.x+=2.0*round(15.0*(1.0-clamp(light.x,0.0,1.0)));
+    outSurface=vec4(encodedNormal,signedDistance,
         surfaceCoverage>0.5?(isWater?1.0:
             clamp(roughness,0.0,1.0)+emissiveMarker):0.0);
     outGiSurface=vec4(albedo*frame.tint.rgb,

@@ -32,7 +32,8 @@ const std::array<Scene,3> outdoorScenes{{
     {"grove",{-9,67,-7},{-8,66,4}},
     {"ridge",{15,75,-20},{-7,71,22}}
 }};
-const std::array<Scene,13> reviewScenes{{
+const std::array<Scene,14> reviewScenes{{
+    {"deep",{8,66,-4},{8,63,18}},
     {"pasture",{-8,66.65f,-5},{-8,66,1}},
     {"estuary",{8,69,-8},{7,67,48}},
     {"waterfall",{10,66,1},{8,66,10}},
@@ -147,6 +148,13 @@ void run(const Options& o, const Scene& scene, const Tier& tier, std::ofstream& 
     if(outdoor){
         const BlockId liquid=view=="nether"?BlockId::LAVA:BlockId::WATER;
         for(int z=-32;z<48;++z)for(int x=-32;x<48;++x){
+            if(view=="deep"){
+                // Steps reach beyond the eight water cells that extinguish direct sky.
+                const int bed=63-std::clamp((z+2)/2,0,16);
+                for(int y=46;y<=bed;++y)put(x,y,z,x<8?BlockId::SAND:BlockId::STONE);
+                for(int y=bed+1;y<=63;++y)put(x,y,z,liquid);
+                continue;
+            }
             if(view=="estuary"){
                 // Match the banks across repeated 80-block strips.
                 const float bend=std::sin(float(z+32)*glm::two_pi<float>()/80.f);
@@ -172,7 +180,7 @@ void run(const Options& o, const Scene& scene, const Tier& tier, std::ofstream& 
                 if(y<=66)for(int x=11;x<=13;++x)put(x,y,7,BlockId::GLASS);
             }
         }
-        if(view!="estuary")for(int z=3;z<=23;z+=7)for(int x=-23;x<-2;x+=7){
+        if(view!="estuary"&&view!="deep")for(int z=3;z<=23;z+=7)for(int x=-23;x<-2;x+=7){
             for(int i=-2;i<=2;++i)for(int j=-2;j<=2;++j)for(int h=69;h<=71;++h)
                 if(std::abs(i)+std::abs(j)+h-69<5)put(x+i,h,z+j,BlockId::LEAVES);
             for(int y=65;y<70;++y)put(x,y,z,BlockId::WOOD);
@@ -191,7 +199,10 @@ void run(const Options& o, const Scene& scene, const Tier& tier, std::ofstream& 
     for(auto& c:chunks)for(int y=Config::WORLD_MIN_Y;y<=(outdoor?90:76);++y)for(int z=0;z<16;++z)for(int x=0;x<16;++x){
         const int wx=c->cx*16+x,wz=c->cz*16+z;
         const bool roof=!outdoor&&wx>=1&&wx<=15&&wz>=0&&wz<=16&&y<=74;
-        c->setSkyLight(x,y,z,roof?5:15);
+        const int sky=view=="deep"
+            ? std::max(0,15-std::max(0,64-y)*getLightDampening(BlockId::WATER))
+            : roof?5:15;
+        c->setSkyLight(x,y,z,static_cast<uint8_t>(sky));
         const int torch=std::abs(wx-4)+std::abs(y-66)+std::abs(wz-10);
         const int crystal=std::abs(wx-12)+std::abs(y-66)+std::abs(wz-10);
         c->setBlockLight(x,y,z,outdoor?0:uint8_t(std::max(0,12-std::min(torch,crystal))));
@@ -358,6 +369,41 @@ void run(const Options& o, const Scene& scene, const Tier& tier, std::ofstream& 
     }
     VulkanDiagnostics::requestCapture(renderer); frame();
     const auto image=VulkanDiagnostics::readCapture(renderer);
+    const bool highWide=tier.quality==VisualQuality::High&&window.width()*9==window.height()*16;
+    if(view=="deep"&&highWide&&(o.disable.empty()||o.disable=="reflection")){
+        // The submerged steps end at the frustum's view of open water. Both
+        // stone and sand have the same incident sky on either side of that edge.
+        const auto waterBand=[&](int xPercent,int yPercent){
+            std::vector<double> samples;
+            for(int y=window.height()*yPercent/100;y<window.height()*(yPercent+2)/100;++y)
+                for(int x=window.width()*xPercent/100;x<window.width()*(xPercent+6)/100;++x){
+                    const size_t k=4*(size_t(y)*window.width()+x);
+                    samples.push_back((image.at(k+1)+image.at(k+2))/510.0);
+                }
+            return percentile(samples,0.5);
+        };
+        for(int x : {32,62}){
+            const double covered=waterBand(x,68),open=waterBand(x,62);
+            if(covered<0.29||std::abs(open-covered)>0.19)
+                throw std::runtime_error("Deep water lost skylight at the bed boundary");
+        }
+    }
+    if(view=="estuary"&&highWide&&o.disable.empty()&&window.height()>=360){
+        // The first strip begins 56 blocks away. Scan the middle of the
+        // channel for a one-row dip where MSAA resolves against cleared LOD.
+        const auto row=[&](int y){
+            double sum=0;
+            const int left=window.width()*46/100,right=window.width()*54/100;
+            for(int x=left;x<right;++x){
+                const size_t k=4*(size_t(y)*window.width()+x);
+                sum+=(image.at(k+1)+image.at(k+2))/510.0;
+            }
+            return sum/(right-left);
+        };
+        for(int y=window.height()*53/100;y<window.height()*55/100;++y)
+            if(row(y)+0.09<std::min(row(y-2),row(y+2)))
+                throw std::runtime_error("Dark water seam at the near/LOD transition");
+    }
     std::ofstream ppm(o.output/(name+".ppm"),std::ios::binary);
     ppm << "P6\n" << window.width() << ' ' << window.height() << "\n255\n";
     for(size_t i=0;i<image.size();i+=4)ppm.write(reinterpret_cast<const char*>(image.data()+i),3);
@@ -389,7 +435,7 @@ void run(const Options& o, const Scene& scene, const Tier& tier, std::ofstream& 
 int main(int argc,char** argv)try {
     try{
         Options o;
-        if(argc<3)throw std::runtime_error("usage: vulkan_gi_benchmark assets output [--width N --height N --frames N --warmup N --scene all|colored-room|cave-entry|thin-wall|outdoor|review|shore|grove|ridge|estuary|waterfall|pasture --tier all|low|medium|high|very-high-off|very-high|ultra --disable bloom|ao|shafts|reflection|atmosphere --reference --cycle]");
+        if(argc<3)throw std::runtime_error("usage: vulkan_gi_benchmark assets output [--width N --height N --frames N --warmup N --scene all|colored-room|cave-entry|thin-wall|outdoor|review|deep|shore|grove|ridge|estuary|waterfall|pasture --tier all|low|medium|high|very-high-off|very-high|ultra --disable bloom|ao|shafts|reflection|atmosphere --reference --cycle]");
         o.assets=std::filesystem::absolute(argv[1]);o.output=std::filesystem::absolute(argv[2]);
         for(int i=3;i<argc;++i){
             const std::string key=argv[i];

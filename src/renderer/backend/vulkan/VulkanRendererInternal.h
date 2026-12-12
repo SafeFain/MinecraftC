@@ -88,7 +88,8 @@ static_assert(offsetof(ParticleRenderData, phase) == 16);
 static_assert(offsetof(ParticleRenderData, texture) == 20);
 static_assert(offsetof(ParticleRenderData, size) == 24);
 static_assert(offsetof(ParticleRenderData, rotation) == 28);
-static_assert(sizeof(CloudInstance) == 28);
+static_assert(sizeof(CloudInstance) == 32);
+static_assert(offsetof(CloudInstance, cornerDensity) == 28);
 static_assert(offsetof(CloudInstance, width) == 12);
 static_assert(offsetof(CloudInstance, height) == 20);
 static_assert(offsetof(CloudInstance, visibleFaces) == 24);
@@ -2153,7 +2154,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         lighting.inverseVP=postProcess.inverseViewProjection*glm::inverse(clipSpaceCorrection());
         lighting.vp=glm::inverse(lighting.inverseVP);
         lighting.horizon={postProcess.environment.horizonColor,swapchain.waterDepth?1.f:0.f};
-        lighting.zenith={postProcess.environment.zenithColor,0};
+        lighting.zenith={postProcess.environment.zenithColor,postProcess.underwater};
         ChunkFrameBuffer& frame = chunkBuffers[currentFrame];
         std::memcpy(frame.uniform.mapped, &submittedChunkEnvironment,
                     sizeof(submittedChunkEnvironment));
@@ -2610,7 +2611,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         VkDescriptorSet boundChunkSet = VK_NULL_HANDLE;
         VkBuffer boundVertexBuffer = VK_NULL_HANDLE;
         VkBuffer boundIndexBuffer = VK_NULL_HANDLE;
-        const auto drawBasicSubmissions = [&](const std::vector<DrawCommand>& draws) {
+        const auto drawBasicSubmissions = [&](const std::vector<DrawCommand>& draws, bool viewModel=false) {
         for (const DrawCommand& draw : draws) {
             const auto meshIt = meshes.find(draw.mesh.value);
             const auto materialIt = materials.find(draw.material.value);
@@ -2667,6 +2668,11 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
             const uint32_t count = draw.indexCount ? draw.indexCount : mesh.indexCount;
             const glm::mat4 drawViewProjection = draw.useCustomViewProjection
                 ? draw.viewProjection : submittedFrame.projection * submittedFrame.view;
+            // The hand uses its own perspective. Pass the two inverse projection
+            // scales to reconstruct view-relative normals without another matrix.
+            glm::vec2 viewScale(0);
+            if (viewModel)
+                viewScale = {1.0f/drawViewProjection[0][0],1.0f/drawViewProjection[1][1]};
             const FrameUniforms constants{
                 clipSpaceCorrection() * drawViewProjection * draw.model,
                 {static_cast<float>(material.desc.atlasTilesPerSide),
@@ -2676,7 +2682,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
                 glm::vec4(glm::vec3(draw.model[3]),
                           draw.lod ? draw.lodMaximumDistance : 0.0f), draw.tint,
                 material.desc.pipeline==MaterialPipeline::UnlitTextured
-                    ? glm::vec4(draw.worldLight,0,0) : draw.lodWorldOriginAndGrids};
+                    ? glm::vec4(draw.worldLight,viewScale) : draw.lodWorldOriginAndGrids};
             vkCmdPushConstants(command, swapchain.pipelineLayout,
                 VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                 0, sizeof(constants), &constants);
@@ -2802,7 +2808,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
             boundChunkSet = VK_NULL_HANDLE;
             boundVertexBuffer = VK_NULL_HANDLE;
             boundIndexBuffer = VK_NULL_HANDLE;
-            drawBasicSubmissions(submittedViewModels);
+            drawBasicSubmissions(submittedViewModels,true);
         }
         vkCmdEndRenderPass(command);
     }

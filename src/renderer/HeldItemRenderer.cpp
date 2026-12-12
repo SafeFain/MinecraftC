@@ -292,12 +292,13 @@ void HeldItemRenderer::updateUseState(bool charging, float charge, bool blocking
 }
 
 void HeldItemRenderer::drawItem(const ItemStack& item, const glm::mat4& vp,
-                                const glm::mat4& transform, bool firstPerson) {
+                                const glm::mat4& transform, bool firstPerson, glm::vec2 light) {
     if(item.empty())return;
-    if(drawPluginModel(item,vp,transform,firstPerson,false,enchantedSheen(item,m_animationTime)))return;
+    if(drawPluginModel(item,vp,transform,firstPerson,false,enchantedSheen(item,m_animationTime),light))return;
     const CachedMesh cached=meshFor(item.id);
     if(!cached.handle)return;
     DrawCommand held;
+    held.worldLight=light;
     held.mesh=cached.handle;
     held.material=cached.toolModel ? m_toolMaterial :
         (cached.blockAtlas ? m_blockMaterial : m_itemMaterial);
@@ -317,7 +318,7 @@ void HeldItemRenderer::drawItem(const ItemStack& item, const glm::mat4& vp,
 
 void HeldItemRenderer::renderFirstPerson(const ItemStack& item, const ItemStack& offhand,
                                          float swing, float attackStrength, float aspect,
-                                         const glm::mat4& movementTransform) {
+                                         const glm::mat4& movementTransform, SmoothLightSample eyeLight) {
     if(!m_renderer)return;
     FrameData frame;frame.projection=glm::perspective(glm::radians(70.0f),aspect,.05f,8.0f);
     m_renderer->beginViewModel(frame.projection);
@@ -326,6 +327,7 @@ void HeldItemRenderer::renderFirstPerson(const ItemStack& item, const ItemStack&
         glm::translate(glm::mat4(1),glm::vec3(0,-lowered,0)) *
         firstPersonSwingTransform(swing);
     DrawCommand arm;arm.mesh=m_armMesh;arm.material=m_armMaterial;
+    arm.worldLight={eyeLight.sky,eyeLight.block};
     arm.viewProjection=frame.projection;arm.useCustomViewProjection=true;
     arm.model=motion*glm::translate(glm::mat4(1),{.58f,-.66f,-.82f})*
         glm::rotate(glm::mat4(1),glm::radians(-18.0f),glm::vec3(0,0,1))*
@@ -370,7 +372,7 @@ void HeldItemRenderer::renderFirstPerson(const ItemStack& item, const ItemStack&
             glm::rotate(glm::mat4(1),glm::radians(bow ? 35.0f : 25.0f),glm::vec3(0,1,0))*
             glm::scale(glm::mat4(1),glm::vec3(cached.blockAtlas ? .32f : .46f*std::sqrt(itemHorizontal)));
         drawItem(item,frame.projection,
-            !bow && cached.toolModel ? toolFirstPersonPose(swing,attackStrength,aspect,movementTransform) : pose,true);
+            !bow && cached.toolModel ? toolFirstPersonPose(swing,attackStrength,aspect,movementTransform) : pose,true,arm.worldLight);
     }
     if(offhand.id==ItemId::SHIELD && !offhand.empty() && !drawingBow) {
         const float r=m_use.shieldRaise;
@@ -381,7 +383,7 @@ void HeldItemRenderer::renderFirstPerson(const ItemStack& item, const ItemStack&
         m_renderer->draw(arm);
         drawItem(offhand,frame.projection,left*
             glm::rotate(glm::mat4(1),glm::radians(25.0f*(1-r)),glm::vec3(0,1,0))*
-            glm::scale(glm::mat4(1),glm::vec3(.66f*horizontal)),true);
+            glm::scale(glm::mat4(1),glm::vec3(.66f*horizontal)),true,arm.worldLight);
     }
 }
 

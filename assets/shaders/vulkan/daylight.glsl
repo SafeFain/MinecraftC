@@ -14,11 +14,13 @@ vec3 surfaceLight(vec3 n, vec3 sun, vec3 direct, vec3 ambient, vec2 light,
 }
 
 vec3 airPerspective(vec3 color, vec3 horizon, float distanceToEye,
-                    float nearRange, float farRange, float rain, float outdoor) {
+                    float nearRange, float farRange, float rain, float outdoor, float clearSun) {
     float start=min(nearRange*0.27,36.0);
     float d=max(distanceToEye-start,0.0);
     float span=max(farRange-start,1.0);
     float haze=d/max(nearRange,1.0);
     float extinction=3.6*(d/span)*(d/span)+haze*(0.21+rain*0.63)*outdoor;
+    // Keep the streaming boundary concealed even on clear days.
+    extinction*=1.0-0.34*clearSun*(1.0-smoothstep(0.58,0.98,d/span));
     return mix(color,horizon,1.0-exp(-extinction));
 }

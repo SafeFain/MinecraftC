@@ -55,7 +55,7 @@ void main() {
     float sheen=pow(max(dot(surfaceNormal,halfDir),0.0),12.0)*0.028;
     color+=data.directColor.rgb*sheen*max(dot(surfaceNormal,light),0.0)*visible*local.x;
     color=airPerspective(color,data.fogColorEnd.rgb,length(worldPosition-data.cameraFogStart.xyz),
-        data.fogColorEnd.w,max(data.fogColorEnd.w,data.options.z),data.options.x,local.x);
+        data.fogColorEnd.w,max(data.fogColorEnd.w,data.options.z),data.options.x,local.x,environment.cameraPosition.w);
     if(instance.params.z>0.5)color=pow(max(color,vec3(0.0)),vec3(1.0/2.2));
     opaqueDistance=length(worldPosition-data.cameraFogStart.xyz);
     outColor=vec4(color,base.a);

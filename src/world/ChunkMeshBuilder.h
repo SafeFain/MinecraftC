@@ -765,10 +765,23 @@
                     float fy = static_cast<float>(y);
                     float fz = static_cast<float>(z);
                     float sky = normalizedLight(x,y,z).x;
+                    const size_t first = vertices.size();
                     emitCrossPlane(fx + 0.12f, fz + 0.12f,
                                    fx + 0.88f, fz + 0.88f, fy, sky, props);
                     emitCrossPlane(fx + 0.88f, fz + 0.12f,
                                    fx + 0.12f, fz + 0.88f, fy, sky, props);
+                    if (id == BlockId::TALL_GRASS) {
+                        // Keep roots fixed and use the same shape for shadow casters.
+                        uint32_t h = (uint32_t(chunkWorldX)+uint32_t(x))*0x9e3779b9u ^
+                                     (uint32_t(chunkWorldZ)+uint32_t(z))*0x85ebca6bu;
+                        h ^= h >> 16;
+                        const float lean = (float(h & 15u)-7.5f)*0.009f;
+                        const float height = 0.83f + float((h>>4)&15u)*0.011f;
+                        for (size_t i : {first+2, first+3, first+6, first+7}) {
+                            vertices[i].px += lean;
+                            vertices[i].py = fy + height;
+                        }
+                    }
                 }
             }
         }

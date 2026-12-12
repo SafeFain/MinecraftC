@@ -394,10 +394,27 @@ VoxelGiStatus VulkanRenderer::voxelGiStatus() const {
     return m_impl->voxelGiRuntime;
 }
 
+namespace {
+float clearSun(const RenderEnvironment& env) {
+    if ((env.skyFlags & SkyNoAtmosphere) || env.skyStyle != RenderSkyStyle::Standard)
+        return 0.0f;
+    return glm::smoothstep(0.10f, 0.53f, env.sunDirection.y) *
+        (1.0f - env.rainIntensity) * (1.0f - env.lightningFlash);
+}
+
+RenderEnvironment sceneDaylight(RenderEnvironment env) {
+    const float sun = clearSun(env);
+    env.directIntensity *= 1.0f + 0.14f * sun;
+    env.directColor *= glm::mix(glm::vec3(1), glm::vec3(1.0f, 0.983f, 0.938f), sun);
+    return env;
+}
+} // namespace
+
 void VulkanRenderer::finishScene(const PostProcessState& state) {
     if (!m_impl || !m_impl->frameBegun)
         throw std::logic_error("Vulkan scene composition requires an active frame");
     m_impl->postProcess = state;
+    m_impl->postProcess.environment = sceneDaylight(state.environment);
     m_impl->sceneFinished = true;
     // Composition also presents an intentionally empty scene, such as menus.
     m_impl->drawQueued = true;
@@ -413,13 +430,18 @@ void VulkanRenderer::setViewProjection(const glm::mat4& value) {
     }
 }
 
-void VulkanRenderer::setEnvironment(const RenderEnvironment& environment,
+void VulkanRenderer::setEnvironment(const RenderEnvironment& source,
                                     const glm::vec3& cameraPosition) {
-    m_environment = environment;
+    m_environment = sceneDaylight(source);
+    const auto& environment = m_environment;
     m_cameraPosition = cameraPosition;
     if (!m_impl) return;
     ChunkEnvironmentUniforms& chunk = m_impl->submittedChunkEnvironment;
-    chunk.cameraPosition = glm::vec4(cameraPosition, 0.0f);
+    chunk.cameraPosition = glm::vec4(cameraPosition, clearSun(source));
+    chunk.terrainTiles = glm::uvec4(
+        getAtlasTextureIndex(BlockTexture::Sand), getAtlasTextureIndex(BlockTexture::Dirt),
+        getAtlasTextureIndex(BlockTexture::Stone), getAtlasTextureIndex(BlockTexture::GrassTop));
+    chunk.materialOrigin.w = getAtlasTextureIndex(BlockTexture::TallGrass);
     chunk.lightDirection = glm::vec4(environment.lightDirection,(environment.skyFlags&SkyCavernAmbient)?.6f:0.f);
     chunk.directColorIntensity = glm::vec4(
         environment.directColor, environment.directIntensity);

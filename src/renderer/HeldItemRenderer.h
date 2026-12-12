@@ -26,7 +26,8 @@ public:
     void updateUseState(bool bowCharging, float charge, bool blocking, float dt);
     void renderFirstPerson(const ItemStack& item, const ItemStack& offhand, float swingProgress,
                            float attackStrength,
-                           float aspectRatio, const glm::mat4& movementTransform);
+                           float aspectRatio, const glm::mat4& movementTransform,
+                           SmoothLightSample eyeLight = {-1.0f,0.0f});
     glm::vec3 firstPersonFishingTip(float swing, float attackStrength, float aspect,
         const glm::mat4& movement, const glm::mat4& worldViewProjection) const;
     static glm::vec3 thirdPersonFishingTip(const glm::mat4& hand);
@@ -79,5 +80,6 @@ private:
     bool drawPluginModel(const ItemStack&,const glm::mat4&,const glm::mat4&,bool,bool=false,glm::vec4=glm::vec4(1),glm::vec2=glm::vec2(-1));
     CachedMesh meshFor(ItemId item);
     void drawItem(const ItemStack& item, const glm::mat4& vp,
-                  const glm::mat4& transform, bool firstPerson);
+                  const glm::mat4& transform, bool firstPerson,
+                  glm::vec2 light = glm::vec2(-1));
 };

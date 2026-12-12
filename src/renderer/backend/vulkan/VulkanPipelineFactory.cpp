@@ -1373,11 +1373,12 @@ void VulkanPipelineFactory::createSecondaryPipelines(
 
         const VkVertexInputBindingDescription cloudBinding{
             0, sizeof(CloudInstance), VK_VERTEX_INPUT_RATE_INSTANCE};
-        const std::array<VkVertexInputAttributeDescription, 3> cloudAttributes{{
+        const std::array<VkVertexInputAttributeDescription, 4> cloudAttributes{{
             {0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(CloudInstance, x)},
             {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(CloudInstance, depth)},
             {2, 0, VK_FORMAT_R32_UINT,
-             offsetof(CloudInstance, visibleFaces)}}};
+             offsetof(CloudInstance, visibleFaces)},
+            {3, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(CloudInstance, cornerDensity)}}};
         VkPipelineVertexInputStateCreateInfo cloudVertexInput{};
         cloudVertexInput.sType =
             VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
@@ -1718,9 +1719,14 @@ void VulkanPipelineFactory::createSecondaryPipelines(
             VkPipelineColorBlendStateCreateInfo blend{};
             blend.sType =
                 VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-            VkPipelineColorBlendAttachmentState disabledSurface{};
+            // A view-model fragment replaces background water and AO metadata.
+            // Other basic draws preserve the previous surface (alpha zero).
+            auto mask = attachment;
+            mask.blendEnable = VK_TRUE;
+            mask.srcColorBlendFactor = mask.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+            mask.dstColorBlendFactor = mask.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             const std::array<VkPipelineColorBlendAttachmentState,4> attachments{
-                attachment, disabledSurface, disabledSurface};
+                attachment, mask, {}, {}};
             blend.attachmentCount = inputs.waterDepth ? 4u : inputs.voxelGiEnabled ? 3u :
                 inputs.surfaceDataEnabled ? 2u : 1u;
             blend.pAttachments = attachments.data();

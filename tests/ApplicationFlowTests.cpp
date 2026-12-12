@@ -312,6 +312,12 @@ void checkDroppedItems(const std::filesystem::path& assets) {
     items.renderDropped({ItemId::DIAMOND,1,0},glm::mat4(1),position,1,1,{.25f,.75f});
     require(!renderer.draws.empty()&&renderer.draws.front().worldLight==glm::vec2(.25f,.75f),
             "sky and block light must be independent on dropped meshes");
+    renderer.draws.clear();
+    items.renderFirstPerson({ItemId::DIAMOND,1,0},{ItemId::SHIELD,1,0},
+                            1,1,1.6f,glm::mat4(1),{.35f,.65f});
+    require(renderer.draws.size()>=4 && std::all_of(renderer.draws.begin(),renderer.draws.end(),
+        [](const DrawCommand& draw){return draw.worldLight==glm::vec2(.35f,.65f);}),
+        "arm, offhand and held draws must share independent eye light samples");
     items.reset();
     require(renderer.meshes.empty() && renderer.materials.empty() && renderer.textures.empty(),
             "shared item renderer leaked cached resources");

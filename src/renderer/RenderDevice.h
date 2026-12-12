@@ -112,7 +112,7 @@ struct DrawCommand {
     float lodMinimumDistance = 0.0f;
     float lodMaximumDistance = 0.0f;
     glm::vec4 lodWorldOriginAndGrids{0.0f};
-    // Only world-space PositionUv draws opt in. Menus and view models stay unlit.
+    // PositionUv world and first-person draws opt in. Negative sky keeps menus unlit.
     glm::vec2 worldLight{-1.0f};
 };
 

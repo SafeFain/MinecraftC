@@ -37,7 +37,7 @@ std::shared_ptr<model::ModelAsset> makeModel(model::AlphaMode mode) {
 }
 
 // Exercise the same PositionUv pipeline as world drops, including the opt-out
-// for unlit view models. Keep the source white so multiplying light twice fails.
+// for unlit previews. Keep the source white so multiplying light twice fails.
 void droppedLightReadback(VulkanRenderer& renderer) {
     MeshData mesh;
     mesh.vertices={{{-1,-1,0},{}},{{1,-1,0},{}},{{1,1,0},{}},{{-1,1,0},{}}};
@@ -54,11 +54,17 @@ void droppedLightReadback(VulkanRenderer& renderer) {
     const glm::vec3 eye(0,0,4);
     const auto vp=glm::perspective(glm::radians(60.f),1.f,.1f,64.f)*
         glm::lookAt(eye,glm::vec3(0),glm::vec3(0,1,0));
-    const auto sample=[&](glm::vec2 local) {
+    const auto sample=[&](glm::vec2 local,bool firstPerson=false) {
         draw.worldLight=local;
         renderer.beginFrame();
         renderer.setEnvironment(RenderEnvironment{},eye);
         renderer.setViewProjection(vp);
+        if(firstPerson){
+            draw.viewProjection=glm::perspective(glm::radians(70.f),1.f,.05f,8.f);
+            draw.useCustomViewProjection=true;
+            draw.model=glm::translate(glm::mat4(1),glm::vec3(0,0,-2));
+            renderer.beginViewModel(draw.viewProjection);
+        }
         renderer.draw(draw);
         PostProcessState post;
         post.inverseViewProjection=glm::inverse(vp);
@@ -73,6 +79,9 @@ void droppedLightReadback(VulkanRenderer& renderer) {
     const auto dark=sample({0,0}),day=sample({1,0}),torch=sample({0,1}),unlit=sample({-1,-1});
     if(dark.r>45||day.r<120||torch.r<180||torch.r<torch.b+25||unlit.b<200)
         throw std::runtime_error("world drop light or view model isolation failed");
+    const auto handDark=sample({0,0},true),handDay=sample({1,0},true),handTorch=sample({0,1},true);
+    if(handDark.r>45||handDay.r<120||handTorch.r<handTorch.b+25)
+        throw std::runtime_error("first-person eye lighting is missing or applied twice");
     renderer.waitIdle();
     renderer.destroyMaterial(draw.material);
     renderer.destroyTexture(material.baseColorTexture);

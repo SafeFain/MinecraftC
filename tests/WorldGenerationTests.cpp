@@ -1463,6 +1463,13 @@ void testWorldMeshContracts() {
     mesh.build(0, 0, meshBlocks.data(), maxY,
                [](int, int, int) { return BlockId::AIR; },
                [](int, int, int) -> LightSample { return {}; });
+    int roots=0, tips=0;
+    for(const auto& v : mesh.vertices){
+        if(v.face!=6.0f)continue;
+        if(v.v==0.0f && v.py==42.0f)++roots;
+        if(v.v==1.0f && v.py>42.8f && v.py<43.0f)++tips;
+    }
+    require(roots==4 && tips==4, "grass must retain its roots and bounded crossed tips");
     require(mesh.opaqueIndexCount >= 24,
             "cross-shaped vegetation was not emitted double-sided");
     require(std::any_of(mesh.vertices.begin(), mesh.vertices.end(),

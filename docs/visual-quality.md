@@ -5,7 +5,10 @@ more sky fill than the underside of a block. Sunlight follows the current sun
 direction and weather. A shadow removes most of the direct contribution while
 retaining sky fill, block light and emissive pixels. Models pass their local sky
 and block samples separately from material tint. World-space drops use the same
-lighting functions. UI and first-person items keep their own presentation.
+lighting functions. First-person hands and items share the player's sky and
+block samples. Their normals use the independent hand projection and the world camera basis. They
+sample shadow visibility at the eye and overwrite background surface tags
+without writing into the opaque distance image. UI remains unlit.
 
 | Preset | Maximum MSAA | Terrain cascades | Moving shadow map and range | Water | Voxel GI |
 | --- | --- | --- | --- | --- | --- |
@@ -31,6 +34,14 @@ target. No changes are needed to worlds, network profiles or plugin manifests.
 - The cloud occupancy mask covers 64 × 64 cells around the camera. It is derived
   from the submitted cloud boxes when the cloud cache changes. Ground shading
   projects toward the light through that moving layer and fades at the mask edge.
+- Shared cloud corners carry a normalized count of the neighboring occupied
+  layers. Rim lighting follows the exposed X/Z sides of the voxel shape.
+  A cloud instance uses 32 bytes including four density bytes. No extra pass
+  is needed. Clear daylight weights the direct beam and reduces mid-distance
+  extinction while preserving final extinction at the streaming boundary.
+- Sand, dirt, stone and grass tops use a stable cell hash to mirror isotropic
+  texture samples inside a tile. Gradients and normal components follow the
+  same transform. Tall grass shares its rooted geometry with the shadow mesh.
 - Near fog range follows chunk distance. Far terrain extends the final
   extinction range for both models and blocks. The first portion stays clear.
 - Scene color and the signed surface distance keep their existing meanings.
@@ -42,9 +53,21 @@ target. No changes are needed to worlds, network profiles or plugin manifests.
   and projects reflection rays through the current camera. Off-screen rays
   fall back to the current sky gradient. This estimates the first visible
   water layer and cannot reconstruct hidden geometry or multiple interfaces.
+  Negative-distance pixels carry the water interface's sky sample in the
+  FP16 normal X channel, using two units per missing sky level and the
+  remaining fraction for the octahedral normal. Surface alpha remains one
+  for blending. Use unfiltered texel reads to decode this field. A dark
+  bottom must not extinguish the reflected sky. Missing bed distances and
+  partial resolves in front of the interface converge to deep-water scatter.
+  Where the LOD clear leaves no opaque distance, resolved water alpha gives
+  sample coverage. Divide the packed normal and distance by that coverage
+  before decoding and composite only the covered fraction. Exit walls cannot
+  replace the entry surface when seen from outside. Underwater views retain
+  those walls.
 - Without independent blending, suitable R16F targets or the reflection budget,
-  water uses a simple angle-dependent tint. The base path requires no new
-  distance image. All enhanced toggles remain independent of material shading.
+  water estimates transmission from the viewing angle and distance. Open
+  water fades toward lit scatter at a grazing angle, while nearby shallows
+  keep their transparency. This approximation needs no distance image. All enhanced toggles remain independent of material shading.
 
 ## Reproducible checks
 
@@ -60,6 +83,16 @@ cmake --build build-local --target vulkan_gi_benchmark
 ./build-local/vulkan_gi_benchmark assets build-local/outdoor-1 --width 1920 --height 1080 --scene outdoor --tier high --warmup 120 --frames 600
 ./build-local/vulkan_gi_benchmark assets build-local/review --width 960 --height 540 --scene review --tier high --warmup 12 --frames 24
 ```
+
+Run `--scene deep --tier high` at 16:9 to check continuity across the
+submerged steps and the open-water boundary. Unlike the original timing
+fixtures, this case models vertical light loss using the water block's
+actual damping. The readback compares two strips over both sand and stone.
+Repeat with `--disable reflection` to check the fallback. At 16:9 with at
+least 360 rows, `--scene estuary --tier high` checks the center of the
+channel for a narrow dark seam at the near/LOD transition.
+The large-scale comparison should also include a streamed save with the
+player looking across the shoreline and a first-person item visible.
 
 The outdoor fixtures cover a stepped shoreline, a grove with moving model
 instances and an elevated ridge view. Review adds sunrise, sunset, night, rain,
@@ -105,3 +138,39 @@ Existing timestamps cannot separate terrain, shadows and water inside scene
 rendering. Some baseline frames overlapped build activity. Treat the comparison
 as a local budget check on controlled fixtures. It does not predict performance
 in arbitrary saves or on other devices.
+
+## Water and daylight follow-up, 2026-12-12
+
+Same Windows GPU, High, Release, 1080p and 4× MSAA. Each value below is
+from the build before the final water-edge corrections. It is the median
+across three runs after 120 warmup frames and 600 distinct GPU
+samples per run. The comparison starts at `9e84af5`. The original three
+outdoor fixtures also remain under the earlier 10% limit relative to
+`ee1ec8e`. The two new views have no measurements from that older revision.
+
+| View | GPU median (ms) | Change | GPU P95 (ms) | Draws |
+| --- | ---: | ---: | ---: | ---: |
+| Streamed shore | 69.86 → 70.10 | +0.35% | 85.09 → 79.26 | 829 |
+| Deep steps | 26.64 → 26.16 | −1.79% | 29.54 → 27.69 | 50 |
+| Shore | 31.10 → 32.14 | +3.35% | 33.24 → 34.99 | 41 |
+| Grove | 28.34 → 29.34 | +3.52% | 30.38 → 31.89 | 41 |
+| Ridge | 25.11 → 25.23 | +0.49% | 27.33 → 26.97 | 41 |
+
+The streamed shore used an isolated save, Natural Pixels, 12 chunks of
+near terrain, 128 chunks of LOD and a fixed camera, simulation and shader
+clock. Streaming continued during capture. Median sampled peak VMA allocation
+rose from 1579 to 1599 MiB, consistent with 98 versus 100 allocated 10 MiB
+chunk pages. Synthetic views used 566.93 → 566.96 MiB at capture time.
+
+The original deep steps showed a large discontinuity even with SSR, shadows or
+AO individually disabled. At 960 × 540, median normalized green/blue intensity
+differed by 0.46 across one bed edge. The interface light and depth fixes
+reduced the difference to 0.03. The benchmark rejects differences over 0.19
+and checks the shaded side separately so a uniformly black image cannot pass.
+
+Targeted 960 × 540 readbacks after the edge corrections reduced the
+estuary's largest single-row dip in normalized green/blue intensity from
+0.217 to 0.013. With reflections off, the largest difference between the
+two deep-water bands fell from 0.243 to 0.026. Both checks passed, along
+with a visual check of the streamed shore during a turn, submerged view
+and waterfall. The performance suite was not repeated for these fixes.

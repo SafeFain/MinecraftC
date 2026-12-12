@@ -346,6 +346,8 @@ void GameScenePresenter::render(
             }
         }
 
+        const SmoothLightSample eyeLight =
+            session.worldState().sampleLight(session.playerState().getEyePosition());
         if (perspective == CameraPerspective::FirstPerson &&
             showFirstPersonItem && !session.playerState().isSpectator() &&
             !session.isPlayerDead() && !session.isSleeping())
@@ -354,10 +356,8 @@ void GameScenePresenter::render(
                 session.playerState().visualState().swingProgress,
                 session.playerState().attackStrength(),
                 window.aspectRatio(),
-                cameraEffects.viewModelTransform());
+                cameraEffects.viewModelTransform(), eyeLight);
 
-        const SmoothLightSample eyeLight =
-            session.worldState().sampleLight(session.playerState().getEyePosition());
         PostProcessState postProcess;
         postProcess.environment = environment;
         postProcess.inverseViewProjection = glm::inverse(vp);

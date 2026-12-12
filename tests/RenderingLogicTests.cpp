@@ -549,7 +549,7 @@ int main() {
     static_assert(offsetof(ParticleRenderData, size) == 24);
     static_assert(offsetof(ParticleRenderData, rotation) == 28);
     static_assert(offsetof(ParticleRenderData, color) == 32);
-    static_assert(sizeof(CloudInstance) == 28);
+    static_assert(sizeof(CloudInstance) == 32);
     static_assert(offsetof(CloudInstance, x) == 0);
     static_assert(offsetof(CloudInstance, width) == 12);
     static_assert(offsetof(CloudInstance, height) == 20);
@@ -618,6 +618,17 @@ int main() {
                 buildCloudLodInstances(0xfedcba9876543210ULL, -7, 11, 12)),
             "Cloud LOD ignores the world seed");
     verifyCloudLodSurfaces(lodClouds, cloudsA, 12);
+    std::map<std::pair<int,int>,uint8_t> corners;
+    for (const auto& cell : lodClouds) {
+        if (!(cell.visibleFaces & CloudNegativeY)) continue;
+        for (int i = 0; i < 4; ++i) {
+            auto point = std::pair{int(cell.x + (i&1)*cell.width),
+                                   int(cell.z + (i>>1)*cell.depth)};
+            const auto [it, inserted] = corners.emplace(point, cell.cornerDensity[i]);
+            require(cell.cornerDensity[i] > 0 && (inserted || it->second == cell.cornerDensity[i]),
+                    "cloud thickness differs across a shared corner");
+        }
+    }
     for (int radius : {1, 6, 32, MAX_CLOUD_RADIUS}) {
         const auto lod = buildCloudLodInstances(77, -17, -31, radius);
         require(lod.size() < 65536 && lod.size() <= MAX_CLOUD_INSTANCES,
