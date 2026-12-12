@@ -45,6 +45,7 @@ struct ShadowCascades {
     std::array<glm::mat4, 4> lightViewProjection{glm::mat4(1.0f), glm::mat4(1.0f),
                                                 glm::mat4(1.0f), glm::mat4(1.0f)};
     glm::vec4 splits{0.0f};
+    glm::vec4 texelWorld{0.0f},inverseDepth{0.0f};
     int count = 0;
     int resolution = 0;
 };
@@ -69,7 +70,8 @@ inline bool shadowIntersectsAabb(const glm::mat4& matrix, const glm::vec3& minim
 
 inline ShadowCascades buildShadowCascades(ShadowQuality quality,
         const glm::mat4& inverseViewProjection, const glm::mat4& view,
-        const glm::vec3& lightDirection, float cameraNear, float cameraFar) {
+        const glm::vec3& lightDirection, float cameraNear, float cameraFar,
+        glm::dvec3 origin = glm::dvec3(0.0)) {
     const ShadowConfig config = shadowConfig(quality);
     ShadowCascades result;
     result.count = config.cascadeCount;
@@ -94,7 +96,7 @@ inline ShadowCascades buildShadowCascades(ShadowQuality quality,
         const float uniform = cameraNear + (cameraFar - cameraNear) * ratio;
         const float split = glm::mix(uniform, logarithmic, 0.65f);
         result.splits[cascade] = split;
-        const float nearRatio = (previous - cameraNear) / (sourceFar - cameraNear);
+        const float nearRatio = (std::max(cameraNear,previous*0.86f) - cameraNear) / (sourceFar - cameraNear);
         const float farRatio = (split - cameraNear) / (sourceFar - cameraNear);
         std::array<glm::vec3, 8> corners{};
         for (int i = 0; i < 4; ++i) {
@@ -111,12 +113,14 @@ inline ShadowCascades buildShadowCascades(ShadowQuality quality,
         const glm::vec3 direction = glm::normalize(lightDirection);
         const glm::vec3 up = std::abs(direction.y) > 0.98f ? glm::vec3(0,0,1) : glm::vec3(0,1,0);
         glm::mat4 lightView = glm::lookAt(center + direction * (radius + 384.0f), center, up);
-        glm::vec4 snapped = lightView * glm::vec4(center, 1.0f);
         const float texel = (2.0f * radius) / static_cast<float>(result.resolution);
-        snapped.x = std::floor(snapped.x / texel) * texel;
-        snapped.y = std::floor(snapped.y / texel) * texel;
-        const glm::vec4 current = lightView * glm::vec4(center, 1.0f);
-        lightView = glm::translate(glm::mat4(1.0f), glm::vec3(snapped - current)) * lightView;
+        result.texelWorld[cascade]=texel;
+        result.inverseDepth[cascade]=1.0f/(radius*2.0f+767.9f);
+        // Snap the absolute centre in the light basis. Transforming the centre
+        // through its own lookAt matrix always produces (0,0) in XY.
+        const glm::dvec3 absolute=glm::dmat3(lightView)*(origin+glm::dvec3(center));
+        for(int axis=0;axis<2;++axis)
+            lightView[3][axis]+=float(std::remainder(absolute[axis],double(texel)));
         result.lightViewProjection[cascade] = glm::ortho(
             -radius, radius, -radius, radius, 0.1f, radius * 2.0f + 768.0f) * lightView;
         previous = split;

@@ -262,24 +262,19 @@ void HeldItemRenderer::renderDropped(const ItemStack& item, const glm::mat4& vp,
     if(cached.toolModel&&Plugins::content().extensions.heldModels.count(static_cast<uint16_t>(item.id))){
         const float phase=static_cast<float>(phaseSeed%628u)*.01f;
         const auto pose=glm::translate(glm::mat4(1),position+glm::vec3(0,.25f+.035f*std::sin(ageSeconds*2.5f+phase),0))*glm::rotate(glm::mat4(1),ageSeconds*1.5f+phase,glm::vec3(0,1,0))*glm::scale(glm::mat4(1),glm::vec3(.4f));
-        const float sky=std::pow(std::clamp(light.sky,0.f,1.f),1.20f),block=std::pow(std::clamp(light.block,0.f,1.f),1.35f);
-        const glm::vec4 tint(glm::max(glm::max(glm::vec3(sky),glm::vec3(1,.72f,.38f)*block),glm::vec3(.025f)),1);
-        if(drawPluginModel(item,vp,pose,false,true,tint))return;
+        if(drawPluginModel(item,vp,pose,false,true,glm::vec4(1),{light.sky,light.block}))return;
     }
-    if(drawPluginModel(item,vp,glm::translate(glm::mat4(1),position+glm::vec3(0,.08f+std::sin(ageSeconds*2)*.025f,0))*glm::rotate(glm::mat4(1),ageSeconds,glm::vec3(0,1,0))*glm::scale(glm::mat4(1),glm::vec3(.35f)),false,true))return;
+    if(drawPluginModel(item,vp,glm::translate(glm::mat4(1),position+glm::vec3(0,.08f+std::sin(ageSeconds*2)*.025f,0))*glm::rotate(glm::mat4(1),ageSeconds,glm::vec3(0,1,0))*glm::scale(glm::mat4(1),glm::vec3(.35f)),false,true,glm::vec4(1),{light.sky,light.block}))return;
     if (!cached.handle) return;
     const float phase=static_cast<float>(phaseSeed%628u)*.01f;
     const glm::mat4 pose = falling != BlockId::AIR ? glm::translate(glm::mat4(1),position+glm::vec3(0,.5f,0))*glm::rotate(glm::mat4(1),falling >= BlockId::ANVIL_EAST ? 1.5707963f : 0.f,glm::vec3(0,1,0))*glm::scale(glm::mat4(1),glm::vec3(1.f/.3f))*cached.droppedTransform : glm::translate(glm::mat4(1),position+
         glm::vec3(0,.25f+.035f*std::sin(ageSeconds*2.5f+phase),0))*
         glm::rotate(glm::mat4(1),ageSeconds*1.5f+phase,glm::vec3(0,1,0))*cached.droppedTransform;
-    const float sky=std::pow(std::clamp(light.sky,0.0f,1.0f),1.20f);
-    const float block=std::pow(std::clamp(light.block,0.0f,1.0f),1.35f);
     DrawCommand command;command.mesh=cached.handle;
     command.material=cached.toolModel ? m_toolMaterial :
         (cached.blockAtlas ? m_blockMaterial : m_itemMaterial);
     command.viewProjection=vp;command.useCustomViewProjection=true;
-    command.tint=glm::vec4(glm::max(glm::max(glm::vec3(sky),
-        glm::vec3(1,.72f,.38f)*block),glm::vec3(.025f)),1);
+    command.worldLight={light.sky,light.block};
     command.tint *= enchantedSheen(item,ageSeconds);
     command.model=pose;
     if (!cached.toolModel) {m_renderer->draw(command);return;}
@@ -452,7 +447,7 @@ void HeldItemRenderer::renderFishing(const FishingView& fishing, const glm::dvec
     }
 }
 
-bool HeldItemRenderer::drawPluginModel(const ItemStack& item,const glm::mat4& vp,const glm::mat4& transform,bool first,bool dropped,glm::vec4 tint){
+bool HeldItemRenderer::drawPluginModel(const ItemStack& item,const glm::mat4& vp,const glm::mat4& transform,bool first,bool dropped,glm::vec4 tint,glm::vec2 worldLight){
     const auto raw=static_cast<uint16_t>(item.id);const auto found=Plugins::content().extensions.heldModels.find(raw);if(found==Plugins::content().extensions.heldModels.end())return false;
     auto cached=m_pluginModels.find(raw);
     if(cached==m_pluginModels.end()) {
@@ -487,7 +482,7 @@ bool HeldItemRenderer::drawPluginModel(const ItemStack& item,const glm::mat4& vp
         }
         grip=normalized->second;
     }
-    for(const auto& part:cached->second){DrawCommand draw;draw.mesh=part.mesh;draw.material=part.material;draw.model=transform*grip;draw.tint=part.color*tint;draw.viewProjection=vp;draw.useCustomViewProjection=true;m_renderer->draw(draw);}return true;
+    for(const auto& part:cached->second){DrawCommand draw;draw.mesh=part.mesh;draw.material=part.material;draw.model=transform*grip;draw.tint=part.color*tint;draw.worldLight=worldLight;draw.viewProjection=vp;draw.useCustomViewProjection=true;m_renderer->draw(draw);}return true;
 }
 
 void HeldItemRenderer::renderMovingBlock(BlockId block,const glm::mat4& vp,const glm::vec3& minimum,SmoothLightSample light) {
@@ -497,7 +492,6 @@ void HeldItemRenderer::renderMovingBlock(BlockId block,const glm::mat4& vp,const
     DrawCommand command;command.mesh=found->second;command.material=m_blockMaterial;
     command.viewProjection=vp;command.useCustomViewProjection=true;
     command.model=glm::translate(glm::mat4(1),minimum+glm::vec3(.5f));
-    const float sky=std::pow(std::clamp(light.sky,0.f,1.f),1.2f),emission=std::pow(std::clamp(light.block,0.f,1.f),1.35f);
-    command.tint=glm::vec4(glm::max(glm::max(glm::vec3(sky),glm::vec3(1,.72f,.38f)*emission),glm::vec3(.025f)),1);
+    command.worldLight={light.sky,light.block};
     m_renderer->draw(command);
 }

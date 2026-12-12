@@ -164,6 +164,8 @@
   "settings.quality_normals": "Materialnormalen",
   "settings.quality_cirrus": "Zirruswolken",
   "settings.quality_cloud_shadows": "Wolkenschatten",
+  "settings.quality_actors": "Objektschatten (Blöcke)",
+  "settings.quality_water_depth": "Wasser nach Tiefe",
   "settings.quality_screen_ao": "Bildschirmraum-AO",
   "settings.visual_quality": "Grafikqualität: {0}",
   "settings.enhanced_visuals": "Verbesserte Effekte: {0}",

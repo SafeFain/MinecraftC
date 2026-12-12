@@ -164,6 +164,8 @@
   "settings.quality_normals": "재질 노멀",
   "settings.quality_cirrus": "권운",
   "settings.quality_cloud_shadows": "구름 그림자",
+  "settings.quality_actors": "개체 그림자 거리(블록)",
+  "settings.quality_water_depth": "수심에 따른 투과",
   "settings.quality_screen_ao": "화면 공간 AO",
   "settings.visual_quality": "그래픽 품질: {0}",
   "settings.enhanced_visuals": "향상된 시각 효과: {0}",

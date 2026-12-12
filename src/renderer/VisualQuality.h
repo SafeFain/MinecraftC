@@ -62,6 +62,19 @@ struct VisualQualityConfig {
     float normalStrength = 0.0f;
 };
 
+struct ActorShadowBudget { int resolution; float distance; };
+
+inline constexpr ActorShadowBudget actorShadowBudget(VisualQuality quality) {
+    switch(quality) {
+        case VisualQuality::Low: return {0,0};
+        case VisualQuality::Medium: return {256,8};
+        case VisualQuality::High: return {768,24};
+        case VisualQuality::VeryHigh: return {1024,36};
+        case VisualQuality::Ultra: return {1536,48};
+    }
+    return {0,0};
+}
+
 struct EnhancedVisualConfig {
     int bloomLevels = 0;
     float atmosphereStrength = 0.0f;

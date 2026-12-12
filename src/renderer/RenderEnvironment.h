@@ -147,13 +147,13 @@ public:
             daylight * (0.76f - Config::NIGHT_AMBIENT_MIN);
 
         const glm::vec3 warmSun(1.00f, 0.91f, 0.72f);
-        const glm::vec3 noonSun(1.00f, 0.98f, 0.91f);
+        const glm::vec3 noonSun(1.00f, 0.985f, 0.955f);
         const glm::vec3 moonColor(0.42f, 0.53f, 0.78f);
         env.directColor = glm::mix(
             moonColor, glm::mix(noonSun, warmSun, twilight * 0.72f), daylight);
         env.ambientColor = glm::mix(
             glm::vec3(0.16f, 0.20f, 0.31f),
-            glm::vec3(0.72f, 0.82f, 0.92f), daylight);
+            glm::vec3(0.66f, 0.80f, 0.98f), daylight);
 
         env.zenithColor = glm::mix(
             glm::vec3(0.008f, 0.014f, 0.045f),

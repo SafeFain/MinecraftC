@@ -139,6 +139,13 @@ int main() {
     require(lowVisual.bloomLevels==0&&lowVisual.aoDirections==0&&!lowVisual.materialNormals&&
             mediumVisual.materialNormals&&mediumVisual.voxelClouds&&highVisual.cirrusClouds,
             "quality presets lost their advertised rendering features");
+    float actorDistance=0;
+    for(auto quality:VISUAL_QUALITY_ORDER) {
+        const auto actor=actorShadowBudget(quality);
+        require(actor.distance>=actorDistance&&(actor.resolution==0)==(quality==VisualQuality::Low),
+                "actor budgets progress with quality");
+        actorDistance=actor.distance;
+    }
     auto previousVisual=lowVisual;
     for(const auto& visual:{mediumVisual,highVisual,veryHighVisual,ultraVisual}) {
         require((visual.sceneSamples==1||visual.sceneSamples==2||visual.sceneSamples==4)&&
@@ -983,6 +990,19 @@ int main() {
             cascades.splits.x > 0.1f && cascades.splits.x < cascades.splits.y &&
             cascades.splits.y <= 128.0f,
             "shadow cascade splits are invalid or ignored fog-distance clamping");
+
+    require(cascades.texelWorld.x>0 && cascades.texelWorld.x<cascades.texelWorld.y &&
+            cascades.inverseDepth.x>cascades.inverseDepth.y,
+            "shadow bias must account for each cascade's footprint and depth span");
+    const glm::dvec3 origin(-12345.375,0,9001.125);
+    const auto snapped=buildShadowCascades(ShadowQuality::Medium,
+        glm::inverse(shadowProjection*shadowView),shadowView,noon.lightDirection,0.1f,128.0f,origin);
+    for(int i=0;i<snapped.count;++i){
+        const glm::vec4 projected=snapped.lightViewProjection[i]*glm::vec4(-glm::vec3(origin),1);
+        const glm::vec2 pixel=glm::vec2(projected)*(snapped.resolution*0.5f);
+        require(glm::length(pixel-glm::round(pixel))<0.06f,
+                "shadow grid must stay anchored to absolute world texels");
+    }
 
     // Advance from noon through half a
     // cycle in bounded frame-sized steps to reach midnight.

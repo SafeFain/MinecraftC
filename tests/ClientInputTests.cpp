@@ -389,6 +389,22 @@ int main()try {
             "gamepad settings round trip");
     require(loaded.language==Language::SimplifiedChinese,
             "client language round trips");
+    {
+        ClientSettings named;
+        named.applyGraphicsPreset(GraphicsPreset::High);
+        named.enhancedVisual.reflections=false;
+        named.shadowQuality=ShadowQuality::Off;
+        named.renderDistance=12;
+        require(named.save(root/"named-preset.txt"),"named preset saved");
+        const auto current=ClientSettings::load(root/"named-preset.txt");
+        require(current.shadowQuality==ShadowQuality::Medium&&current.enhancedVisual.reflections&&
+                current.renderDistance==12,"named presets should reapply only controlled settings");
+        named.markGraphicsCustom();
+        require(named.save(root/"custom-preset.txt"),"custom preset saved");
+        const auto custom=ClientSettings::load(root/"custom-preset.txt");
+        require(custom.shadowQuality==ShadowQuality::Off&&!custom.enhancedVisual.reflections&&
+                custom.visualQuality==VisualQuality::High,"custom settings must not be reset");
+    }
     ClientSettings russian;russian.language=Language::Russian;
     require(russian.save(root/"russian-options.txt"),"russian settings save succeeds");
     require(ClientSettings::load(root/"russian-options.txt").language==Language::Russian,

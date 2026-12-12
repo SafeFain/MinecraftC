@@ -375,6 +375,30 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(const CreateParams& params) 
                 result.surfaceMsaaImages, result.surfaceMsaaAllocations,
                 result.surfaceMsaaImageViews, "create MSAA surface data");
         }
+        if(params.waterDepth){
+            constexpr VkFormat format=VK_FORMAT_R16_SFLOAT;
+            constexpr auto resolved=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
+            constexpr auto msaa=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+            auto supports=[&](VkImageUsageFlags usage,VkSampleCountFlagBits samples){
+                VkImageFormatProperties caps{};
+                return vkGetPhysicalDeviceImageFormatProperties(params.physicalDevice,format,
+                    VK_IMAGE_TYPE_2D,VK_IMAGE_TILING_OPTIMAL,usage,0,&caps)==VK_SUCCESS&&
+                    (caps.sampleCounts&samples)!=0;
+            };
+            const bool multi=result.sampleCount!=VK_SAMPLE_COUNT_1_BIT;
+            VkFormatProperties properties{};
+            vkGetPhysicalDeviceFormatProperties(params.physicalDevice,format,&properties);
+            if(supports(resolved,VK_SAMPLE_COUNT_1_BIT)&&(!multi||supports(msaa,result.sampleCount))&&
+               (properties.optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)){
+                createImageSet(format,result.swapchainExtent,VK_SAMPLE_COUNT_1_BIT,resolved,
+                    result.opaqueDistanceImages,result.opaqueDistanceAllocations,
+                    result.opaqueDistanceImageViews,"opaque distance");
+                if(multi)createImageSet(format,result.swapchainExtent,result.sampleCount,msaa,
+                    result.opaqueDistanceMsaaImages,result.opaqueDistanceMsaaAllocations,
+                    result.opaqueDistanceMsaaImageViews,"MSAA opaque distance");
+                result.waterDepth=true;
+            }else LOG_WARN("R16F water distance unavailable, using analytic fallback");
+        }
         const uint32_t divisor = static_cast<uint32_t>(
             std::max(1, params.screenEffectDivisor));
         result.screenEffectExtent = {
@@ -531,6 +555,7 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(const CreateParams& params) 
     const VulkanPipelineFactory pipelineFactory(params.device, params.shaderRoot);
     SwapchainPipelineInputs pipelineInputs;
     pipelineInputs.chunkSetLayout = params.blockLayout;
+    pipelineInputs.actorPass = params.actorPass;
     pipelineInputs.chunkFrameLayout = params.chunkFrameLayout;
     pipelineInputs.skyLayout = params.skyLayout;
     pipelineInputs.modelLayout = params.modelLayout;
@@ -542,6 +567,8 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(const CreateParams& params) 
     pipelineInputs.depthFormat = result.depthFormat;
     pipelineInputs.swapchainFormat = result.swapchainFormat;
     pipelineInputs.sampleCount = result.sampleCount;
+    pipelineInputs.waterDepth=result.waterDepth;
+    pipelineInputs.opaqueDistanceViews=&result.opaqueDistanceImageViews;
     pipelineInputs.surfaceDataEnabled = result.surfaceDataEnabled;
     pipelineInputs.sceneImageViews = &result.sceneImageViews;
     pipelineInputs.surfaceImageViews = &result.surfaceImageViews;
@@ -586,6 +613,7 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(const CreateParams& params) 
     result.basicNoDepthNoCullPipeline =
         pipelineOutputs.basicNoDepthNoCullPipeline;
     result.modelPipelineLayout = pipelineOutputs.modelPipelineLayout;
+    result.actorPipeline = pipelineOutputs.actorPipeline;
     result.modelOpaquePipeline = pipelineOutputs.modelOpaquePipeline;
     result.modelOpaqueDoubleSidedPipeline =
         pipelineOutputs.modelOpaqueDoubleSidedPipeline;
@@ -607,7 +635,7 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(const CreateParams& params) 
     for (size_t i = 0; i < result.imageViews.size(); ++i) {
         const bool multisampled =
             result.sampleCount != VK_SAMPLE_COUNT_1_BIT;
-        std::array<VkImageView, 7> attachments{
+        std::array<VkImageView, 9> attachments{
             multisampled ? result.colorImageViews[i] : result.sceneImageViews[i],
             result.depthImageViews[i],
             result.surfaceDataEnabled && !multisampled
@@ -633,6 +661,10 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(const CreateParams& params) 
             ? (multisampled ? 7u : 4u)
             : result.surfaceDataEnabled
                 ? (multisampled ? 5u : 3u) : (multisampled ? 3u : 2u);
+        if(result.waterDepth){
+            if(multisampled)attachments[framebufferInfo.attachmentCount++]=result.opaqueDistanceMsaaImageViews[i];
+            attachments[framebufferInfo.attachmentCount++]=result.opaqueDistanceImageViews[i];
+        }
         framebufferInfo.pAttachments = attachments.data();
         framebufferInfo.width = result.swapchainExtent.width;
         framebufferInfo.height = result.swapchainExtent.height;
@@ -801,7 +833,7 @@ void VulkanSwapchainBundle::destroy() {
     cloudPipeline = VK_NULL_HANDLE;
     if (wirePipeline) vkDestroyPipeline(m_device, wirePipeline, nullptr);
     wirePipeline = VK_NULL_HANDLE;
-    for (VkPipeline* modelPipeline : {&modelOpaquePipeline,
+    for (VkPipeline* modelPipeline : {&actorPipeline, &modelOpaquePipeline,
             &modelOpaqueDoubleSidedPipeline, &modelBlendPipeline,
             &modelBlendDoubleSidedPipeline}) {
         if (*modelPipeline) vkDestroyPipeline(m_device, *modelPipeline, nullptr);
@@ -862,6 +894,8 @@ void VulkanSwapchainBundle::destroy() {
         images.clear();
         allocations.clear();
     };
+    destroyImageSet(opaqueDistanceImages,opaqueDistanceAllocations,opaqueDistanceImageViews);
+    destroyImageSet(opaqueDistanceMsaaImages,opaqueDistanceMsaaAllocations,opaqueDistanceMsaaImageViews);
     destroyImageSet(surfaceImages, surfaceAllocations, surfaceImageViews);
     destroyImageSet(surfaceMsaaImages, surfaceMsaaAllocations,
                     surfaceMsaaImageViews);
@@ -878,6 +912,7 @@ void VulkanSwapchainBundle::destroy() {
                     voxelGiSurfaceHistoryImageViews);
     voxelGiHistoryInitialized.clear();
     surfaceDataEnabled = false;
+    waterDepth = false;
     voxelGiEnabled = false;
     for (size_t level = 0; level < MAX_BLOOM_LEVELS; ++level) {
         for (VkImageView view : bloomImageViews[level])
@@ -955,6 +990,12 @@ VulkanSwapchainBundle::VulkanSwapchainBundle(
       surfaceMsaaImages(std::move(other.surfaceMsaaImages)),
       surfaceMsaaAllocations(std::move(other.surfaceMsaaAllocations)),
       surfaceMsaaImageViews(std::move(other.surfaceMsaaImageViews)),
+      opaqueDistanceImages(std::move(other.opaqueDistanceImages)),
+      opaqueDistanceAllocations(std::move(other.opaqueDistanceAllocations)),
+      opaqueDistanceImageViews(std::move(other.opaqueDistanceImageViews)),
+      opaqueDistanceMsaaImages(std::move(other.opaqueDistanceMsaaImages)),
+      opaqueDistanceMsaaAllocations(std::move(other.opaqueDistanceMsaaAllocations)),
+      opaqueDistanceMsaaImageViews(std::move(other.opaqueDistanceMsaaImageViews)),
       voxelGiAlbedoImages(std::move(other.voxelGiAlbedoImages)),
       voxelGiAlbedoAllocations(std::move(other.voxelGiAlbedoAllocations)),
       voxelGiAlbedoImageViews(std::move(other.voxelGiAlbedoImageViews)),
@@ -979,6 +1020,7 @@ VulkanSwapchainBundle::VulkanSwapchainBundle(
       voxelGiHistoryInitialized(std::move(other.voxelGiHistoryInitialized)),
       screenEffectFramebuffers(std::move(other.screenEffectFramebuffers)),
       surfaceDataEnabled(other.surfaceDataEnabled),
+      waterDepth(other.waterDepth),
       voxelGiEnabled(other.voxelGiEnabled),
       bloomLevelCount(other.bloomLevelCount),
       bloomExtents(other.bloomExtents),
@@ -1009,6 +1051,7 @@ VulkanSwapchainBundle::VulkanSwapchainBundle(
       basicNoDepthPipeline(other.basicNoDepthPipeline),
       basicNoDepthNoCullPipeline(other.basicNoDepthNoCullPipeline),
       modelPipelineLayout(other.modelPipelineLayout),
+      actorPipeline(other.actorPipeline),
       modelOpaquePipeline(other.modelOpaquePipeline),
       modelOpaqueDoubleSidedPipeline(other.modelOpaqueDoubleSidedPipeline),
       modelBlendPipeline(other.modelBlendPipeline),
@@ -1067,6 +1110,12 @@ VulkanSwapchainBundle& VulkanSwapchainBundle::operator=(
     surfaceMsaaImages = std::move(other.surfaceMsaaImages);
     surfaceMsaaAllocations = std::move(other.surfaceMsaaAllocations);
     surfaceMsaaImageViews = std::move(other.surfaceMsaaImageViews);
+    opaqueDistanceImages = std::move(other.opaqueDistanceImages);
+    opaqueDistanceAllocations = std::move(other.opaqueDistanceAllocations);
+    opaqueDistanceImageViews = std::move(other.opaqueDistanceImageViews);
+    opaqueDistanceMsaaImages = std::move(other.opaqueDistanceMsaaImages);
+    opaqueDistanceMsaaAllocations = std::move(other.opaqueDistanceMsaaAllocations);
+    opaqueDistanceMsaaImageViews = std::move(other.opaqueDistanceMsaaImageViews);
     screenEffectExtent = other.screenEffectExtent;
     screenEffectImages = std::move(other.screenEffectImages);
     screenEffectAllocations = std::move(other.screenEffectAllocations);
@@ -1091,6 +1140,7 @@ VulkanSwapchainBundle& VulkanSwapchainBundle::operator=(
     voxelGiHistoryInitialized = std::move(other.voxelGiHistoryInitialized);
     screenEffectFramebuffers = std::move(other.screenEffectFramebuffers);
     surfaceDataEnabled = other.surfaceDataEnabled;
+    waterDepth = other.waterDepth;
     voxelGiEnabled = other.voxelGiEnabled;
     bloomLevelCount = other.bloomLevelCount;
     bloomExtents = other.bloomExtents;
@@ -1121,6 +1171,7 @@ VulkanSwapchainBundle& VulkanSwapchainBundle::operator=(
     basicNoDepthPipeline = other.basicNoDepthPipeline;
     basicNoDepthNoCullPipeline = other.basicNoDepthNoCullPipeline;
     modelPipelineLayout = other.modelPipelineLayout;
+    actorPipeline = other.actorPipeline;
     modelOpaquePipeline = other.modelOpaquePipeline;
     modelOpaqueDoubleSidedPipeline = other.modelOpaqueDoubleSidedPipeline;
     modelBlendPipeline = other.modelBlendPipeline;

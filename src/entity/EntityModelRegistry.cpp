@@ -283,14 +283,8 @@ void EntityModelRegistry::queue(
             glm::mat4(1), glm::vec3(0.0f,.45f,0.0f)) *
             glm::rotate(glm::mat4(1), 1.57079632679f, glm::vec3(0,0,1));
     const glm::vec3 delta = localPosition - cameraPosition;
-    const float sky=std::pow(std::clamp(light.sky,0.0f,1.0f),1.20f);
-    const float block=std::pow(std::clamp(light.block,0.0f,1.0f),1.35f);
-    const glm::vec3 illumination=glm::max(glm::vec3(sky),
-        glm::vec3(1.0f,0.72f,0.38f)*block);
     renderer.queue({definition.handle, transform, &entry.instance,
-                    glm::vec4(glm::max(illumination,glm::vec3(0.025f)) *
-                              visualTint, 1.0f),
-                    glm::dot(delta, delta), light, {}});
+                    glm::vec4(visualTint, 1.0f), glm::dot(delta, delta), light, {}});
     if(m_measure) m_queueCpuMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-queueStart).count();
 }
 

@@ -164,6 +164,8 @@
   "settings.quality_normals": "材质法线",
   "settings.quality_cirrus": "卷云",
   "settings.quality_cloud_shadows": "云层阴影",
+  "settings.quality_actors": "实体投影距离（格）",
+  "settings.quality_water_depth": "水深透射",
   "settings.quality_screen_ao": "屏幕空间环境光遮蔽",
   "settings.visual_quality": "画面质量：{0}",
   "settings.enhanced_visuals": "增强视效：{0}",

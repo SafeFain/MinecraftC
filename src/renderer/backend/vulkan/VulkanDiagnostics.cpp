@@ -11,6 +11,12 @@
 static_assert(sizeof(VulkanDiagnostics::Ray) == 48 &&
               offsetof(VulkanDiagnostics::Ray, result) == 32);
 
+uint64_t VulkanDiagnostics::allocationBytes(VulkanRenderer& renderer) {
+    VmaTotalStatistics stats{};
+    vmaCalculateStatistics(renderer.m_impl->allocator,&stats);
+    return stats.total.statistics.allocationBytes;
+}
+
 std::string VulkanDiagnostics::deviceDescription(VulkanRenderer& renderer) {
     VkPhysicalDeviceProperties properties{};
     vkGetPhysicalDeviceProperties(renderer.m_impl->physicalDevice,&properties);
@@ -41,6 +47,12 @@ void VulkanDiagnostics::setGiTime(VulkanRenderer& renderer, std::optional<double
                   impl.voxelGiPreviousHistoryTime.end(), 0);
     }
     impl.diagnosticGiTime = seconds;
+}
+
+void VulkanDiagnostics::setSceneTime(VulkanRenderer& renderer,std::optional<float> seconds) {
+    if(seconds&&(!std::isfinite(*seconds)||*seconds<0))
+        throw std::invalid_argument("invalid scene animation time");
+    renderer.m_impl->diagnosticSceneTime=seconds;
 }
 
 void VulkanDiagnostics::setParticleTime(VulkanRenderer& renderer, std::optional<float> seconds) {

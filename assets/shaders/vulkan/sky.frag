@@ -71,6 +71,8 @@ void main(){
     float height=smoothstep(-0.08,0.72,ray.y);
     vec3 color=mix(sky.horizonColor.rgb,sky.zenithColor.rgb,height);
     float celestial=1.0-sky.weather.y;
+    float altitude=smoothstep(-0.05,0.55,sky.sunDirection.y);
+    vec3 sunlight=mix(vec3(1.0,0.62,0.31),vec3(1.0,0.97,0.90),altitude);
     float enhanced=sky.options.w;
     if(enhanced>0.001&&(skyFlags&1u)==0u){
         float mu=dot(ray,normalize(sky.sunDirection.xyz));
@@ -80,20 +82,20 @@ void main(){
         float airMass=1.0/max(ray.y+0.12,0.10);
         vec3 extinction=exp(-airMass*vec3(0.055,0.105,0.205));
         vec3 scatter=(vec3(0.16,0.32,0.72)*rayleigh*0.11+
-            vec3(1.0,0.63,0.30)*mie*0.012)*celestial;
+            sunlight*mie*0.007)*celestial;
         float dusk=1.0-smoothstep(0.04,0.46,abs(sky.sunDirection.y));
         scatter+=vec3(1.0,0.23,0.055)*dusk*
             pow(max(1.0-abs(ray.y),0.0),5.0)*0.17*celestial;
-        color=mix(color,color*extinction+scatter,enhanced*0.58);
+        color=mix(color,color*mix(vec3(1.0),extinction,0.3+0.7*height)+scatter,enhanced*0.58);
     }
     float sun=smoothstep(1.0-0.00085*max(0.0001,sky.sunDirection.w*sky.sunDirection.w),1.0-0.00028*max(0.0001,sky.sunDirection.w*sky.sunDirection.w),dot(ray,sky.sunDirection.xyz))*celestial*step(0.0001,sky.sunDirection.w);
     float sunGlow=pow(max(dot(ray,sky.sunDirection.xyz),0.0),96.0)*step(0.0001,sky.sunDirection.w);
-    float forwardHaze=pow(max(dot(ray,sky.sunDirection.xyz),0.0),8.0)*
+    float forwardHaze=step(0.0001,sky.sunDirection.w)*pow(max(dot(ray,sky.sunDirection.xyz),0.0),8.0)*
         smoothstep(-0.10,0.24,sky.sunDirection.y);
-    color+=vec3(1.0,0.55,0.20)*forwardHaze*0.10*celestial;
-    color+=vec3(1.0,0.72,0.38)*sunGlow*0.34*celestial;
-    color+=vec3(3.2,2.45,1.35)*sun;
-    if(enhanced>0.001){
+    color+=sunlight*forwardHaze*0.046*celestial;
+    color+=sunlight*sunGlow*0.22*celestial;
+    color+=sunlight*3.1*sun;
+    if(enhanced>0.001&&(skyFlags&1u)==0u){
         float lowSun=1.0-smoothstep(0.10,0.62,abs(sky.sunDirection.y));
         float broadGlow=pow(max(dot(ray,sky.sunDirection.xyz),0.0),3.5)*
             smoothstep(-0.08,0.24,ray.y)*celestial;
@@ -101,7 +103,7 @@ void main(){
         color+=mix(vec3(1.0,0.75,0.42),vec3(0.54,0.72,1.0),
             1.0-daylight)*broadGlow*(0.035+0.055*lowSun)*
             enhanced*animatedHaze;
-        color+=vec3(1.0,0.84,0.58)*sunGlow*0.16*enhanced*celestial;
+        color+=sunlight*sunGlow*0.10*enhanced*celestial;
     }
     float moon=smoothstep(1.0-0.00055*max(0.0001,sky.moonDirection.w*sky.moonDirection.w),1.0-0.00022*max(0.0001,sky.moonDirection.w*sky.moonDirection.w),dot(ray,sky.moonDirection.xyz))*celestial*step(0.0001,sky.moonDirection.w);
     float moonHalo=pow(max(dot(ray,sky.moonDirection.xyz),0.0),180.0)*celestial*sky.weather.x*step(0.0001,sky.moonDirection.w);

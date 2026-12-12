@@ -39,7 +39,9 @@
                     environment.lightDirection={submission.environment.lightDirection,0};
                     environment.directColor={submission.environment.directColor*submission.environment.directIntensity,0};
                     environment.ambientColor={submission.environment.ambientColor*submission.environment.ambientIntensity,0};
-                    environment.options.x=enhancedVisualConfig(visualQuality,enhancedVisualSettings).atmosphereStrength;
+                    environment.options.x=submission.environment.rainIntensity;
+                    environment.options.y=(submission.environment.skyFlags&SkyCavernAmbient)?0.6f:0.f;
+                    environment.options.z=submittedChunkEnvironment.fogColorDistance.w;
                     uint32_t context=0;
                     while(context<contexts.size() && std::memcmp(&environment,&contexts[context],sizeof(environment))!=0) ++context;
                     if(context==contexts.size()) contexts.push_back(environment);
@@ -115,6 +117,7 @@
             const auto& material=primitive.material>=0 ? resource.asset->materials[primitive.material] : fallback;
             const int texture=material.texture>=0 ? material.texture : material.image;
             const bool textured=texture>=0 && static_cast<size_t>(texture)<resource.textureMaterials.size();
+            instance.indices.w=glm::packUnorm2x16(glm::vec2(draw.light.sky,draw.light.block));
             instance.baseColor=material.baseColor*draw.tint;
             instance.params={material.alphaMode==model::AlphaMode::Mask ? material.alphaCutoff:0,
                              textured?1.0f:0.0f,0,item.blend?1.0f:0.0f};

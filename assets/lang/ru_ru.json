@@ -164,6 +164,8 @@
   "settings.quality_normals": "Нормали материалов",
   "settings.quality_cirrus": "Перистые облака",
   "settings.quality_cloud_shadows": "Тени облаков",
+  "settings.quality_actors": "Тени сущностей (блоки)",
+  "settings.quality_water_depth": "Вода с учётом глубины",
   "settings.quality_screen_ao": "Экранное AO",
   "settings.visual_quality": "Качество графики: {0}",
   "settings.enhanced_visuals": "Улучшенные эффекты: {0}",

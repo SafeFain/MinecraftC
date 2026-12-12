@@ -20,6 +20,7 @@ public:
         glm::vec4 result{0.0f};
     };
 
+    static uint64_t allocationBytes(VulkanRenderer& renderer);
     static std::string deviceDescription(VulkanRenderer& renderer);
     static void configureDiagnostic(VulkanRenderer& renderer, const VoxelGiConfig& config);
     static void showReuseMask(VulkanRenderer& renderer, bool enabled);
@@ -29,6 +30,8 @@ public:
     // Freeze shader particle animation for repeatable captures; nullopt restores
     // the normal presentation clock. Does not change simulated particle state.
     static void setParticleTime(VulkanRenderer& renderer, std::optional<float> seconds);
+    // Freeze surface and sky animations for paired scene readbacks.
+    static void setSceneTime(VulkanRenderer& renderer, std::optional<float> seconds);
     static void requestCapture(VulkanRenderer& renderer);
     static std::vector<uint8_t> readCapture(VulkanRenderer& renderer);
     static std::vector<Ray> traceRays(VulkanRenderer& renderer,

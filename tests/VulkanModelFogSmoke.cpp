@@ -36,6 +36,49 @@ std::shared_ptr<model::ModelAsset> makeModel(model::AlphaMode mode) {
     return asset;
 }
 
+// Exercise the same PositionUv pipeline as world drops, including the opt-out
+// for unlit view models. Keep the source white so multiplying light twice fails.
+void droppedLightReadback(VulkanRenderer& renderer) {
+    MeshData mesh;
+    mesh.vertices={{{-1,-1,0},{}},{{1,-1,0},{}},{{1,1,0},{}},{{-1,1,0},{}}};
+    mesh.indices={0,1,2,0,2,3};
+    DrawCommand draw;
+    draw.mesh=renderer.createMesh(mesh);
+    TextureData source;
+    source.width=source.height=1;
+    source.pixels={255,255,255,255};
+    MaterialDesc material;
+    material.baseColorTexture=renderer.createTexture(source,{});
+    material.backfaceCull=false;
+    draw.material=renderer.createMaterial(material);
+    const glm::vec3 eye(0,0,4);
+    const auto vp=glm::perspective(glm::radians(60.f),1.f,.1f,64.f)*
+        glm::lookAt(eye,glm::vec3(0),glm::vec3(0,1,0));
+    const auto sample=[&](glm::vec2 local) {
+        draw.worldLight=local;
+        renderer.beginFrame();
+        renderer.setEnvironment(RenderEnvironment{},eye);
+        renderer.setViewProjection(vp);
+        renderer.draw(draw);
+        PostProcessState post;
+        post.inverseViewProjection=glm::inverse(vp);
+        post.cameraPosition=eye;
+        renderer.finishScene(post);
+        VulkanDiagnostics::requestCapture(renderer);
+        renderer.endFrame();
+        auto pixels=VulkanDiagnostics::readCapture(renderer);
+        const size_t i=(height/2*width+width/2)*4;
+        return glm::vec3(pixels.at(i),pixels.at(i+1),pixels.at(i+2));
+    };
+    const auto dark=sample({0,0}),day=sample({1,0}),torch=sample({0,1}),unlit=sample({-1,-1});
+    if(dark.r>45||day.r<120||torch.r<180||torch.r<torch.b+25||unlit.b<200)
+        throw std::runtime_error("world drop light or view model isolation failed");
+    renderer.waitIdle();
+    renderer.destroyMaterial(draw.material);
+    renderer.destroyTexture(material.baseColorTexture);
+    renderer.destroyMesh(draw.mesh);
+}
+
 glm::vec3 capture(VulkanRenderer& renderer, model::ModelHandle model,
                   const RenderEnvironment& environment, float altitude,
                   float cameraX = 0.0f, float distance = 4.0f) {
@@ -130,6 +173,7 @@ int main(int argc, char** argv) try {
             } else if(glm::any(glm::lessThan(color,glm::vec3(60))))
                 throw std::runtime_error("white texture UV sampled wrong texel");
         }
+        droppedLightReadback(renderer);
         modelBatchCases(renderer,argc==3?argv[2]:nullptr);
         std::cout << "PASS Vulkan model fog: both dimensions, opaque/mask/blend, "
                      "Y=-64..319, camera translation, distant fog and asymmetric UV sampling\n";

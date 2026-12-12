@@ -256,7 +256,8 @@ void checkDroppedItems(const std::filesystem::path& assets) {
         glm::vec3 maximum(std::numeric_limits<float>::lowest());
         for (const auto& command : original) {
             const auto& mesh=renderer.meshes.at(command.mesh.value);
-            require(command.useCustomViewProjection && command.tint==glm::vec4(1),
+            require(command.useCustomViewProjection && command.tint==glm::vec4(1) &&
+                    command.worldLight==glm::vec2(1,0),
                     "world item lost its projection or daylight tint");
             const auto& props=getItemProps(item.id);
             const bool cube=props.placedBlock && getBlockProps(*props.placedBlock).shape==RenderShape::Cube;
@@ -304,7 +305,13 @@ void checkDroppedItems(const std::filesystem::path& assets) {
     renderer.draws.clear();items.renderDropped({},glm::mat4(1),position,0,0,{1,0});
     require(renderer.draws.empty(),"empty stacks must not draw");
     items.renderDropped({ItemId::DIAMOND,1,0},glm::mat4(1),position,1,1,{0,0});
-    require(renderer.draws.front().tint.r<.03f,"dark dropped items must retain world lighting");
+    require(!renderer.draws.empty()&&renderer.draws.front().worldLight==glm::vec2(0)&&
+            renderer.draws.front().tint==glm::vec4(1),
+            "dark dropped items must retain both local samples without pre-darkening albedo");
+    renderer.draws.clear();
+    items.renderDropped({ItemId::DIAMOND,1,0},glm::mat4(1),position,1,1,{.25f,.75f});
+    require(!renderer.draws.empty()&&renderer.draws.front().worldLight==glm::vec2(.25f,.75f),
+            "sky and block light must be independent on dropped meshes");
     items.reset();
     require(renderer.meshes.empty() && renderer.materials.empty() && renderer.textures.empty(),
             "shared item renderer leaked cached resources");

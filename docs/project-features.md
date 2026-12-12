@@ -10,6 +10,9 @@ are save **v22/v23/v24/v25**, global generation **v23**, native Nether **v1**, o
   approximations with full exact columns at level zero and representative exact
   columns at coarser cell centers. It exposes separate distance, load, and
   precision controls.
+- [Lighting and water](visual-quality.md) share daylight, hemispheric sky fill,
+  terrain and animated model shadows, distance fog and depth-dependent absorption
+  across the five quality presets.
 - Video settings include a persistent continuously adjustable 30-200 FPS limit
   and an opt-in enhanced-visuals profile. The latter progressively adds
   multiscale bloom, analytic atmospheric scattering, surface-data AO and sun

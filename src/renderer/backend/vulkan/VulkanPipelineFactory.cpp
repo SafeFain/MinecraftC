@@ -74,7 +74,7 @@ struct SwapchainSetGuard {
         for (VkPipeline pipeline : {out.basicPipeline, out.basicNoCullPipeline,
                  out.basicNoDepthPipeline, out.basicNoDepthNoCullPipeline})
             if (pipeline) vkDestroyPipeline(device, pipeline, nullptr);
-        for (VkPipeline pipeline : {out.modelOpaquePipeline,
+        for (VkPipeline pipeline : {out.actorPipeline, out.modelOpaquePipeline,
                  out.modelOpaqueDoubleSidedPipeline, out.modelBlendPipeline,
                  out.modelBlendDoubleSidedPipeline})
             if (pipeline) vkDestroyPipeline(device, pipeline, nullptr);
@@ -222,8 +222,8 @@ void VulkanPipelineFactory::createShadowSet(
         raster.frontFace = VK_FRONT_FACE_CLOCKWISE;
         raster.lineWidth = 1.0f;
         raster.depthBiasEnable = VK_TRUE;
-        raster.depthBiasConstantFactor = 4.0f;
-        raster.depthBiasSlopeFactor = 2.0f;
+        raster.depthBiasConstantFactor = 1.0f;
+        raster.depthBiasSlopeFactor = 1.0f;
         VkPipelineMultisampleStateCreateInfo multisample{};
         multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
         multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -285,7 +285,7 @@ void VulkanPipelineFactory::createSwapchainSet(
     SwapchainPipelineOutputs& outputs) const {
     SwapchainSetGuard guard{outputs, m_device, inputs.descriptorPool};
     // ── Scene render pass (MSAA scene color + depth + resolve) ──────────
-    std::array<VkAttachmentDescription, 7> attachments{};
+    std::array<VkAttachmentDescription, 9> attachments{};
     const bool multisampled = inputs.sampleCount != VK_SAMPLE_COUNT_1_BIT;
     attachments[0].format = inputs.sceneFormat;
     attachments[0].samples = inputs.sampleCount;
@@ -342,17 +342,29 @@ void VulkanPipelineFactory::createSwapchainSet(
     }
     const uint32_t surfaceIndex = multisampled ? 3u : 2u;
     const uint32_t albedoIndex = multisampled ? 5u : 3u;
-    const std::array<VkAttachmentReference, 3> colors{{
+    // Location 2 remains reserved for GI even on the High water path.
+    const uint32_t waterIndex=inputs.voxelGiEnabled?(multisampled?7u:4u):(multisampled?5u:3u);
+    if(inputs.waterDepth){
+        attachments[waterIndex]=attachments[surfaceIndex];
+        attachments[waterIndex].format=VK_FORMAT_R16_SFLOAT;
+        if(multisampled){
+            attachments[waterIndex+1]=attachments[2];
+            attachments[waterIndex+1].format=VK_FORMAT_R16_SFLOAT;
+        }
+    }
+    const std::array<VkAttachmentReference, 4> colors{{
         {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
         {surfaceIndex, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
-        {albedoIndex, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}}};
-    const std::array<VkAttachmentReference, 3> resolves{{
+        {inputs.voxelGiEnabled?albedoIndex:VK_ATTACHMENT_UNUSED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
+        {waterIndex,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}}};
+    const std::array<VkAttachmentReference, 4> resolves{{
         {2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
         {4, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
-        {6, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}}};
+        {inputs.voxelGiEnabled?6u:VK_ATTACHMENT_UNUSED,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
+        {waterIndex+1,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}}};
     VkSubpassDescription subpass{};
     subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-    subpass.colorAttachmentCount = inputs.voxelGiEnabled ? 3u :
+    subpass.colorAttachmentCount = inputs.waterDepth ? 4u : inputs.voxelGiEnabled ? 3u :
         inputs.surfaceDataEnabled ? 2u : 1u;
     subpass.pColorAttachments = colors.data();
     subpass.pDepthStencilAttachment = &depth;
@@ -377,6 +389,7 @@ void VulkanPipelineFactory::createSwapchainSet(
         ? (multisampled ? 7u : 4u)
         : inputs.surfaceDataEnabled
             ? (multisampled ? 5u : 3u) : (multisampled ? 3u : 2u);
+    if(inputs.waterDepth)info.attachmentCount+=multisampled?2u:1u;
     info.pAttachments = attachments.data();
     info.subpassCount = 1;
     info.pSubpasses = &subpass;
@@ -570,11 +583,11 @@ void VulkanPipelineFactory::createSwapchainSet(
             VK_COLOR_COMPONENT_A_BIT;
         VkPipelineColorBlendAttachmentState surfaceBlend = blendAttachment;
         const VkPipelineColorBlendAttachmentState giBlend = blendAttachment;
-        std::array<VkPipelineColorBlendAttachmentState, 3> sceneBlends{
-            blendAttachment, surfaceBlend, giBlend};
+        std::array<VkPipelineColorBlendAttachmentState,4> sceneBlends{
+            blendAttachment, surfaceBlend, giBlend, blendAttachment};
         VkPipelineColorBlendStateCreateInfo blend{};
         blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-        blend.attachmentCount = inputs.voxelGiEnabled ? 3u :
+        blend.attachmentCount = inputs.waterDepth ? 4u : inputs.voxelGiEnabled ? 3u :
             inputs.surfaceDataEnabled ? 2u : 1u;
         blend.pAttachments = sceneBlends.data();
         constexpr std::array<VkDynamicState, 2> dynamicStates{
@@ -635,6 +648,7 @@ void VulkanPipelineFactory::createSwapchainSet(
         surfaceBlend.alphaBlendOp = VK_BLEND_OP_ADD;
         sceneBlends[1] = surfaceBlend;
         sceneBlends[2] = surfaceBlend;
+        sceneBlends[3] = {};
         require(vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &info,
                                           nullptr, &outputs.translucentPipeline),
                 "vkCreateGraphicsPipelines");
@@ -955,8 +969,9 @@ void VulkanPipelineFactory::createSwapchainSet(
         push.size = sizeof(PostConstants);
         VkPipelineLayoutCreateInfo layout{};
         layout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        layout.setLayoutCount = 1;
-        layout.pSetLayouts = &inputs.postLayout;
+        const std::array<VkDescriptorSetLayout,2> postLayouts{inputs.postLayout,inputs.chunkFrameLayout};
+        layout.setLayoutCount = postLayouts.size();
+        layout.pSetLayouts = postLayouts.data();
         layout.pushConstantRangeCount = 1;
         layout.pPushConstantRanges = &push;
         require(vkCreatePipelineLayout(m_device, &layout, nullptr,
@@ -1013,13 +1028,15 @@ void VulkanPipelineFactory::createSwapchainSet(
                                      outputs.postDescriptorSets.data()),
             "vkAllocateDescriptorSets(post)");
     for (size_t i = 0; i < outputs.postDescriptorSets.size(); ++i) {
-        std::array<VkDescriptorImageInfo,7> imageInfos{};
-        std::array<VkWriteDescriptorSet,7> writes{};
+        std::array<VkDescriptorImageInfo,8> imageInfos{};
+        std::array<VkWriteDescriptorSet,8> writes{};
         for (uint32_t binding = 0; binding < writes.size(); ++binding) {
             VkImageView view = sceneImageViews[i];
             if (binding > 0 && inputs.bloomImageViews &&
                 static_cast<int>(binding) <= inputs.bloomLevels)
                 view = (*inputs.bloomImageViews)[binding - 1][i];
+            if(binding==7&&inputs.waterDepth)
+                view=(*inputs.opaqueDistanceViews)[i];
             if (binding == 5 && inputs.surfaceDataEnabled &&
                 inputs.surfaceImageViews)
                 view = (*inputs.surfaceImageViews)[i];
@@ -1209,9 +1226,9 @@ void VulkanPipelineFactory::createSecondaryPipelines(
             blend.sType =
                 VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
             VkPipelineColorBlendAttachmentState disabledSurface{};
-            const std::array<VkPipelineColorBlendAttachmentState,3> attachments{
+            const std::array<VkPipelineColorBlendAttachmentState,4> attachments{
                 attachment, disabledSurface, disabledSurface};
-            blend.attachmentCount = inputs.voxelGiEnabled ? 3u :
+            blend.attachmentCount = inputs.waterDepth ? 4u : inputs.voxelGiEnabled ? 3u :
                 inputs.surfaceDataEnabled ? 2u : 1u;
             blend.pAttachments = attachments.data();
             constexpr std::array<VkDynamicState, 2> dynamicStates{
@@ -1290,9 +1307,9 @@ void VulkanPipelineFactory::createSecondaryPipelines(
         VkPipelineColorBlendStateCreateInfo blend{};
         blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
         VkPipelineColorBlendAttachmentState disabledSurface{};
-        const std::array<VkPipelineColorBlendAttachmentState,3> attachments{
+        const std::array<VkPipelineColorBlendAttachmentState,4> attachments{
             attachment, disabledSurface, disabledSurface};
-        blend.attachmentCount = inputs.voxelGiEnabled ? 3u :
+        blend.attachmentCount = inputs.waterDepth ? 4u : inputs.voxelGiEnabled ? 3u :
             inputs.surfaceDataEnabled ? 2u : 1u;
         blend.pAttachments = attachments.data();
         constexpr std::array<VkDynamicState, 2> dynamicStates{
@@ -1437,9 +1454,9 @@ void VulkanPipelineFactory::createSecondaryPipelines(
             blend.sType =
                 VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
             VkPipelineColorBlendAttachmentState disabledSurface{};
-            const std::array<VkPipelineColorBlendAttachmentState,3> attachments{
+            const std::array<VkPipelineColorBlendAttachmentState,4> attachments{
                 attachment, disabledSurface, disabledSurface};
-            blend.attachmentCount = inputs.voxelGiEnabled ? 3u :
+            blend.attachmentCount = inputs.waterDepth ? 4u : inputs.voxelGiEnabled ? 3u :
                 inputs.surfaceDataEnabled ? 2u : 1u;
             blend.pAttachments = attachments.data();
             constexpr std::array<VkDynamicState, 2> dynamicStates{
@@ -1548,9 +1565,9 @@ void VulkanPipelineFactory::createSecondaryPipelines(
             blend.sType =
                 VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
             VkPipelineColorBlendAttachmentState disabledSurface = attachment;
-            std::array<VkPipelineColorBlendAttachmentState,3> attachments{
-                attachment, disabledSurface, disabledSurface};
-            blend.attachmentCount = inputs.voxelGiEnabled ? 3u :
+            std::array<VkPipelineColorBlendAttachmentState,4> attachments{
+                attachment, disabledSurface, disabledSurface, attachment};
+            blend.attachmentCount = inputs.waterDepth ? 4u : inputs.voxelGiEnabled ? 3u :
                 inputs.surfaceDataEnabled ? 2u : 1u;
             blend.pAttachments = attachments.data();
             constexpr std::array<VkDynamicState, 2> states{
@@ -1560,12 +1577,15 @@ void VulkanPipelineFactory::createSecondaryPipelines(
                 VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
             dynamic.dynamicStateCount = states.size();
             dynamic.pDynamicStates = states.data();
-            const std::array<VkDescriptorSetLayout, 2> layouts{
-                inputs.chunkSetLayout, inputs.modelLayout};
+            const std::array<VkDescriptorSetLayout, 3> layouts{
+                inputs.chunkSetLayout, inputs.modelLayout, inputs.chunkFrameLayout};
             VkPipelineLayoutCreateInfo layout{};
             layout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
             layout.setLayoutCount = layouts.size();
             layout.pSetLayouts = layouts.data();
+            const VkPushConstantRange actorMatrix{VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(glm::mat4)};
+            layout.pushConstantRangeCount=1;
+            layout.pPushConstantRanges=&actorMatrix;
             require(vkCreatePipelineLayout(m_device, &layout, nullptr,
                                            &outputs.modelPipelineLayout),
                     "vkCreatePipelineLayout");
@@ -1611,10 +1631,28 @@ void VulkanPipelineFactory::createSecondaryPipelines(
                 VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             disabledSurface.alphaBlendOp = VK_BLEND_OP_ADD;
             attachments[1] = disabledSurface;
+            attachments[2] = disabledSurface;
+            attachments[3] = {};
             raster.cullMode = VK_CULL_MODE_BACK_BIT;
             create(outputs.modelBlendPipeline);
             raster.cullMode = VK_CULL_MODE_NONE;
             create(outputs.modelBlendDoubleSidedPipeline);
+
+            vkDestroyShaderModule(m_device,fragment,nullptr);
+            fragment=VK_NULL_HANDLE;
+            fragment=loadShader(m_shaderRoot / "actor_shadow.frag.spv");
+            vkDestroyShaderModule(m_device,vertex,nullptr);
+            vertex=VK_NULL_HANDLE;
+            vertex=loadShader(m_shaderRoot / "actor_shadow.vert.spv");
+            auto shadowStages=stages;
+            shadowStages[0].module=vertex;
+            shadowStages[1].module=fragment;
+            info.pStages=shadowStages.data();
+            info.renderPass=inputs.actorPass;
+            blend.attachmentCount=0;
+            depth.depthWriteEnable=VK_TRUE;
+            multisample.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
+            create(outputs.actorPipeline);
         } catch (...) {
             if (fragment) vkDestroyShaderModule(m_device, fragment, nullptr);
             vkDestroyShaderModule(m_device, vertex, nullptr);
@@ -1681,9 +1719,9 @@ void VulkanPipelineFactory::createSecondaryPipelines(
             blend.sType =
                 VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
             VkPipelineColorBlendAttachmentState disabledSurface{};
-            const std::array<VkPipelineColorBlendAttachmentState,3> attachments{
+            const std::array<VkPipelineColorBlendAttachmentState,4> attachments{
                 attachment, disabledSurface, disabledSurface};
-            blend.attachmentCount = inputs.voxelGiEnabled ? 3u :
+            blend.attachmentCount = inputs.waterDepth ? 4u : inputs.voxelGiEnabled ? 3u :
                 inputs.surfaceDataEnabled ? 2u : 1u;
             blend.pAttachments = attachments.data();
             constexpr std::array<VkDynamicState, 2> states{

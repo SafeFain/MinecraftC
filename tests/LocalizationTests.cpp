@@ -80,7 +80,8 @@ int main() try {
     for (const Language language : languagesByEnglishName())
         for (const char* key : {"settings.quality_title", "settings.quality_feature",
                 "settings.quality_msaa", "settings.quality_normals", "settings.quality_cirrus",
-                "settings.quality_cloud_shadows", "settings.quality_screen_ao"})
+                "settings.quality_cloud_shadows", "settings.quality_screen_ao",
+                "settings.quality_actors", "settings.quality_water_depth"})
             require(localization.hasTranslation(language,key),"quality comparison labels are translated");
     require(localization.hasTranslation(Language::English, "menu.create.world_type") &&
             localization.hasTranslation(Language::SimplifiedChinese,

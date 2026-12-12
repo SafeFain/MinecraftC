@@ -140,6 +140,7 @@ struct VulkanSwapchainBundle {
         int windowHeight = 1;
         bool synchronizePresentation = true;
         VkDescriptorSetLayout blockLayout = VK_NULL_HANDLE;
+        VkRenderPass actorPass = VK_NULL_HANDLE;
         VkDescriptorSetLayout chunkFrameLayout = VK_NULL_HANDLE;
         VkDescriptorSetLayout skyLayout = VK_NULL_HANDLE;
         VkDescriptorSetLayout modelLayout = VK_NULL_HANDLE;
@@ -152,6 +153,7 @@ struct VulkanSwapchainBundle {
         const std::array<VkDescriptorBufferInfo, 4>* voxelGiAuxBuffers = nullptr;
         VkBuffer voxelGiUniformBuffer = VK_NULL_HANDLE;
         int bloomLevels = 0;
+        bool waterDepth = false;
         int screenEffectDivisor = 0;
         VkSampleCountFlagBits requestedSampleCount = VK_SAMPLE_COUNT_1_BIT;
         VkSampleCountFlagBits maxSampleCount = VK_SAMPLE_COUNT_1_BIT;
@@ -184,6 +186,12 @@ struct VulkanSwapchainBundle {
     std::vector<VkImage> surfaceMsaaImages;
     std::vector<VmaAllocation> surfaceMsaaAllocations;
     std::vector<VkImageView> surfaceMsaaImageViews;
+    std::vector<VkImage> opaqueDistanceImages;
+    std::vector<VmaAllocation> opaqueDistanceAllocations;
+    std::vector<VkImageView> opaqueDistanceImageViews;
+    std::vector<VkImage> opaqueDistanceMsaaImages;
+    std::vector<VmaAllocation> opaqueDistanceMsaaAllocations;
+    std::vector<VkImageView> opaqueDistanceMsaaImageViews;
     std::vector<VkImage> voxelGiAlbedoImages;
     std::vector<VmaAllocation> voxelGiAlbedoAllocations;
     std::vector<VkImageView> voxelGiAlbedoImageViews;
@@ -203,6 +211,7 @@ struct VulkanSwapchainBundle {
     std::vector<bool> voxelGiHistoryInitialized;
     std::vector<VkFramebuffer> screenEffectFramebuffers;
     bool surfaceDataEnabled = false;
+    bool waterDepth = false;
     bool voxelGiEnabled = false;
     int bloomLevelCount = 0;
     std::array<VkExtent2D, MAX_BLOOM_LEVELS> bloomExtents{};
@@ -233,6 +242,7 @@ struct VulkanSwapchainBundle {
     VkPipeline basicNoDepthPipeline = VK_NULL_HANDLE;
     VkPipeline basicNoDepthNoCullPipeline = VK_NULL_HANDLE;
     VkPipelineLayout modelPipelineLayout = VK_NULL_HANDLE;
+    VkPipeline actorPipeline = VK_NULL_HANDLE;
     VkPipeline modelOpaquePipeline = VK_NULL_HANDLE;
     VkPipeline modelOpaqueDoubleSidedPipeline = VK_NULL_HANDLE;
     VkPipeline modelBlendPipeline = VK_NULL_HANDLE;

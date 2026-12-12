@@ -164,6 +164,8 @@
   "settings.quality_normals": "Normales des matériaux",
   "settings.quality_cirrus": "Cirrus",
   "settings.quality_cloud_shadows": "Ombres des nuages",
+  "settings.quality_actors": "Ombres des entités (blocs)",
+  "settings.quality_water_depth": "Eau selon la profondeur",
   "settings.quality_screen_ao": "AO en espace écran",
   "settings.visual_quality": "Qualité visuelle : {0}",
   "settings.enhanced_visuals": "Effets visuels améliorés : {0}",

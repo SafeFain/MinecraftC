@@ -624,10 +624,11 @@ void SettingsMenu::renderQualityTable(UIRenderer& ui, int width, int height, flo
         "settings.quality_msaa", "settings.quality_normals", "settings.smooth_lighting",
         "settings.shadows", "settings.transparent_leaves", "settings.clouds",
         "settings.quality_cirrus", "settings.quality_cloud_shadows", "settings.enhanced_bloom",
+        "settings.quality_actors", "settings.quality_water_depth",
         "settings.quality_screen_ao", "settings.enhanced_shafts", "settings.enhanced_reflections",
         "settings.enhanced_atmosphere", "settings.enhanced_material", "settings.enhanced_particles",
         "settings.gi_enabled", "settings.gi_distance", "settings.gi_temporal"};
-    std::array<Row, 18> rows;
+    std::array<Row, std::size(keys)> rows;
     for (size_t r = 0; r < rows.size(); ++r)
         rows[r].label = m_localization.format(keys[r], {""});
     const auto enabled = [this](bool value) { return m_localization.text(value ? "common.on" : "common.off"); };
@@ -641,13 +642,16 @@ void SettingsMenu::renderQualityTable(UIRenderer& ui, int width, int height, flo
         const auto visual = visualQualityConfig(preset.visualQuality);
         const auto enhanced = enhancedVisualConfig(preset.visualQuality, preset.enhancedVisual);
         const auto gi = voxelGiConfig(preset.visualQuality, preset.enhancedVisual);
-        const std::array<std::string, 18> values{{
+        const std::array<std::string, std::size(keys)> values{{
             std::to_string(visual.sceneSamples) + "x", enabled(visual.materialNormals),
             enabled(preset.smoothLighting), m_localization.text(shadows[static_cast<int>(preset.shadowQuality)]),
             enabled(preset.transparentLeaves), enabled(preset.renderClouds && visual.voxelClouds),
             enabled(preset.renderClouds && visual.cirrusClouds),
             enabled(preset.renderClouds && visual.cloudShadowSamples > 0),
-            enabled(enhanced.bloomLevels > 0), enabled(enhanced.aoDirections > 0),
+            enabled(visual.bloomLevels > 0 || enhanced.bloomLevels > 0),
+            actorShadowBudget(preset.visualQuality).resolution>0
+                ? std::to_string(int(actorShadowBudget(preset.visualQuality).distance)) : enabled(false),
+            enabled(enhanced.usesScreenSpaceReflections()), enabled(enhanced.aoDirections > 0),
             enabled(enhanced.lightShaftSamples > 0), enabled(enhanced.reflectionSteps > 0),
             enabled(enhanced.atmosphereStrength > 0), enabled(enhanced.materialMotionStrength > 0),
             enabled(enhanced.ambientParticlesPerSecond > 0), enabled(gi.enabled),

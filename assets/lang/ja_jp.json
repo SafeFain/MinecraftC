@@ -164,6 +164,8 @@
   "settings.quality_normals": "マテリアル法線",
   "settings.quality_cirrus": "巻雲",
   "settings.quality_cloud_shadows": "雲の影",
+  "settings.quality_actors": "エンティティの影の距離（ブロック）",
+  "settings.quality_water_depth": "水深に応じた透過",
   "settings.quality_screen_ao": "スクリーン空間AO",
   "settings.visual_quality": "グラフィック品質: {0}",
   "settings.enhanced_visuals": "強化された視覚効果: {0}",

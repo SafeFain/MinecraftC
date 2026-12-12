@@ -292,6 +292,8 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
             vkp::ShadowPipelineOutputs shadowOutputs;
             pipelineFactory.createShadowSet(
                 {physicalDevice, descriptors.descriptorSetLayout}, shadowOutputs);
+            actorMap.attach(device,allocator);
+            actorMap.shadowFormat=shadowOutputs.shadowFormat;
             shadow.attach(device, allocator);
             shadow.shadowFormat = shadowOutputs.shadowFormat;
             shadow.shadowRenderPass = shadowOutputs.shadowRenderPass;
@@ -341,6 +343,10 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
     vkp::VulkanDescriptorResources descriptors;
     vkp::VulkanFrameSync frameSync;
     vkp::VulkanShadowResources shadow;
+    vkp::VulkanShadowResources actorMap;
+    int actorResolution=0;
+    uint64_t shadowSignature=0;
+    glm::mat4 lastShadowView{0};
     vkp::VulkanSwapchainBundle swapchain;
     size_t currentFrame = 0;
     bool swapchainDirty = false;
@@ -432,6 +438,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
     bool diagnosticGiReuseMask = false;
     std::optional<double> diagnosticGiTime;
     std::optional<float> diagnosticParticleTime;
+    std::optional<float> diagnosticSceneTime;
     bool sceneFinished = false;
     RendererPerformanceStats performance{};
 
@@ -696,6 +703,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         applyVoxelGiConfigChange(previousGi, currentGi);
         const bool resourcesChanged = previous.bloomLevels != current.bloomLevels ||
             previous.screenEffectDivisor != current.screenEffectDivisor ||
+            previous.usesScreenSpaceReflections()!=current.usesScreenSpaceReflections() ||
             previousGi.enabled != currentGi.enabled ||
             previousGi.clipmapResolution != currentGi.clipmapResolution ||
             previousGi.clipmapLevels != currentGi.clipmapLevels;
@@ -720,6 +728,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         applyVoxelGiConfigChange(previousGi, currentGi);
         if (previous.bloomLevels != current.bloomLevels ||
             previous.screenEffectDivisor != current.screenEffectDivisor ||
+            previous.usesScreenSpaceReflections()!=current.usesScreenSpaceReflections() ||
             previousGi.enabled != currentGi.enabled)
             swapchainDirty = true;
     }
@@ -736,6 +745,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         applyVoxelGiConfigChange(previousGi, currentGi);
         if (previous.bloomLevels != current.bloomLevels ||
             previous.screenEffectDivisor != current.screenEffectDivisor ||
+            previous.usesScreenSpaceReflections()!=current.usesScreenSpaceReflections() ||
             previousGi.enabled != currentGi.enabled ||
             previousGi.clipmapResolution != currentGi.clipmapResolution ||
             previousGi.clipmapLevels != currentGi.clipmapLevels)
@@ -1414,13 +1424,15 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
                     device, &info, nullptr, &descriptors.skyDescriptorSetLayout),
                 "vkCreateDescriptorSetLayout");
 
-        std::array<VkDescriptorSetLayoutBinding,2> chunkBindings{};
+        std::array<VkDescriptorSetLayoutBinding,3> chunkBindings{};
         chunkBindings[0]=skyBinding;
         chunkBindings[0].stageFlags=VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT;
         chunkBindings[1].binding=1;
         chunkBindings[1].descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         chunkBindings[1].descriptorCount=1;
         chunkBindings[1].stageFlags=VK_SHADER_STAGE_FRAGMENT_BIT;
+        chunkBindings[2]=chunkBindings[1];
+        chunkBindings[2].binding=2;
         info.bindingCount = chunkBindings.size();
         info.pBindings = chunkBindings.data();
         require(vkCreateDescriptorSetLayout(
@@ -1434,7 +1446,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         require(vkCreateDescriptorSetLayout(device,&info,nullptr,&descriptors.modelUniformDescriptorSetLayout),
                 "vkCreateDescriptorSetLayout(model)");
 
-        std::array<VkDescriptorSetLayoutBinding,7> postBindings{};
+        std::array<VkDescriptorSetLayoutBinding,8> postBindings{};
         for (uint32_t binding = 0; binding < postBindings.size(); ++binding) {
             postBindings[binding].binding = binding;
             postBindings[binding].descriptorType =
@@ -1529,41 +1541,50 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         require(vmaFlushAllocation(allocator, identitySequences.allocation, 0, 272), "flush identity sequences");
     }
 
-    void createShadowImage(ShadowQuality quality) {
+    void createShadowImage(ShadowQuality quality, int actorSize=1) {
         const ShadowConfig config=shadowConfig(quality);
-        const int columns=config.cascadeCount==1?1:2;
-        const int rows=(config.cascadeCount+columns-1)/columns;
-        shadow.destroyImage();shadow.shadowQuality=quality;
+        allocateShadow(shadow,quality,config.resolution,config.cascadeCount,false);
+        if(actorSize!=actorResolution) {
+            allocateShadow(actorMap,quality,actorSize,1,true);
+            actorResolution=actorSize;
+        }
+    }
+
+    void allocateShadow(vkp::VulkanShadowResources& target, ShadowQuality quality,
+                        int resolution, int count, bool actor) {
+        const int columns=count==1?1:2;
+        const int rows=(count+columns-1)/columns;
+        target.destroyImage();target.shadowQuality=quality;
         VkImageCreateInfo image{};image.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        image.imageType=VK_IMAGE_TYPE_2D;image.format=shadow.shadowFormat;
-        image.extent={static_cast<uint32_t>(config.resolution*columns),
-                      static_cast<uint32_t>(config.resolution*rows),1};
+        image.imageType=VK_IMAGE_TYPE_2D;image.format=target.shadowFormat;
+        image.extent={static_cast<uint32_t>(resolution*columns),
+                      static_cast<uint32_t>(resolution*rows),1};
         image.mipLevels=1;image.arrayLayers=1;image.samples=VK_SAMPLE_COUNT_1_BIT;
         image.tiling=VK_IMAGE_TILING_OPTIMAL;image.usage=VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|
             VK_IMAGE_USAGE_SAMPLED_BIT;image.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
         VmaAllocationCreateInfo allocation{};allocation.usage=VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-        require(vmaCreateImage(allocator,&image,&allocation,&shadow.shadowImage,&shadow.shadowAllocation,nullptr),"vmaCreateImage(shadow)");
-        VkImageViewCreateInfo view{};view.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;view.image=shadow.shadowImage;
-        view.viewType=VK_IMAGE_VIEW_TYPE_2D;view.format=shadow.shadowFormat;
+        require(vmaCreateImage(allocator,&image,&allocation,&target.shadowImage,&target.shadowAllocation,nullptr),"vmaCreateImage(shadow)");
+        VkImageViewCreateInfo view{};view.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;view.image=target.shadowImage;
+        view.viewType=VK_IMAGE_VIEW_TYPE_2D;view.format=target.shadowFormat;
         view.subresourceRange.aspectMask=VK_IMAGE_ASPECT_DEPTH_BIT;view.subresourceRange.levelCount=1;
         view.subresourceRange.layerCount=1;
-        require(vkCreateImageView(device,&view,nullptr,&shadow.shadowImageView),"vkCreateImageView(shadow)");
+        require(vkCreateImageView(device,&view,nullptr,&target.shadowImageView),"vkCreateImageView(shadow)");
         VkSamplerCreateInfo sampler{};sampler.sType=VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
         sampler.magFilter=VK_FILTER_NEAREST;sampler.minFilter=VK_FILTER_NEAREST;
         sampler.mipmapMode=VK_SAMPLER_MIPMAP_MODE_NEAREST;
         sampler.addressModeU=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         sampler.addressModeV=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         sampler.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;sampler.maxLod=0.0f;
-        require(vkCreateSampler(device,&sampler,nullptr,&shadow.shadowSampler),"vkCreateSampler(shadow)");
+        require(vkCreateSampler(device,&sampler,nullptr,&target.shadowSampler),"vkCreateSampler(shadow)");
         VkFramebufferCreateInfo framebuffer{};framebuffer.sType=VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
         framebuffer.renderPass=shadow.shadowRenderPass;framebuffer.attachmentCount=1;
-        framebuffer.pAttachments=&shadow.shadowImageView;framebuffer.width=image.extent.width;
+        framebuffer.pAttachments=&target.shadowImageView;framebuffer.width=image.extent.width;
         framebuffer.height=image.extent.height;framebuffer.layers=1;
-        require(vkCreateFramebuffer(device,&framebuffer,nullptr,&shadow.shadowFramebuffer),"vkCreateFramebuffer(shadow)");
-        VkDescriptorImageInfo imageInfo{shadow.shadowSampler,shadow.shadowImageView,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+        require(vkCreateFramebuffer(device,&framebuffer,nullptr,&target.shadowFramebuffer),"vkCreateFramebuffer(shadow)");
+        VkDescriptorImageInfo imageInfo{target.shadowSampler,target.shadowImageView,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
         for(auto& frame:chunkBuffers) if(frame.descriptorSet){
             VkWriteDescriptorSet write{};write.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;write.dstSet=frame.descriptorSet;
-            write.dstBinding=1;write.descriptorCount=1;write.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            write.dstBinding=actor?2:1;write.descriptorCount=1;write.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             write.pImageInfo=&imageInfo;vkUpdateDescriptorSets(device,1,&write,0,nullptr);
         }
     }
@@ -1606,13 +1627,18 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
                 frame.uniform.handle, 0, sizeof(ChunkEnvironmentUniforms)};
             VkDescriptorImageInfo imageInfo{shadow.shadowSampler,shadow.shadowImageView,
                 VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-            std::array<VkWriteDescriptorSet,2> writes{};
+            std::array<VkWriteDescriptorSet,3> writes{};
             writes[0].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;writes[0].dstSet=frame.descriptorSet;
             writes[0].dstBinding=0;writes[0].descriptorCount=1;
             writes[0].descriptorType=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;writes[0].pBufferInfo=&bufferInfo;
             writes[1].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;writes[1].dstSet=frame.descriptorSet;
             writes[1].dstBinding=1;writes[1].descriptorCount=1;
             writes[1].descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;writes[1].pImageInfo=&imageInfo;
+            VkDescriptorImageInfo actors{actorMap.shadowSampler,actorMap.shadowImageView,
+                VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+            writes[2]=writes[1];
+            writes[2].dstBinding=2;
+            writes[2].pImageInfo=&actors;
             vkUpdateDescriptorSets(device,writes.size(),writes.data(),0,nullptr);
         }
     }
@@ -1675,6 +1701,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         params.windowHeight = window.height();
         params.synchronizePresentation = window.synchronizePresentation();
         params.blockLayout = descriptors.descriptorSetLayout;
+        params.actorPass=shadow.shadowRenderPass;
         params.chunkFrameLayout = descriptors.chunkDescriptorSetLayout;
         params.skyLayout = descriptors.skyDescriptorSetLayout;
         params.modelLayout = descriptors.modelUniformDescriptorSetLayout;
@@ -1692,12 +1719,20 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         const EnhancedVisualConfig enhanced = enhancedVisualConfig(
             visualQuality, enhancedVisualSettings);
         params.bloomLevels = enhanced.bloomLevels;
+        params.waterDepth=independentBlend&&enhanced.usesScreenSpaceReflections();
         params.screenEffectDivisor = independentBlend ? enhanced.screenEffectDivisor : 0;
         params.requestedSampleCount = requestedSampleCount;
         params.maxSampleCount = maxSampleCount;
         params.shaderRoot = assetRoot / "shaders" / "vulkan";
         try {
-            swapchain = vkp::VulkanSwapchainBundle::create(params);
+            try {
+                swapchain = vkp::VulkanSwapchainBundle::create(params);
+            } catch (const std::exception& e) {
+                if(!params.waterDepth)throw;
+                LOG_WARN("Retrying without water distance: " << e.what());
+                params.waterDepth=false;
+                swapchain = vkp::VulkanSwapchainBundle::create(params);
+            }
         } catch (const std::exception& error) {
             if (!params.voxelGiEnabled) throw;
             LOG_WARN("Voxel GI swapchain resources failed; retrying without GI: "
@@ -2109,7 +2144,16 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
             submittedChunkEnvironment.materialOrigin[axis] = static_cast<uint32_t>(static_cast<int64_t>(integer));
             submittedChunkEnvironment.materialOriginFraction[axis] = static_cast<float>(postProcess.worldOrigin[axis] - integer);
         }
-        if (submittedDraws.empty() && submittedLodDraws.empty()) return;
+        auto& lighting=submittedChunkEnvironment;
+        if(diagnosticSceneTime)lighting.weatherParams.x=*diagnosticSceneTime;
+        if(modelBatches.empty()||pluginReplaces(MC_RENDER_SHADOWS)||pluginReplaces(MC_RENDER_ENTITIES))
+            lighting.actorRange=glm::vec4(0);
+        lighting.cloudGrid=glm::vec4(cloudOrigin.x,cloudOrigin.z,0,
+            cloudsQueued?lighting.weatherParams.w:0.0f);
+        lighting.inverseVP=postProcess.inverseViewProjection*glm::inverse(clipSpaceCorrection());
+        lighting.vp=glm::inverse(lighting.inverseVP);
+        lighting.horizon={postProcess.environment.horizonColor,swapchain.waterDepth?1.f:0.f};
+        lighting.zenith={postProcess.environment.zenithColor,0};
         ChunkFrameBuffer& frame = chunkBuffers[currentFrame];
         std::memcpy(frame.uniform.mapped, &submittedChunkEnvironment,
                     sizeof(submittedChunkEnvironment));
@@ -2187,13 +2231,13 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
                 }
             }
             pluginBackend->prepare(static_cast<uint32_t>(currentFrame),swapchain.swapchainExtent.width,swapchain.swapchainExtent.height,static_cast<double>(RuntimeClock{}.now())*1e-9,submittedFrame.projection*submittedFrame.view,postProcess.worldOrigin,swapchain.sceneImageViews.at(imageIndex),swapchain.postSampler,scenes);
-            pluginBackend->validate(swapchain.renderPass,swapchain.presentRenderPass,shadow.shadowRenderPass,swapchain.sampleCount,swapchain.voxelGiEnabled?3u:swapchain.surfaceDataEnabled?2u:1u);
+            pluginBackend->validate(swapchain.renderPass,swapchain.presentRenderPass,shadow.shadowRenderPass,swapchain.sampleCount,swapchain.waterDepth?4u:swapchain.voxelGiEnabled?3u:swapchain.surfaceDataEnabled?2u:1u);
         }catch(const std::exception& error){Plugins::setRuntimeFault(std::string("Plugin rendering failed: ")+error.what());}
     }
     bool pluginReplaces(uint32_t stage) const {return Plugins::runtimeFault().empty()&&pluginBackend&&pluginBackend->replaces(stage);}
     void pluginSceneStage(VkCommandBuffer command,uint32_t stage,int phase=0) {
         if(!pluginBackend||!Plugins::runtimeFault().empty())return;
-        const auto colors=swapchain.voxelGiEnabled?3u:swapchain.surfaceDataEnabled?2u:1u;
+        const auto colors=swapchain.waterDepth?4u:swapchain.voxelGiEnabled?3u:swapchain.surfaceDataEnabled?2u:1u;
         pluginBackend->record(command,swapchain.renderPass,swapchain.sampleCount,stage,colors,false,phase);
     }
     void recordCommandBuffer(uint32_t imageIndex) {
@@ -2212,6 +2256,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         timestamp(command, 2);
         if(pluginBackend&&Plugins::runtimeFault().empty())pluginBackend->targets(command);
         recordShadowPass(command);
+        recordActorShadows(command);
         recordScenePass(command, imageIndex);
         timestamp(command, 3);
         recordScreenEffectPass(command, imageIndex);
@@ -2435,8 +2480,69 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         }
     }
 
+    void drawModels(VkCommandBuffer command,bool depthOnly,bool blended=false) {
+        const VkDeviceSize offset=0;
+        if(!depthOnly&&!modelBatches.empty())
+            vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_GRAPHICS,swapchain.modelPipelineLayout,
+                2,1,&chunkBuffers[currentFrame].descriptorSet,0,nullptr);
+        VkPipeline boundModelPipeline=VK_NULL_HANDLE;
+        VkDescriptorSet boundModelMaterial=VK_NULL_HANDLE, boundModelFrame=VK_NULL_HANDLE;
+        VkBuffer boundModelVertex=VK_NULL_HANDLE,boundModelIndex=VK_NULL_HANDLE;
+        if(!pluginReplaces(MC_RENDER_ENTITIES)) for(const auto& batch:modelBatches) {
+            if(batch.blended!=blended)continue;
+            auto& resource=models[batch.model-1]; auto& primitive=resource.primitives[batch.primitive];
+            const model::Material fallback;
+            const auto& material=primitive.material>=0 ? resource.asset->materials[primitive.material]:fallback;
+            const auto pipeline=depthOnly?swapchain.actorPipeline:batch.blended
+                ? (material.doubleSided?swapchain.modelBlendDoubleSidedPipeline:swapchain.modelBlendPipeline)
+                : (material.doubleSided?swapchain.modelOpaqueDoubleSidedPipeline:swapchain.modelOpaquePipeline);
+            if(boundModelPipeline!=pipeline) {vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);boundModelPipeline=pipeline;++performance.pipelineBinds;}
+            if(boundModelVertex!=primitive.vertex.handle) {vkCmdBindVertexBuffers(command,0,1,&primitive.vertex.handle,&offset);boundModelVertex=primitive.vertex.handle;++performance.vertexBufferBinds;}
+            if(boundModelIndex!=primitive.index.handle) {vkCmdBindIndexBuffer(command,primitive.index.handle,0,VK_INDEX_TYPE_UINT32);boundModelIndex=primitive.index.handle;++performance.vertexBufferBinds;}
+            const int texture=material.texture>=0?material.texture:material.image;
+            const auto textureMaterial=texture>=0 && static_cast<size_t>(texture)<resource.textureMaterials.size()?resource.textureMaterials[texture]:modelFallbackMaterial;
+            const auto descriptor=materials.find(textureMaterial.value); if(descriptor==materials.end()) continue;
+            if(boundModelMaterial!=descriptor->second.descriptorSet) {
+                boundModelMaterial=descriptor->second.descriptorSet;
+                vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_GRAPHICS,swapchain.modelPipelineLayout,0,1,&boundModelMaterial,0,nullptr);++performance.descriptorBinds;
+            }
+            const auto frameSet=modelBuffers[currentFrame].pages[batch.page].descriptorSet;
+            if(boundModelFrame!=frameSet) {
+                boundModelFrame=frameSet;vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_GRAPHICS,swapchain.modelPipelineLayout,1,1,&frameSet,0,nullptr);++performance.descriptorBinds;
+            }
+            vkCmdDrawIndexed(command,primitive.indexCount,batch.count,0,0,batch.first);
+            ++performance.drawCalls;++performance.modelDrawCalls;
+        }
+    }
+
+    void recordActorShadows(VkCommandBuffer command) {
+        const bool draw=submittedChunkEnvironment.actorRange.x>0 && !modelBatches.empty()
+            && !pluginReplaces(MC_RENDER_SHADOWS);
+        if(!draw&&actorMap.imageInitialized)return;
+        const uint32_t size=static_cast<uint32_t>(actorResolution);
+        VkClearValue clear{};clear.depthStencil={1.0f,0};
+        VkRenderPassBeginInfo pass{};
+        pass.sType=VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        pass.renderPass=shadow.shadowRenderPass;
+        pass.framebuffer=actorMap.shadowFramebuffer;
+        pass.renderArea.extent={size,size};
+        pass.clearValueCount=1;
+        pass.pClearValues=&clear;
+        vkCmdBeginRenderPass(command,&pass,VK_SUBPASS_CONTENTS_INLINE);
+        if(draw){
+            const VkViewport viewport{0,0,float(size),float(size),0,1};
+            vkCmdSetViewport(command,0,1,&viewport);
+            vkCmdSetScissor(command,0,1,&pass.renderArea);
+            vkCmdPushConstants(command,swapchain.modelPipelineLayout,VK_SHADER_STAGE_VERTEX_BIT,
+                0,sizeof(glm::mat4),&submittedChunkEnvironment.actorMatrix);
+            drawModels(command,true);
+        }
+        vkCmdEndRenderPass(command);
+        actorMap.imageInitialized=true;
+    }
+
     void recordScenePass(VkCommandBuffer command, uint32_t imageIndex) {
-        std::array<VkClearValue, 7> clear{};
+        std::array<VkClearValue, 9> clear{};
         clear[0].color.float32[0] = submittedFrame.clearColor.r;
         clear[0].color.float32[1] = submittedFrame.clearColor.g;
         clear[0].color.float32[2] = submittedFrame.clearColor.b;
@@ -2453,6 +2559,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
             ? (multisampled ? 6u : 4u)
             : swapchain.surfaceDataEnabled
                 ? (multisampled ? 4u : 3u) : (multisampled ? 3u : 2u);
+        if(swapchain.waterDepth)render.clearValueCount+=multisampled?2u:1u;
         render.pClearValues = clear.data();
         vkCmdBeginRenderPass(command, &render, VK_SUBPASS_CONTENTS_INLINE);
         VkPipeline boundPipeline = VK_NULL_HANDLE;
@@ -2486,8 +2593,8 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
                 clipSpaceCorrection() * viewProjection,
                 glm::vec4(cloudOrigin, enhancedVisualConfig(
                     visualQuality, enhancedVisualSettings).atmosphereStrength),
-                glm::vec4(cloudColor, 0.0f),
-                glm::vec4(glm::normalize(submittedFrame.lightDirection),
+                glm::vec4(cloudColor, submittedChunkEnvironment.cameraPosition.y),
+                glm::vec4(glm::normalize(glm::vec3(submittedChunkEnvironment.lightDirection)),
                           postProcess.environment.rainIntensity), nearRegion};
             vkCmdPushConstants(command, swapchain.cloudPipelineLayout,
                 VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -2550,8 +2657,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
                 boundMaterialSet = material.descriptorSet;
                 ++performance.descriptorBinds;
             }
-            if (material.desc.pipeline != MaterialPipeline::UnlitTextured &&
-                boundChunkSet != chunkBuffers[currentFrame].descriptorSet) {
+            if (boundChunkSet != chunkBuffers[currentFrame].descriptorSet) {
                 vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS,
                     swapchain.pipelineLayout, 1, 1, &chunkBuffers[currentFrame].descriptorSet,
                     0, nullptr);
@@ -2569,7 +2675,8 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
                  draw.lod ? draw.lodMinimumDistance : 0.0f},
                 glm::vec4(glm::vec3(draw.model[3]),
                           draw.lod ? draw.lodMaximumDistance : 0.0f), draw.tint,
-                draw.lodWorldOriginAndGrids};
+                material.desc.pipeline==MaterialPipeline::UnlitTextured
+                    ? glm::vec4(draw.worldLight,0,0) : draw.lodWorldOriginAndGrids};
             vkCmdPushConstants(command, swapchain.pipelineLayout,
                 VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                 0, sizeof(constants), &constants);
@@ -2588,7 +2695,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         pluginSceneStage(command,MC_RENDER_TERRAIN,1);
         boundPipeline=VK_NULL_HANDLE;boundMaterialSet=VK_NULL_HANDLE;boundVertexBuffer=boundIndexBuffer=VK_NULL_HANDLE;
         if (!submittedLodDraws.empty() || cloudsQueued) {
-            std::array<VkClearAttachment, 3> clears{};
+            std::array<VkClearAttachment, 4> clears{};
             uint32_t clearCount = 1;
             clears[0].aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
             clears[0].clearValue.depthStencil = {1.0f, 0};
@@ -2604,6 +2711,10 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
                 clears[clearCount].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
                 clears[clearCount].colorAttachment = 2;
                 ++clearCount;
+            }
+            if(swapchain.waterDepth){
+                clears[clearCount].aspectMask=VK_IMAGE_ASPECT_COLOR_BIT;
+                clears[clearCount++].colorAttachment=3;
             }
             VkClearRect clearRect{};
             clearRect.rect = scissor;
@@ -2621,6 +2732,11 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         // including when the player flies through or above the cloud layer.
         drawClouds(submittedFrame.projection * submittedFrame.view, cloudNearRegion);
         if (cloudsQueued) boundPipeline = VK_NULL_HANDLE;
+        // Solid models must be present in the opaque distance buffer before water.
+        drawModels(command,false);
+        boundPipeline=VK_NULL_HANDLE;
+        boundMaterialSet=boundChunkSet=VK_NULL_HANDLE;
+        boundVertexBuffer=boundIndexBuffer=VK_NULL_HANDLE;
         if(!pluginBackend)drawBasicSubmissions(submittedDraws);
         else {
             std::vector<DrawCommand> retained;retained.reserve(submittedDraws.size());
@@ -2635,33 +2751,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         pluginSceneStage(command,MC_RENDER_TRANSLUCENT);
         pluginSceneStage(command,MC_RENDER_ENTITIES);
         boundPipeline=VK_NULL_HANDLE;boundMaterialSet=VK_NULL_HANDLE;boundVertexBuffer=boundIndexBuffer=VK_NULL_HANDLE;
-        VkPipeline boundModelPipeline=VK_NULL_HANDLE;
-        VkDescriptorSet boundModelMaterial=VK_NULL_HANDLE, boundModelFrame=VK_NULL_HANDLE;
-        VkBuffer boundModelVertex=VK_NULL_HANDLE,boundModelIndex=VK_NULL_HANDLE;
-        if(!pluginReplaces(MC_RENDER_ENTITIES)) for(const auto& batch:modelBatches) {
-            auto& resource=models[batch.model-1]; auto& primitive=resource.primitives[batch.primitive];
-            const model::Material fallback;
-            const auto& material=primitive.material>=0 ? resource.asset->materials[primitive.material]:fallback;
-            const auto pipeline=batch.blended
-                ? (material.doubleSided?swapchain.modelBlendDoubleSidedPipeline:swapchain.modelBlendPipeline)
-                : (material.doubleSided?swapchain.modelOpaqueDoubleSidedPipeline:swapchain.modelOpaquePipeline);
-            if(boundModelPipeline!=pipeline) {vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);boundModelPipeline=pipeline;++performance.pipelineBinds;}
-            if(boundModelVertex!=primitive.vertex.handle) {vkCmdBindVertexBuffers(command,0,1,&primitive.vertex.handle,&offset);boundModelVertex=primitive.vertex.handle;++performance.vertexBufferBinds;}
-            if(boundModelIndex!=primitive.index.handle) {vkCmdBindIndexBuffer(command,primitive.index.handle,0,VK_INDEX_TYPE_UINT32);boundModelIndex=primitive.index.handle;++performance.vertexBufferBinds;}
-            const int texture=material.texture>=0?material.texture:material.image;
-            const auto textureMaterial=texture>=0 && static_cast<size_t>(texture)<resource.textureMaterials.size()?resource.textureMaterials[texture]:modelFallbackMaterial;
-            const auto descriptor=materials.find(textureMaterial.value); if(descriptor==materials.end()) continue;
-            if(boundModelMaterial!=descriptor->second.descriptorSet) {
-                boundModelMaterial=descriptor->second.descriptorSet;
-                vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_GRAPHICS,swapchain.modelPipelineLayout,0,1,&boundModelMaterial,0,nullptr);++performance.descriptorBinds;
-            }
-            const auto frameSet=modelBuffers[currentFrame].pages[batch.page].descriptorSet;
-            if(boundModelFrame!=frameSet) {
-                boundModelFrame=frameSet;vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_GRAPHICS,swapchain.modelPipelineLayout,1,1,&frameSet,0,nullptr);++performance.descriptorBinds;
-            }
-            vkCmdDrawIndexed(command,primitive.indexCount,batch.count,0,0,batch.first);
-            ++performance.drawCalls;++performance.modelDrawCalls;
-        }
+        drawModels(command,false,true);
         if(!submittedParticles.empty()){
             const auto material=materials.find(particleMaterial.value);
             if(material!=materials.end()){
@@ -2748,7 +2838,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         result.texelTime = {
             1.0f / std::max(1u, swapchain.swapchainExtent.width),
             1.0f / std::max(1u, swapchain.swapchainExtent.height),
-            static_cast<float>(RuntimeClock::seconds(RuntimeClock{}.now())),
+            diagnosticSceneTime.value_or(static_cast<float>(RuntimeClock::seconds(RuntimeClock{}.now()))),
             static_cast<float>(enhanced.bloomLevels)};
         result.environment = {
             postProcess.environment.rainIntensity,
@@ -3002,6 +3092,8 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, swapchain.postPipeline);
         vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS,
             swapchain.postPipelineLayout, 0, 1, &swapchain.postDescriptorSets[imageIndex], 0, nullptr);
+        vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_GRAPHICS,swapchain.postPipelineLayout,
+            1,1,&chunkBuffers[currentFrame].descriptorSet,0,nullptr);
         const PostConstants postConstants = buildPostConstants();
         vkCmdPushConstants(command, swapchain.postPipelineLayout,
             VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(postConstants), &postConstants);
@@ -3084,11 +3176,12 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         swapchain.imagesInFlight[imageIndex] = frameSync.fences[currentFrame];
         mark = clock.now();
         preparePlugins(imageIndex);
+        if(diagnosticSceneTime)submittedSky.weather.w=*diagnosticSceneTime;
         prepareSkyBuffer();
+        prepareModelBuffer();
         prepareChunkBuffer();
         prepareCloudBuffer();
         prepareParticleBuffer();
-        prepareModelBuffer();
         prepareUiBuffers();
         const auto giPackStart = clock.now();
         prepareVoxelGiUploads();

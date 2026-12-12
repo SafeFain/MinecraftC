@@ -29,7 +29,7 @@ struct ModelDraw {
     const ModelInstance* instance = nullptr;
     glm::vec4 tint{1.0f};
     float distanceSquared = 0.0f;
-    SmoothLightSample light;
+    SmoothLightSample light{1.0f,0.0f};
     std::shared_ptr<const ModelInstance> snapshot{};
 };
 

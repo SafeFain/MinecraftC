@@ -382,6 +382,10 @@ ClientSettings ClientSettings::load(const std::filesystem::path& path) {
         }
     }
     settings.validate();
+    // Named presets follow the current renderer budgets. Legacy and Custom
+    // configurations retain every explicitly stored switch and strength.
+    if(settings.graphicsPreset!=GraphicsPreset::Custom)
+        settings.applyGraphicsPreset(settings.graphicsPreset);
     return settings;
 }
 

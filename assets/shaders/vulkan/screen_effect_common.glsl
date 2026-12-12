@@ -17,11 +17,13 @@ float screenAo(vec4 center,vec3 normal){
                     (1.0+min(centerDistance,96.0)*0.012);
                 vec2 uv=vUv+axis*post.texelTime.xy*radius;
                 vec4 neighbor=texture(surfaceData,clamp(uv,vec2(0.0),vec2(1.0)));
-                float neighborDistance=abs(neighbor.z);
+                if(neighbor.z<=0.01||neighbor.w>=1.9)continue;
+                float neighborDistance=neighbor.z;
                 float closer=smoothstep(0.18,1.8,
                     centerDistance-neighborDistance-float(stepIndex)*0.08);
                 float facing=max(dot(normal,decodeNormal(neighbor.xy)),0.0);
-                occlusion+=closer*(0.55+0.45*facing);
+                float range=1.0-smoothstep(1.3,3.5,abs(centerDistance-neighborDistance));
+                occlusion+=closer*range*(0.95-0.52*facing);
                 samples+=1.0;
             }
         }

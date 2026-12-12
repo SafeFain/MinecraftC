@@ -44,6 +44,12 @@ struct ChunkEnvironmentUniforms {
     glm::vec4 shadowOptions{0.0f};
     glm::uvec4 materialOrigin{0u};
     glm::vec4 materialOriginFraction{0.0f};
+    glm::vec4 cascadeTexel{0}, cascadeDepth{0};
+    glm::mat4 actorMatrix{1};
+    glm::vec4 actorRange{0}, cloudGrid{0};
+    std::array<glm::uvec4,32> coverage{};
+    glm::mat4 inverseVP{1},vp{1};
+    glm::vec4 horizon{0},zenith{0};
 };
 
 struct ShadowConstants {
@@ -139,7 +145,7 @@ struct ModelGpuInstance {
     glm::mat4 transform{1.0f};
     glm::vec4 baseColor{1.0f};
     glm::vec4 params{0.0f};
-    glm::uvec4 indices{0}; // palette offset, joint count, environment index, reserved
+    glm::uvec4 indices{0}; // palette offset, joint count, environment index, packed sky/block
 };
 static_assert(sizeof(ModelEnvironment)==160);
 static_assert(sizeof(ModelGpuInstance)==112);
@@ -153,7 +159,12 @@ static_assert(sizeof(CloudUniforms) == 128);
 static_assert(offsetof(CloudUniforms, nearRegion) == 112);
 static_assert(sizeof(FrameUniforms) == 128);
 static_assert(offsetof(FrameUniforms, chunkOrigin) == 80);
-static_assert(sizeof(ChunkEnvironmentUniforms) == 448);
+static_assert(sizeof(ChunkEnvironmentUniforms) == 1248);
+static_assert(offsetof(ChunkEnvironmentUniforms, cascadeTexel) == 448);
+static_assert(offsetof(ChunkEnvironmentUniforms, actorMatrix) == 480);
+static_assert(offsetof(ChunkEnvironmentUniforms, coverage) == 576);
+static_assert(offsetof(ChunkEnvironmentUniforms, inverseVP) == 1088);
+static_assert(offsetof(ChunkEnvironmentUniforms, horizon) == 1216);
 static_assert(offsetof(ChunkEnvironmentUniforms, materialParams) == 80);
 static_assert(offsetof(ChunkEnvironmentUniforms, weatherParams) == 96);
 static_assert(offsetof(ChunkEnvironmentUniforms, visualParams) == 112);
@@ -173,6 +184,7 @@ static_assert(sizeof(BloomConstants) == 16);
 
 struct SwapchainPipelineInputs {
     VkDescriptorSetLayout chunkSetLayout = VK_NULL_HANDLE;
+    VkRenderPass actorPass = VK_NULL_HANDLE;
     VkDescriptorSetLayout chunkFrameLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout skyLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout modelLayout = VK_NULL_HANDLE;
@@ -186,6 +198,8 @@ struct SwapchainPipelineInputs {
     VkFormat swapchainFormat = VK_FORMAT_UNDEFINED;
     VkSampleCountFlagBits sampleCount = VK_SAMPLE_COUNT_1_BIT;
     bool surfaceDataEnabled = false;
+    bool waterDepth = false;
+    const std::vector<VkImageView>* opaqueDistanceViews = nullptr;
     // Live scene image views used to bind the post-pass descriptors; the
     // caller rebuilds them before invoking createSwapchainSet.
     const std::vector<VkImageView>* sceneImageViews = nullptr;
@@ -227,6 +241,7 @@ struct SwapchainPipelineOutputs {
     VkPipeline basicNoDepthPipeline = VK_NULL_HANDLE;
     VkPipeline basicNoDepthNoCullPipeline = VK_NULL_HANDLE;
     VkPipelineLayout modelPipelineLayout = VK_NULL_HANDLE;
+    VkPipeline actorPipeline = VK_NULL_HANDLE;
     VkPipeline modelOpaquePipeline = VK_NULL_HANDLE;
     VkPipeline modelOpaqueDoubleSidedPipeline = VK_NULL_HANDLE;
     VkPipeline modelBlendPipeline = VK_NULL_HANDLE;

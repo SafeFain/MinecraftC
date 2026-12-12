@@ -184,7 +184,7 @@ void VulkanRenderer::beginFrame(const FrameData& frame) {
     m_impl->submittedChunkEnvironment.materialParams = {
         static_cast<float>(getAtlasTextureIndex(BlockTexture::Lava)),
         static_cast<float>(getAtlasTextureIndex(BlockTexture::Water)),
-        Config::FOG_START_FRACTION, visual.normalStrength};
+        (Config::RENDER_DISTANCE + 0.5f)*Config::CHUNK_SIZE_X, visual.normalStrength};
     m_impl->submittedChunkEnvironment.weatherParams = {
         static_cast<float>(RuntimeClock::seconds(RuntimeClock{}.now())),
         m_environment.rainIntensity,
@@ -201,6 +201,7 @@ void VulkanRenderer::beginFrame(const FrameData& frame) {
     m_impl->submittedViewModels.clear();
     m_impl->queueViewModel = false;
     m_impl->submittedShadowChunks.clear();
+    m_impl->submittedChunkEnvironment.actorRange=glm::vec4(0);
     m_impl->shadowUpdateQueued = false;
     m_impl->submittedChunkEnvironment.shadowOptions = {
         0.0f, 0.0f, 0.0f, m_leafTransparency ? 1.0f : 0.0f};
@@ -434,7 +435,7 @@ void VulkanRenderer::setEnvironment(const RenderEnvironment& environment,
     chunk.materialParams = {
         static_cast<float>(getAtlasTextureIndex(BlockTexture::Lava)),
         static_cast<float>(getAtlasTextureIndex(BlockTexture::Water)),
-        Config::FOG_START_FRACTION, visual.normalStrength};
+        (Config::RENDER_DISTANCE + 0.5f)*Config::CHUNK_SIZE_X, visual.normalStrength};
     chunk.weatherParams = {
         static_cast<float>(RuntimeClock::seconds(RuntimeClock{}.now())),
         environment.rainIntensity,
@@ -568,10 +569,12 @@ void VulkanRenderer::renderChunkShadows(
         0.0f,0.0f,0.0f,m_leafTransparency?1.0f:0.0f};
     if(quality==ShadowQuality::Off||m_environment.daylight<0.12f||
        m_environment.directIntensity<0.08f||chunks.empty())return;
-    const bool qualityChanged=quality!=m_impl->shadow.shadowQuality;
+    const auto actor=actorShadowBudget(m_visualQuality);
+    const int size=std::max(actor.resolution,1);
+    const bool qualityChanged=quality!=m_impl->shadow.shadowQuality||size!=m_impl->actorResolution;
     if(qualityChanged){
         require(vkDeviceWaitIdle(m_impl->device),"vkDeviceWaitIdle(shadow quality)");
-        m_impl->createShadowImage(quality);
+        m_impl->createShadowImage(quality,size);
     }
     const RuntimeClock::Tick now=RuntimeClock{}.now();
     const bool moved=glm::distance(worldOrigin,m_impl->lastShadowWorldOrigin)>=
@@ -580,14 +583,37 @@ void VulkanRenderer::renderChunkShadows(
         glm::normalize(m_impl->lastShadowDirection));
     const bool timeDue=RuntimeClock::elapsed(m_impl->lastShadowUpdate,now)>=
         RuntimeClock::fromSeconds(1.0/shadowUpdateHz(quality));
+    // Mesh handles change on remesh. Do not invalidate on submission order alone.
+    uint64_t signature=m_leafTransparency?1:0;
+    for(const auto& entry:chunks)if(entry.mesh&&entry.mesh->gpuReady){
+        uint64_t key=entry.mesh->renderHandle.value*0x9E3779B97F4A7C15ULL;
+        signature^=(key^(key>>29))*0xD1B54A32D192ED03ULL;
+    }
+    const glm::mat4 previous=m_impl->lastShadowView;
+    const auto eye=[](const glm::mat4& m) {
+        return -glm::transpose(glm::mat3(m))*glm::vec3(m[3]);
+    };
+    const bool turned=glm::length(glm::vec3(glm::transpose(view)[2]-glm::transpose(previous)[2]))>0.06f||
+        glm::distance(eye(view),eye(previous))>1.0f;
     const bool updateShadow=qualityChanged||m_impl->lastShadowUpdate==0||
+        signature!=m_impl->shadowSignature||turned||
         moved||lightDelta>=0.01f||(timeDue&&lightDelta>=0.0002f);
     const float fogDistance=(static_cast<float>(Config::RENDER_DISTANCE)+0.5f)*
                             Config::CHUNK_SIZE_X;
     const glm::mat4 correction=clipSpaceCorrection();
+    if(actor.resolution>0){
+        const auto l=glm::normalize(m_environment.lightDirection);
+        const auto up=std::abs(l.y)>.98f?glm::vec3(0,0,1):glm::vec3(0,1,0);
+        const float r=actor.distance;
+        environment.actorMatrix=correction*glm::ortho(-r,r,-r,r,.1f,4*r)*
+            glm::lookAt(m_cameraPosition+l*(2*r),m_cameraPosition,up);
+        environment.actorRange={r,1.f/size,0.6f/size,0};
+    }
     if(updateShadow){
+        m_impl->shadowSignature=signature;
+        m_impl->lastShadowView=view;
         m_impl->shadowCascades=buildShadowCascades(quality,inverseViewProjection,view,
-            m_environment.lightDirection,Config::NEAR_PLANE,fogDistance);
+            m_environment.lightDirection,Config::NEAR_PLANE,fogDistance,worldOrigin);
         for(int i=0;i<m_impl->shadowCascades.count;++i)
             m_impl->shadowCascades.lightViewProjection[i]=correction*
                 m_impl->shadowCascades.lightViewProjection[i];
@@ -608,6 +634,8 @@ void VulkanRenderer::renderChunkShadows(
     for(int i=0;i<m_impl->shadowCascades.count;++i){
         environment.shadowMatrices[i]=m_impl->shadowCascades.lightViewProjection[i];
     }
+    environment.cascadeTexel=m_impl->shadowCascades.texelWorld;
+    environment.cascadeDepth=m_impl->shadowCascades.inverseDepth;
     environment.shadowSplits=m_impl->shadowCascades.splits;
     environment.shadowOptions={static_cast<float>(m_impl->shadowCascades.count),
         static_cast<float>(m_impl->shadowCascades.resolution),
@@ -749,6 +777,17 @@ void VulkanRenderer::renderClouds(const glm::dvec3& playerPosition,
     if (rebuild) {
         m_impl->cloudInstances = buildCloudLodInstances(
             worldSeed, view.centerX, view.centerZ, view.radius);
+        // Rasterize the actual LOD footprints once per cloud cache revision.
+        auto& bits=m_impl->submittedChunkEnvironment.coverage;
+        bits.fill(glm::uvec4(0));
+        for(const auto& cell:m_impl->cloudInstances){
+            const int left=32+int(cell.x/CLOUD_CELL_SIZE),top=32+int(cell.z/CLOUD_CELL_SIZE);
+            for(int z=std::max(0,top);z<std::min(64,top+int(cell.depth/CLOUD_CELL_SIZE));++z)
+                for(int x=std::max(0,left);x<std::min(64,left+int(cell.width/CLOUD_CELL_SIZE));++x){
+                    const int word=z*2+x/32;
+                    bits[word/4][word%4]|=1u<<(x%32);
+                }
+        }
         m_impl->cloudCacheRadius = view.radius;
         m_impl->cloudCacheCenterX = view.centerX;
         m_impl->cloudCacheCenterZ = view.centerZ;

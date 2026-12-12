@@ -42,9 +42,11 @@ void main() {
         encodedFace>=16.0?encodedFace-16.0:encodedFace;
     if(surfaceFace>5.5){
         float rootWeight=clamp(inTileCoord.y,0.0,1.0);
-        float phase=dot(world.xz,vec2(0.43,0.71));
-        vec2 wind=vec2(sin(environment.weatherParams.x*1.18+phase),
-            cos(environment.weatherParams.x*0.91+phase*1.37));
+        vec2 stable=world.xz+environment.materialOriginFraction.xz+
+            vec2(environment.materialOrigin.xz&uvec2(4095u));
+        vec2 phase=stable*(6.28318530718/4096.0);
+        vec2 wind=vec2(sin(environment.weatherParams.x*1.18+dot(phase,vec2(280.0,463.0))),
+            cos(environment.weatherParams.x*0.91+dot(phase,vec2(384.0,634.0))));
         float enhancedWind=1.0+environment.visualParams.x*0.65;
         position.xz+=wind*rootWeight*(0.026+environment.weatherParams.y*0.048)*
             enhancedWind;

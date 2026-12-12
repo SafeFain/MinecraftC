@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "daylight.glsl"
 
 layout(location=0) in vec4 lighting;
 layout(location=1) in vec2 tileUv;
@@ -18,112 +20,18 @@ layout(set=0,binding=1) uniform sampler2D normalAtlas;
 layout(set=0,binding=2) uniform sampler2D propertyAtlas;
 struct MaterialSequence { uvec4 parameters; uint slots[64]; };
 layout(std430,set=0,binding=3) readonly buffer MaterialSequences { MaterialSequence sequences[]; };
-layout(set=1,binding=0) uniform ChunkEnvironment {
-    vec4 cameraPosition;
-    vec4 lightDirection; // xyz: direct-light direction; w: dimension ambient visibility floor
-    vec4 directColorIntensity;
-    vec4 ambientColorIntensity;
-    vec4 fogColorDistance;
-    vec4 materialParams;
-    vec4 weatherParams;
-    vec4 visualParams;
-    mat4 shadowMatrices[4];
-    vec4 shadowSplits;
-    vec4 shadowOptions;
-    uvec4 materialOrigin;
-    vec4 materialOriginFraction;
-} environment;
-layout(set=1,binding=1) uniform sampler2D shadowMap;
+#define LIGHT_SET 1
+#include "scene_light.glsl"
 layout(location=0) out vec4 outColor;
 layout(location=1) out vec4 outSurface;
 layout(location=2) out vec4 outGiSurface;
+layout(location=3) out float opaqueDistance;
 
 vec2 encodeNormal(vec3 n){
     n/=abs(n.x)+abs(n.y)+abs(n.z);
     vec2 encoded=n.xy;
     if(n.z<0.0)encoded=(1.0-abs(encoded.yx))*sign(encoded.xy);
     return encoded*0.5+0.5;
-}
-
-float sampleShadowCascade(vec3 position,vec3 normal,int cascade,int count){
-    vec4 clip=environment.shadowMatrices[cascade]*vec4(position,1.0);
-    vec3 projected=clip.xyz/clip.w;
-    projected.xy=projected.xy*0.5+0.5;
-    if(projected.z<=0.0||projected.z>=1.0||any(lessThan(projected.xy,vec2(0.0)))||
-       any(greaterThan(projected.xy,vec2(1.0))))return 1.0;
-    int columns=int(environment.shadowOptions.z+0.5);
-    int row=cascade/columns;int column=cascade-row*columns;
-    int rows=(count+columns-1)/columns;
-    vec2 atlasSize=vec2(columns,rows);
-    vec2 uv=(projected.xy+vec2(column,row))/atlasSize;
-    float resolution=environment.shadowOptions.y;
-    vec2 texel=1.0/(resolution*atlasSize);
-    float bias=0.0008+0.002*(1.0-max(dot(normal,
-        normalize(environment.lightDirection.xyz)),0.0));
-    int taps=int(environment.visualParams.w+0.5);
-    if(taps<=0)taps=count==3?(cascade<2?4:1):count==2&&cascade==0?4:1;
-    float visible=0.0;
-    if(taps==1)visible=projected.z-bias<=texture(shadowMap,uv).r?1.0:0.0;
-    else if(taps==4&&environment.visualParams.z<0.5){
-        for(int y=-1;y<=1;y+=2)for(int x=-1;x<=1;x+=2)
-            visible+=projected.z-bias<=texture(shadowMap,uv+vec2(x,y)*texel*0.5).r?1.0:0.0;
-        visible*=0.25;
-    }else if(environment.visualParams.w<4.5){
-        for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x)
-            visible+=projected.z-bias<=texture(shadowMap,uv+vec2(x,y)*texel).r?1.0:0.0;
-        visible/=9.0;
-    }else{
-        const vec2 poisson[12]=vec2[12](
-            vec2(-.326,-.406),vec2(-.840,-.074),vec2(-.696,.457),
-            vec2(-.203,.621),vec2(.962,-.195),vec2(.473,-.480),
-            vec2(.519,.767),vec2(.185,-.893),vec2(.507,.064),
-            vec2(.896,.412),vec2(-.322,-.933),vec2(-.792,-.598));
-        int blockerSamples=int(environment.visualParams.z+0.5);
-        float blockerDepth=0.0,blockerCount=0.0;
-        for(int i=0;i<6;++i){
-            if(i>=blockerSamples)break;
-            float depthValue=texture(shadowMap,uv+poisson[i]*texel*2.0).r;
-            if(depthValue<projected.z-bias){
-                blockerDepth+=depthValue;
-                blockerCount+=1.0;
-            }
-        }
-        float radius=1.15;
-        if(blockerCount>0.0){
-            blockerDepth/=blockerCount;
-            radius=clamp(1.0+(projected.z-blockerDepth)*180.0,1.15,3.4);
-        }
-        float angle=fract(sin(dot(position.xz,vec2(12.9898,78.233)))*
-            43758.5453)*6.2831853;
-        mat2 rotation=mat2(cos(angle),-sin(angle),sin(angle),cos(angle));
-        for(int i=0;i<12;++i){
-            if(i>=taps)break;
-            float depthValue=texture(shadowMap,
-                uv+rotation*poisson[i]*texel*radius).r;
-            visible+=projected.z-bias<=depthValue?1.0:0.0;
-        }
-        visible/=max(float(taps),1.0);
-    }
-    return mix(0.35,1.0,visible);
-}
-
-float shadowVisibility(vec3 position,vec3 normal){
-    int count=int(environment.shadowOptions.x+0.5);
-    if(count==0)return 1.0;
-    float cameraDistance=length(position-environment.cameraPosition.xyz);
-    int cascade=0;
-    if(count>1&&cameraDistance>environment.shadowSplits.x)cascade=1;
-    if(count>2&&cameraDistance>environment.shadowSplits.y)cascade=2;
-    if(count>3&&cameraDistance>environment.shadowSplits.z)cascade=3;
-    float visibility=sampleShadowCascade(position,normal,cascade,count);
-    float split=cascade==0?environment.shadowSplits.x:cascade==1?
-        environment.shadowSplits.y:cascade==2?environment.shadowSplits.z:
-        environment.shadowSplits.w;
-    float fade=smoothstep(split*0.88,split,cameraDistance);
-    if(cascade+1<count)visibility=mix(visibility,
-        sampleShadowCascade(position,normal,cascade+1,count),fade);
-    else visibility=mix(visibility,1.0,fade);
-    return visibility;
 }
 
 vec3 faceNormal(float value) {
@@ -286,66 +194,54 @@ void main() {
     vec2 flatLight=vec2(floor(packed/16.0),mod(packed,16.0))/15.0;
     vec2 light=mix(flatLight,lighting.yz,frame.atlasAndLighting.y);
     float aoWeight=frame.atlasAndLighting.y*environment.weatherParams.z;
-    float ao=mix(1.0,mix(0.52,1.0,clamp(lighting.x,0.0,1.0)),aoWeight);
+    float ao=mix(1.0,mix(0.42,1.0,clamp(lighting.x,0.0,1.0)),aoWeight);
     float skyLight=pow(clamp(light.x,0.0,1.0),1.20);
-    float blockLight=pow(clamp(light.y,0.0,1.0),1.35);
+    vec2 stableXZ=worldPosition.xz+environment.materialOriginFraction.xz+
+        vec2(environment.materialOrigin.xz&uvec2(4095u));
     bool isLava=abs(slot-environment.materialParams.x)<0.25;
     bool isWater=abs(slot-environment.materialParams.y)<0.25;
     vec3 geometricNormal=faceNormal(surfaceFace);
-    float detailStrength=surfaceFace>5.5?0.30:isWater?0.0:isLava?0.46:1.0;
+    float detailStrength=surfaceFace>5.5?0.30:isWater?0.0:isLava?0.46:
+        mix(0.90,0.42,smoothstep(0.75,0.98,properties.r));
     vec3 normal=detailNormal(geometricNormal,tangentNormal,
                              detailStrength*environment.materialParams.w);
+    // Integer harmonics keep phases continuous at floating-origin wraps.
+    vec2 phase=stableXZ*(6.28318530718/4096.0);
     if(isWater&&surfaceFace<0.5){
         float time=environment.weatherParams.x;
-        vec2 wave=vec2(sin(worldPosition.x*0.72+time*1.35)+
-                       sin(worldPosition.z*1.31-time*0.84),
-                       cos(worldPosition.z*0.67-time*1.08)+
-                       cos(worldPosition.x*1.17+time*0.73));
+        vec2 wave=vec2(sin(phase.x*469.0+time*1.35)+
+                       sin(phase.y*854.0-time*0.84),
+                       cos(phase.y*437.0-time*1.08)+
+                       cos(phase.x*763.0+time*0.73));
         float motion=environment.visualParams.x;
         if(motion>0.001){
             wave+=vec2(
-                sin(worldPosition.x*2.17-time*1.91)+
-                cos(worldPosition.z*2.43+time*1.37),
-                cos(worldPosition.z*2.09+time*1.63)+
-                sin(worldPosition.x*2.71-time*1.12))*0.34*motion;
-            float rainRipple=sin((worldPosition.x+worldPosition.z)*5.3+time*8.0)*
+                sin(phase.x*1415.0-time*1.91)+
+                cos(phase.y*1584.0+time*1.37),
+                cos(phase.y*1362.0+time*1.63)+
+                sin(phase.x*1767.0-time*1.12))*0.34*motion;
+            float rainRipple=sin((phase.x+phase.y)*3455.0+time*8.0)*
                 environment.weatherParams.y*motion;
             wave+=vec2(rainRipple,-rainRipple)*0.24;
         }
         normal=normalize(geometricNormal+vec3(wave.x,0.0,wave.y)*
-            (0.055+0.012*motion));
+            (0.025+0.006*motion)*mix(1.0,0.38,smoothstep(12.0,56.0,length(worldPosition-environment.cameraPosition.xyz))));
     }else if(leafSurface&&environment.visualParams.x>0.001){
         float leafWave=sin(environment.weatherParams.x*1.07+
-            dot(worldPosition.xz,vec2(0.61,0.83)));
+            dot(phase,vec2(398.0,541.0)));
         normal=normalize(normal+vec3(leafWave,0.0,-leafWave)*
             0.026*environment.visualParams.x);
     }
-    float diffuse=surfaceFace>5.5?0.32:
-        max(dot(normal,normalize(environment.lightDirection.xyz)),0.0);
+    vec3 sun=normalize(environment.lightDirection.xyz);
+    vec3 direct=environment.directColorIntensity.rgb*environment.directColorIntensity.a;
+    vec3 ambient=environment.ambientColorIntensity.rgb*environment.ambientColorIntensity.a;
     float topSurface=max(geometricNormal.y,0.0);
     float wetness=environment.weatherParams.y*skyLight*topSurface;
-    float cloudShadow=1.0;
-    if(environment.weatherParams.w>0.001){
-        float cloudNoise=valueNoise(worldPosition.xz*0.010+
-            vec2(environment.weatherParams.x*0.004,0.0));
-        cloudNoise=0.58+0.42*cloudNoise;
-        cloudShadow=mix(1.0,cloudNoise,
-            environment.weatherParams.w*(0.45+0.55*environment.weatherParams.y));
-    }
-    float visibility=shadowVisibility(worldPosition,normal)*cloudShadow;
-    vec3 illumination=environment.ambientColorIntensity.rgb*
-        environment.ambientColorIntensity.a*max(skyLight,environment.lightDirection.w)*0.72;
-    illumination+=environment.directColorIntensity.rgb*
-        environment.directColorIntensity.a*diffuse*skyLight*0.52*visibility;
-    if(leafSurface&&environment.visualParams.y>0.001){
-        float backLight=pow(max(dot(-normal,
-            normalize(environment.lightDirection.xyz)),0.0),2.0);
-        illumination+=environment.directColorIntensity.rgb*backLight*skyLight*
-            (0.08+0.10*environment.visualParams.y)*visibility;
-    }
-    illumination=max(illumination,vec3(1.0,0.72,0.38)*blockLight*1.15);
-    illumination=max(illumination*ao,vec3(0.025));
-
+    float visibility=shadowVisibility(worldPosition,geometricNormal);
+    bool plant=surfaceFace>5.5;
+    vec3 illumination=surfaceLight(normal,sun,direct,ambient,light,visibility,ao,
+        environment.lightDirection.w,leafSurface?0.27:plant?0.18:0.0);
+    vec3 highlight=vec3(0.0);
     if(isLava||properties.b>0.01){
         float emission=max(properties.b,isLava?1.0:0.0);
         if(isLava&&environment.visualParams.x>0.001)
@@ -358,58 +254,49 @@ void main() {
     }
 
     float roughness=isWater?0.08:mix(properties.r,0.82,step(5.5,surfaceFace));
-    float puddle=valueNoise(worldPosition.xz*0.075+vec2(17.0,31.0));
-    puddle=smoothstep(0.58,0.76,puddle)*topSurface*
-        environment.weatherParams.y*environment.visualParams.y;
-    float wetRoughness=mix(0.16,0.11,environment.visualParams.y);
-    roughness=mix(roughness,wetRoughness,max(wetness*0.82,puddle));
-    if(materialDetail&&surfaceFace<5.5){
-        vec3 viewDir=normalize(environment.cameraPosition.xyz-worldPosition);
-        vec3 halfDir=normalize(viewDir+normalize(environment.lightDirection.xyz));
-        float noV=max(dot(normal,viewDir),0.001);
-        float noL=max(dot(normal,normalize(environment.lightDirection.xyz)),0.001);
-        float noH=max(dot(normal,halfDir),0.001);
-        float voH=max(dot(viewDir,halfDir),0.001);
-        float alpha=max(roughness*roughness,0.035);
-        float alpha2=alpha*alpha;
-        float denominator=noH*noH*(alpha2-1.0)+1.0;
-        float distribution=alpha2/(3.14159265*denominator*denominator);
+    if(wetness>0.001&&!isWater){
+        float pool=smoothstep(0.58,0.76,valueNoise(stableXZ*0.075+vec2(17.0,31.0)));
+        roughness=mix(roughness,0.16,wetness*(0.48+pool*0.44));
+    }
+    vec3 viewDir=normalize(environment.cameraPosition.xyz-worldPosition);
+    float noL=max(dot(normal,sun),0.0);
+    if(materialDetail&&!plant&&noL>0.0){
+        vec3 halfDir=normalize(viewDir+sun);
+        float noV=clamp(dot(normal,viewDir),0.001,1.0);
+        float noH=clamp(dot(normal,halfDir),0.0,1.0);
+        float voH=clamp(dot(viewDir,halfDir),0.0,1.0);
+        float alpha=max(roughness*roughness,0.042);
+        float a2=alpha*alpha;
+        float den=noH*noH*(a2-1.0)+1.0;
+        float distribution=a2/(3.14159265*den*den);
         float k=(roughness+1.0)*(roughness+1.0)*0.125;
-        float geometry=(noV/(noV*(1.0-k)+k))*(noL/(noL*(1.0-k)+k));
-        float metallic=clamp(properties.g,0.0,1.0);
-        float baseReflectance=mix(0.04,0.32,metallic);
-        float fresnel=baseReflectance+(1.0-baseReflectance)*pow(1.0-voH,5.0);
-        float pbrSpecular=distribution*geometry*fresnel/max(4.0*noV*noL,0.01);
-        float legacyExponent=mix(128.0,10.0,roughness*roughness);
-        float legacyFresnel=0.04+0.96*pow(1.0-noV,5.0);
-        float legacySpecular=pow(noH,legacyExponent)*
-            mix(0.16,1.0,legacyFresnel)*(1.0-roughness*0.45);
-        float specular=mix(legacySpecular,pbrSpecular,
-            environment.visualParams.y);
-        vec3 specularTint=mix(vec3(1.0),texel.rgb/
-            max(max(texel.r,texel.g),max(texel.b,0.001)),metallic);
-        illumination+=environment.directColorIntensity.rgb*specular*specularTint*
-            skyLight*visibility*(isWater?0.82:0.34);
-        if(isWater&&environment.visualParams.x>0.001){
-            float waterFresnel=pow(1.0-max(dot(normal,viewDir),0.0),3.0);
-            illumination+=environment.fogColorDistance.rgb*waterFresnel*
-                skyLight*0.16*environment.visualParams.x;
-        }
+        float geometry=noL/(4.0*mix(noV,1.0,k)*mix(noL,1.0,k));
+        vec3 f0=mix(vec3(isWater?0.020:0.034),texel.rgb,properties.g);
+        vec3 f=mix(f0,vec3(1.0),pow(1.0-voH,5.0));
+        highlight=direct*skyLight*visibility*min(f*distribution*geometry,vec3(isWater?4.0:1.1));
     }
 
     vec3 albedo=texel.rgb*mix(1.0,0.78,wetness);
     if(isWater)albedo=mix(albedo,vec3(0.055,0.26,0.34),0.16);
-    vec3 color=albedo*frame.tint.rgb*illumination;
+    vec3 color=albedo*frame.tint.rgb*illumination+highlight;
     float distanceToCamera=length(worldPosition-environment.cameraPosition.xyz);
-    float fogStart=environment.fogColorDistance.a*environment.materialParams.z;
-    float fogRange=max(environment.fogColorDistance.a-fogStart,1.0);
-    float fogCoordinate=max(distanceToCamera-fogStart,0.0)/fogRange;
-    float fog=1.0-exp(-3.0*fogCoordinate*fogCoordinate);
-    vec3 localFog=mix(environment.ambientColorIntensity.rgb*
-        environment.ambientColorIntensity.a*0.34,
-        environment.fogColorDistance.rgb,environment.lightDirection.w>0.0?1.0:skyLight);
-    color=mix(color,localFog,fog);
-    outColor=vec4(color,texel.a*frame.tint.a);
+    float outside=environment.lightDirection.w>0.0?1.0:skyLight;
+    vec3 localFog=mix(ambient*0.34,environment.fogColorDistance.rgb,outside);
+    color=airPerspective(color,localFog,distanceToCamera,environment.materialParams.z,
+        environment.fogColorDistance.w,environment.weatherParams.y,outside);
+    opaqueDistance=distanceToCamera;
+    float opacity=texel.a*frame.tint.a;
+    if(isWater){
+        float grazing=pow(1.0-clamp(abs(dot(viewDir,normal)),0.0,1.0),5.0);
+        if(environment.horizon.w>0.5&&!isLod){
+            opacity=surfaceFace<0.5?0.075:0.20;
+            color+=highlight*3.0;
+        }else{
+            opacity=mix(opacity*0.74,0.84,grazing);
+            color=mix(color,environment.fogColorDistance.rgb,skyLight*grazing);
+        }
+    }
+    outColor=vec4(color,opacity);
     float signedDistance=isWater?-distanceToCamera:distanceToCamera;
     float emissiveMarker=(isLava||properties.b>0.01)?2.0:0.0;
     float surfaceCoverage=isWater?1.0:

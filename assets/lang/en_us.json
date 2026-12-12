@@ -164,6 +164,8 @@
   "settings.quality_normals": "Material Normals",
   "settings.quality_cirrus": "Cirrus Clouds",
   "settings.quality_cloud_shadows": "Cloud Shadows",
+  "settings.quality_actors": "Entity shadow range (blocks)",
+  "settings.quality_water_depth": "Depth-based water",
   "settings.quality_screen_ao": "Screen-space AO",
   "settings.visual_quality": "Visual Quality: {0}",
   "settings.enhanced_visuals": "Enhanced Visuals: {0}",

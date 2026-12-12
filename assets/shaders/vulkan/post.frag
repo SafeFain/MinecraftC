@@ -8,6 +8,9 @@ layout(set=0,binding=3) uniform sampler2D bloomEighth;
 layout(set=0,binding=4) uniform sampler2D bloomSixteenth;
 layout(set=0,binding=5) uniform sampler2D surfaceData;
 layout(set=0,binding=6) uniform sampler2D screenEffects;
+layout(set=0,binding=7) uniform sampler2D opaqueDepth;
+#define LIGHT_SET 1
+#include "scene_light.glsl"
 layout(location=0) in vec2 vUv;
 layout(location=0) out vec4 outColor;
 
@@ -83,51 +86,87 @@ vec4 guidedGi(vec2 uv,vec4 surface){
     return accepted>0.0001?sum/accepted:vec4(0,0,0,1);
 }
 
-vec3 skyReflection(vec2 uv,vec3 normal){
-    float horizon=clamp(0.48+normal.y*0.30-(uv.y-0.5)*0.18,0.0,1.0);
-    vec3 night=vec3(0.035,0.065,0.13);
-    vec3 day=mix(vec3(0.42,0.62,0.84),vec3(0.16,0.34,0.66),horizon);
-    vec3 sky=mix(night,day,post.environment.w);
-    float sunGlint=pow(max(dot(normalize(vec3(normal.x,abs(normal.y),normal.z)),
-        normalize(post.celestial.xyz)),0.0),96.0);
-    sky+=vec3(1.9,1.42,0.72)*sunGlint*(1.0-post.environment.x);
+vec3 waterSky(vec3 ray){
+    float t=smoothstep(-0.08,0.72,ray.y);
+    return mix(environment.horizon.rgb,environment.zenith.rgb,t)*0.76;
+}
+
+bool projectRay(vec3 point,out vec2 uv){
+    vec4 clip=environment.vp*vec4(point,1.0);
+    if(clip.w<=0.0)return false;
+    uv=clip.xy*(0.5/clip.w)+0.5;
+    return all(greaterThan(uv,vec2(0.001)))&&all(lessThan(uv,vec2(0.999)));
+}
+
+vec3 reflectWater(vec3 p,vec3 ray,vec3 sky){
+    int steps=int(post.reflection.x);
+    float previous=0.0;
+    for(int i=1;i<=steps;++i){
+        float t=float(i)/float(steps);
+        float travel=0.12+t*t*post.reflection.z;
+        vec3 point=p+ray*travel;
+        vec2 uv;
+        if(!projectRay(point,uv))break;
+        float hit=textureLod(surfaceData,uv,0).z;
+        if(hit>0.01&&length(point-environment.cameraPosition.xyz)>=hit){
+            float low=previous,high=travel;
+            for(int j=0;j<int(post.reflection.y);++j){
+                float mid=(low+high)*0.5;
+                vec3 q=p+ray*mid;
+                vec2 probe;
+                if(!projectRay(q,probe))break;
+                float depth=textureLod(surfaceData,probe,0).z;
+                if(depth>0.01&&length(q-environment.cameraPosition.xyz)>=depth){
+                    high=mid;
+                    uv=probe;
+                    hit=depth;
+                }else low=mid;
+            }
+            float error=length(p+ray*high-environment.cameraPosition.xyz)-hit;
+            float edge=min(min(uv.x,uv.y),min(1.0-uv.x,1.0-uv.y));
+            float weight=0.80*smoothstep(0.0,0.065,edge)*(1.0-t*t)*
+                (1.0-smoothstep(0.28,1.25+0.02*travel,error));
+            return mix(sky,textureLod(sceneColor,uv,0).rgb,weight);
+        }
+        previous=travel;
+    }
     return sky;
 }
 
-vec3 screenSpaceReflection(vec2 uv,vec3 normal,out float confidence){
-    vec2 direction=normalize(vec2(normal.x,-normal.z)+vec2(0.0001));
-    direction=mix(direction,normalize(post.sunScreen.xy-uv+vec2(0.0001)),0.22);
-    int steps=int(post.reflection.x+0.5);
-    float maxDistance=post.reflection.z;
-    vec3 reflected=skyReflection(uv,normal);
-    confidence=0.0;
-    vec2 previousUv=uv;
-    for(int i=1;i<=24;++i){
-        if(i>steps)break;
-        float progress=float(i)/max(float(steps),1.0);
-        vec2 sampleUv=uv+direction*progress*(0.08+0.18*maxDistance/96.0);
-        if(any(lessThan(sampleUv,vec2(0.002)))||
-           any(greaterThan(sampleUv,vec2(0.998))))break;
-        vec4 sampleSurface=texture(surfaceData,sampleUv);
-        if(sampleSurface.z>0.01){
-            int refineSteps=int(post.reflection.y+0.5);
-            vec2 low=previousUv,high=sampleUv;
-            for(int refine=0;refine<4;++refine){
-                if(refine>=refineSteps)break;
-                vec2 midpoint=(low+high)*0.5;
-                if(texture(surfaceData,midpoint).z>0.01)high=midpoint;
-                else low=midpoint;
-            }
-            sampleUv=high;
-            reflected=texture(sceneColor,sampleUv).rgb;
-            float edge=min(min(sampleUv.x,sampleUv.y),
-                           min(1.0-sampleUv.x,1.0-sampleUv.y));
-            confidence=smoothstep(0.0,0.08,edge)*(1.0-progress*0.48);
-            break;
-        }
-        previousUv=sampleUv;
-    }
-    return reflected;
+vec3 shadeWater(vec3 hdr,vec4 surface){
+    vec4 farPoint=environment.inverseVP*vec4(vUv*2.0-1.0,1.0,1.0);
+    vec3 ray=normalize(farPoint.xyz/farPoint.w-environment.cameraPosition.xyz);
+    vec3 n=decodeNormal(surface.xy);
+    if(dot(n,ray)>0.0)n=-n;
+    vec3 position=environment.cameraPosition.xyz-ray*surface.z;
+    vec3 reflected=reflect(ray,n);
+    vec3 sky=waterSky(reflected);
+    float fresnel=0.021+0.979*pow(1.0-clamp(-dot(ray,n),0.0,1.0),5.0);
+    if(environment.horizon.w<0.5)return mix(hdr,sky,fresnel*post.reflection.w);
+    float bed=textureLod(opaqueDepth,vUv,0).r;
+    // Distance is radial in both buffers. Reject mixed MSAA and missing samples.
+    float path=bed>0.0?clamp(bed+surface.z,0.0,32.0):12.0;
+    if(path<=0.01)return hdr;
+    vec2 offset=vec2(n.x,-n.z)*post.texelTime.xy*min(28.0,path*5.0);
+    vec2 sampleUv=clamp(vUv+offset,vec2(0.001),vec2(0.999));
+    float neighbor=textureLod(surfaceData,sampleUv,0).z;
+    float bottom=textureLod(opaqueDepth,sampleUv,0).r;
+    if(neighbor<0.0&&abs(neighbor-surface.z)<0.6&&bottom+neighbor>0.02&&abs(bottom-bed)<2.0)
+        hdr=textureLod(sceneColor,sampleUv,0).rgb;
+    vec3 transmission=exp(-path*vec3(0.173,0.082,0.048));
+    float light=clamp(environment.ambientColorIntensity.w+environment.directColorIntensity.w*
+        max(environment.lightDirection.y,0.0)*0.25,0.0,1.0);
+    // Open sky is absent in caves. A submerged wall may be torch-lit.
+    float openSky=smoothstep(0.008,0.14,dot(hdr,vec3(.2126,.7152,.0722)));
+    light*=mix(0.22,1.0,openSky);
+    vec3 scatter=vec3(0.026,0.123,0.185)*light;
+    // At the streaming horizon, converge to the same air colour as the bed.
+    float farRange=environment.fogColorDistance.w;
+    scatter=mix(scatter,environment.fogColorDistance.rgb,
+        smoothstep(farRange*0.55,farRange,-surface.z));
+    vec3 through=mix(scatter,hdr,transmission);
+    vec3 reflection=reflectWater(position+n*0.04,reflected,sky*openSky);
+    return mix(through,reflection,min(0.96,fresnel*post.reflection.w));
 }
 
 void main(){
@@ -143,21 +182,8 @@ void main(){
     vec4 surface=post.gradeScreen.w<0.0?
         texelFetch(surfaceData,clamp(ivec2(vUv*vec2(surfaceSize)),ivec2(0),surfaceSize-1),0):
         texture(surfaceData,vUv);
-    if(post.effects.w>0.001&&post.reflection.w>0.001&&surface.z< -0.01){
-        vec3 normal=decodeNormal(surface.xy);
-        vec2 distortion=vec2(normal.x,-normal.z)*post.texelTime.xy*8.0*
-            post.reflection.w;
-        vec3 refracted=texture(sceneColor,
-            clamp(uv+distortion,vec2(0.0),vec2(1.0))).rgb;
-        float confidence=0.0;
-        vec3 reflected=post.reflection.x>0.5?
-            screenSpaceReflection(vUv,normal,confidence):
-            skyReflection(vUv,normal);
-        reflected=mix(skyReflection(vUv,normal),reflected,confidence);
-        float fresnel=0.10+0.78*pow(1.0-clamp(normal.y,0.0,1.0),3.0);
-        hdr=mix(refracted*vec3(0.82,0.94,0.97),reflected,
-                clamp(fresnel*post.reflection.w,0.0,0.88));
-    }
+    if(post.effects.w>0.001&&post.reflection.w>0.001&&surface.z< -0.01&&underwater<0.01)
+        hdr=shadeWater(hdr,surface);
     if(abs(post.gradeScreen.w)>0.5){
         vec4 screen=post.gradeScreen.w<0.0?guidedGi(vUv,surface):texture(screenEffects,vUv);
         if(post.gradeScreen.w<0.0){
@@ -167,12 +193,12 @@ void main(){
             // Keep shafts out of irradiance history; moving sun/occlusion must
             // not accumulate as indirect light on the receiver surface.
             float shafts=screenShafts()*(1.0-post.environment.x*0.62);
-            hdr+=vec3(1.0,0.74,0.42)*shafts*0.20*post.sunScreen.w;
+            hdr+=environment.directColorIntensity.rgb*environment.directColorIntensity.a*shafts*0.15*post.sunScreen.w;
         }else{
             if(surface.z>0.01&&surface.w<1.9)
                 hdr*=mix(1.0,screen.r,0.82*post.exposureBloom.w);
             float shafts=screen.g*(1.0-post.environment.x*0.62);
-            hdr+=vec3(1.0,0.74,0.42)*shafts*0.20*post.sunScreen.w;
+            hdr+=environment.directColorIntensity.rgb*environment.directColorIntensity.a*shafts*0.15*post.sunScreen.w;
         }
     }
     float bloomStrength=post.exposureBloom.y;
@@ -212,23 +238,9 @@ void main(){
     // after this pass.
     float luminance=dot(color,vec3(.2126,.7152,.0722));
     color=mix(color,vec3(luminance),post.environment.x*0.06);
-    float enhanced=post.exposureBloom.z;
-    if(enhanced>0.001){
-        float twilight=(1.0-smoothstep(0.08,0.42,abs(post.celestial.y)))*
-            (1.0-post.environment.x);
-        vec3 warm=vec3(1.025,1.005,0.965);
-        vec3 cool=vec3(0.975,1.005,1.030);
-        vec3 grade=mix(vec3(1.0),warm,twilight*0.72);
-        float storm=max(post.environment.x,post.environment.y);
-        grade=mix(grade,cool,(1.0-post.environment.w)*0.32+storm*0.28);
-        grade=mix(grade,vec3(1.015,1.018,1.025),
-            post.environment.z*0.22);
-        grade=mix(grade,post.gradeScreen.rgb,post.celestial.w);
-        color*=mix(vec3(1.0),grade,enhanced);
-        luminance=dot(color,vec3(.2126,.7152,.0722));
-        float saturation=0.06*enhanced*(1.0-post.environment.x*0.5);
-        color=mix(vec3(luminance),color,1.0+saturation);
-    }
+    // The legacy path uses exposureBloom.z for the filter radius.
+    float enhanced=post.effects.w*post.exposureBloom.z;
+    color*=mix(vec3(1.0),post.gradeScreen.rgb,post.celestial.w);
     color=pbrNeutral(max(color,vec3(0.0)));
     if(enhanced>0.001){
         float edge=smoothstep(0.34,0.76,length(vUv-0.5));
