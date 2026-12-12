@@ -1,5 +1,7 @@
 plugins { id "com.android.application" }
 
+def nativePlugins = providers.gradleProperty("minecraftcAndroidNativePlugins").orElse("true").get()
+if (!(nativePlugins in ["true", "false"])) throw new GradleException("Invalid minecraftcAndroidNativePlugins")
 def repositoryRoot = rootProject.projectDir.parentFile
 def versionText = new File(repositoryRoot, "VERSION").getText("UTF-8").trim()
 def versionMatch = versionText =~ /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-(alpha|beta|rc|release)(?:\.([1-9][0-9]*))?$/
@@ -88,7 +90,7 @@ android {
         ndk { abiFilters "arm64-v8a" }
         externalNativeBuild {
             cmake {
-                arguments "-DANDROID_PLATFORM=android-29", "-DANDROID_STL=c++_shared",
+                arguments "-DMINECRAFTC_ANDROID_NATIVE_PLUGINS=${nativePlugins}", "-DANDROID_PLATFORM=android-29", "-DANDROID_STL=c++_shared",
                           "-DBUILD_TESTING=OFF", "-DMINECRAFTC_FETCH_DEPENDENCIES=ON",
                           "-DFETCHCONTENT_SOURCE_DIR_SDL3=${gradle.ext.sdlSourceDir.absolutePath}"
                 if (modulesNinja.isPresent()) {

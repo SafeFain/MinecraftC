@@ -5,6 +5,7 @@
 #ifdef __ANDROID__
 #include <SDL3/SDL_system.h>
 #include "platform/native/AndroidLanDiscovery.h"
+#include "platform/native/AndroidPlugins.h"
 #endif
 
 #include "core/ApplicationHost.h"
@@ -47,6 +48,7 @@ ApplicationEvent translateLifecycle(Uint32 type) {
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     try {
 #ifdef __ANDROID__
+        Platform::initializeAndroidPlugins(SDL_GetAndroidJNIEnv(), SDL_GetAndroidActivity());
         Platform::initializeAndroidLanDiscovery(SDL_GetAndroidJNIEnv(), SDL_GetAndroidActivity());
 #endif
         auto app = createApplication(argc, argv);

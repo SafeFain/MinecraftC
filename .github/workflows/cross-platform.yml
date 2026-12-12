@@ -824,6 +824,23 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.9'
+      - name: Check Android plugin packages and ZIP validation
+        shell: bash
+        run: |
+          export PATH="$ANDROID_HOME/cmake/3.31.5/bin:$PATH"
+          ndk="$ANDROID_HOME/ndk/28.2.13676358"
+          work="$RUNNER_TEMP/plugin-test"
+          cmake -S examples/plugins/native_demo -B "$work/demo" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_shared
+          cmake --build "$work/demo"
+          python3 tools/content_package.py create "$work/sample" --type native --id android_sample
+          python3 tools/content_package.py build "$work/sample" --output "$work/packages" \
+            --platform android --ndk "$ndk" --zip
+          javac -encoding UTF-8 -d "$work/classes" android/app/src/main/java/org/minecraftc/PluginArchive.java tests/PluginArchiveTest.java
+          java -cp "$work/classes" org.minecraftc.PluginArchiveTest \
+            "$work/demo/native_demo.zip" android/arm64-v8a/libnative_demo.so \
+            "$work/packages/android_sample.zip" android/arm64-v8a/libandroid_sample.so
       - name: Build unsigned Android release APK
         shell: bash
         env:

@@ -17,10 +17,23 @@ void PluginMenu::rebuild() {
         std::string detail=m_localization.text(p.manifest.builtin?"plugins.builtin":"plugins.user")+" · "+m_localization.text(p.enabled?"plugins.enabled":"plugins.disabled");
         if(p.status=="Loaded")detail+=" · "+m_localization.text("plugins.loaded");
         else if(p.status=="Restart required")detail+=" · "+m_localization.text("plugins.restart");
+#ifdef __ANDROID__
+        else if(p.status=="Reimport required")detail+=" · "+m_localization.text("plugins.reimport");
+        else if(p.status=="Native startup interrupted")detail+=" · "+m_localization.text("plugins.recovered");
+#endif
         else if(p.status!="Disabled"&&!p.status.empty())detail+=" · "+p.status;
         for(const auto& dep:p.manifest.dependencies)detail+=" · "+dep.id;
         m_buttons.back().setDetail(detail);m_buttons.back().setPrimary(p.enabled);
     }
+#ifdef __ANDROID__
+    m_buttons.emplace_back(m_localization.text("plugins.import"),[this]{
+        std::string labels(languageCode(m_localization.language()));
+        for(const auto key:{"plugins.install","plugins.warning","plugins.queued","plugins.invalid",
+                            "plugins.back","plugins.data","plugins.native","plugins.dependencies"})
+            labels+="|"+m_localization.text(key);
+        if(!Platform::openPluginPicker(labels))m_importFailed=true;
+    });
+#endif
     m_buttons.emplace_back(m_localization.text("plugins.back"),m_back);
     m_selected=std::clamp(m_selected,0,static_cast<int>(m_buttons.size())-1);m_buttons[m_selected].setSelected(true);
 }
@@ -43,10 +56,19 @@ void PluginMenu::render(UIRenderer& ui,int width,int height) {
     const int visible=std::clamp(static_cast<int>((top-footer.contentBottom)/rowHeight),1,8);
     if(visible!=m_visible){m_visible=visible;rebuild();}
     UiTheme::menuBackground(ui,w,h);UiTheme::panel(ui,x,16,panelW,h-32);
-    const auto title=m_localization.text("plugins.title"),hint=m_localization.text("plugins.hint");
+    const auto title=m_localization.text("plugins.title");
+    const auto hint=m_localization.text(m_importFailed?"plugins.invalid":"plugins.hint");
     UiTheme::textWithShadow(ui,title,x+16,h-(compact?36:54),UiTheme::fittedScale(ui,title,compact?1.3f:2.0f,panelW-32),UiTheme::TEXT);
     if(!compact)UiTheme::textWithShadow(ui,hint,x+16,h-80,UiTheme::fittedScale(ui,hint,.85f,panelW-32),UiTheme::TEXT_DIM);
     for(size_t i=0;i<m_buttons.size();++i) {
+#ifdef __ANDROID__
+        if(i+2>=m_buttons.size()){
+            const float half=(footer.width-8)*.5f;
+            auto& button=m_buttons[i];
+            button.setPosition(footer.x+(i+1==m_buttons.size()?half+8:0),footer.y);
+            button.setSize(half,footer.height);prepareButton(button);button.render(ui);continue;
+        }
+#endif
         if(i+1==m_buttons.size()){renderFooter(ui,m_buttons[i],width,height);continue;}
         const float y=top-static_cast<float>(i)*rowHeight-buttonHeight;
         m_buttons[i].setPosition(x+16,y);m_buttons[i].setSize(panelW-32,buttonHeight);
@@ -61,7 +83,7 @@ void PluginMenu::render(UIRenderer& ui,int width,int height) {
 void PluginMenu::onKeyPress(int key,int) {
     navigationFocus();if(key==Key::Escape){m_back();return;}
     if(key==Key::Up){if(m_selected==0&&m_offset>0){--m_offset;rebuild();}else navigateUp(m_buttons,m_selected);}
-    else if(key==Key::Down){if(m_selected==static_cast<int>(m_buttons.size())-2&&m_offset+m_visible<static_cast<int>(m_manager.plugins().size())){++m_offset;rebuild();}else navigateDown(m_buttons,m_selected);}
+    else if(key==Key::Down){if(m_selected==std::min(m_visible,static_cast<int>(m_manager.plugins().size())-m_offset)-1&&m_offset+m_visible<static_cast<int>(m_manager.plugins().size())){++m_offset;rebuild();}else navigateDown(m_buttons,m_selected);}
     else if(key==Key::Enter||key==Key::Space)activateSelected(m_buttons,m_selected);
 }
 void PluginMenu::onMouseMove(double x,double y){pointerFocus(x,y);for(auto& button:m_buttons)button.setHovered(button.containsPoint(static_cast<float>(x),static_cast<float>(y)));}

@@ -19,10 +19,11 @@ same directory. `package_format: 1` selects data-before-code loading. Original
 | Type | Suitable work | Platform support |
 |---|---|---|
 | Data (`mod.json` + JSON/assets) | Materials, blocks/items, recipes, declarative entities, flat generators, shapes, capabilities and render passes | All supported platforms |
-| Native (`mod.json` + shared library, optionally data/assets) | Custom callbacks, AI, pure terrain/structure algorithms, gameplay actions and render callbacks | Linux, Windows, macOS |
+| Native (`mod.json` + shared library, optionally data/assets) | Custom callbacks, AI, pure terrain/structure algorithms, gameplay actions and render callbacks | Linux, Windows, macOS, Android arm64 |
 | Compiled-in provider | Code distributed as part of the application, including official Heaven | All supported platforms; requires an application rebuild |
 
-Mobile does not load external native libraries. Native code runs inside the game
+See [Android build and ZIP installation](../android/README.md#plugin-installation).
+iOS does not load external native libraries. Native code runs inside the game
 process. The SDK exposes opaque host services; do not link game internals or use
 raw SDL/Vulkan resources. There is no hot reload: enable/disable and package
 changes require restart. `visual_only` packages cannot register gameplay content

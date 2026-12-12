@@ -720,6 +720,21 @@ void PluginManager::initialize(bool safeMode) {
     setRuntimeFault({});
     publishAtlasBindings({});
     const uint64_t revision=mutableContentState().revision;mutableContentState()=ContentState{};mutableContentState().revision=revision;
+#ifdef __ANDROID__
+    nlohmann::json reserved=nlohmann::json::array();
+    for(const auto& descriptor:m_builtins)reserved.push_back(descriptor.id);
+    const bool importsReady=Platform::preparePluginImports(m_paths.dataRoot,reserved.dump(),
+        [](const std::string& bytes){
+            const auto manifest=Manifest::parse(Json::parse(bytes));
+            return versionMatches(MINECRAFTC_PLUGIN_GAME_VERSION,manifest.gameMinimum,manifest.gameMaximum)
+                && (manifest.entry.empty()||AssetStore::validPath(manifest.entry))
+                && (manifest.data.empty()||AssetStore::validPath(manifest.data));
+        });
+    if(!importsReady)LOG_WARN("Android plugin importer unavailable");
+    const auto marker=m_paths.dataRoot/"native-plugin-startup";
+    const bool recovering=std::filesystem::exists(marker);
+    bool marked=false;
+#endif
     const auto config=m_paths.dataRoot/"plugins.json";
     if(std::filesystem::exists(config))try {const auto j=readJson(config);for(const auto& p:j.object){check(p.second.type==Json::Type::Boolean,"Plugin enable setting must be boolean");m_enabled[p.first]=p.second.boolean;}}catch(const std::exception& e){LOG_WARN("Ignoring invalid plugin enable settings: "<<e.what());}
     Json builtinDescriptions;
@@ -768,9 +783,27 @@ void PluginManager::initialize(bool safeMode) {
             p.enabled=!safeMode&&(m_enabled.count(p.manifest.id)?m_enabled.at(p.manifest.id):p.manifest.defaultEnabled);
             if(!p.enabled)p.status="Disabled";
             else if(!p.manifest.entry.empty()&&(!Platform::DynamicLibrary::supported()||p.manifest.entry=="!unsupported"))p.status="Native entry unsupported on this platform";
+#ifdef __ANDROID__
+            if(!p.manifest.entry.empty()&&p.status.empty()) {
+                if(recovering) {
+                    p.enabled=false;
+                    m_enabled[p.manifest.id]=false;
+                    p.status="Native startup interrupted";
+                } else if(!importsReady||!Platform::authorizedPlugin(p.manifest.id,p.manifest.entry)) {
+                    p.enabled=false;
+                    p.status="Reimport required";
+                }
+            }
+#endif
         }catch(const std::exception& e){p.status=e.what();p.enabled=false;}
         m_info.push_back(std::move(p));
     }
+#ifdef __ANDROID__
+    if(recovering&&!safeMode&&Platform::DynamicLibrary::supported()) {
+        writeText(config,nlohmann::json(m_enabled).dump(2)+"\n");
+        std::filesystem::remove(marker);
+    }
+#endif
     const auto order=resolve(m_info);m_loaded.resize(m_info.size());
     for(size_t i:order) {
         auto& info=m_info[i];bool dependenciesActive=true;
@@ -789,6 +822,10 @@ void PluginManager::initialize(bool safeMode) {
             if(info.manifest.packageFormat)loadPackage(*loaded.context,packageDefinitions,true);
             if(info.manifest.builtin){auto descriptor=std::find_if(m_builtins.begin(),m_builtins.end(),[&](const auto& d){return info.manifest.id==d.id;});check(descriptor!=m_builtins.end(),"Unknown built-in plugin");loaded.api=descriptor->query?descriptor->query(MC_PLUGIN_ABI):nullptr;}
             else if(!info.manifest.entry.empty()) {
+#ifdef __ANDROID__
+                // Constructors run inside dlopen, before the ABI query.
+                if(!marked){writeText(marker,info.manifest.id);marked=true;}
+#endif
                 loaded.library=std::make_unique<Platform::DynamicLibrary>(containedPath(info.root,info.manifest.entry));
                 auto query=reinterpret_cast<MC_PluginQuery>(loaded.library->symbol("MCPlugin_Query"));check(query,"Missing MCPlugin_Query entry point");loaded.api=query(MC_PLUGIN_ABI);
             }
@@ -836,6 +873,9 @@ void PluginManager::initialize(bool safeMode) {
     freezeContent();
     buildNetworkDescription();m_phase=MC_INITIALIZE;dispatcher()=[this](MC_Event& e){dispatch(e);};commandDispatcher()=[this](const std::string& s){return command(s);};
     auto ready=event(MC_INITIALIZE);dispatch(ready);
+#ifdef __ANDROID__
+    if(marked)std::filesystem::remove(marker);
+#endif
     // Initialization may persist default options. Match the configuration that
     // the loaded plugins actually start with, without changing save fingerprints.
     for(const auto& info:m_info)if(info.active&&!info.manifest.visual) {

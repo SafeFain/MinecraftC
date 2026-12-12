@@ -4,10 +4,13 @@
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #endif
+#if (!defined(__ANDROID__) || defined(MC_ANDROID_NATIVE_PLUGINS)) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
+#define MC_DYNAMIC_LIBRARIES
+#endif
 #if defined(_WIN32)
 #define NOMINMAX
 #include <windows.h>
-#elif !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
+#elif defined(MC_DYNAMIC_LIBRARIES)
 #include <dlfcn.h>
 #endif
 
@@ -20,7 +23,7 @@ struct DynamicLibrary::Impl {
 #endif
 };
 bool DynamicLibrary::supported() {
-#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+#ifndef MC_DYNAMIC_LIBRARIES
     return false;
 #else
     return true;
@@ -30,7 +33,7 @@ DynamicLibrary::DynamicLibrary(const std::filesystem::path& path) : m_impl(std::
 #if defined(_WIN32)
     m_impl->handle=LoadLibraryExW(path.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     if(!m_impl->handle) throw std::runtime_error("Cannot load native plugin: " + pathToUtf8(path));
-#elif !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
+#elif defined(MC_DYNAMIC_LIBRARIES)
     m_impl->handle=dlopen(path.c_str(),RTLD_NOW|RTLD_LOCAL);
     if(!m_impl->handle) {const char* error=dlerror();throw std::runtime_error(error?error:"Cannot load native plugin");}
 #else
@@ -40,14 +43,14 @@ DynamicLibrary::DynamicLibrary(const std::filesystem::path& path) : m_impl(std::
 DynamicLibrary::~DynamicLibrary() {
 #if defined(_WIN32)
     if(m_impl->handle) FreeLibrary(m_impl->handle);
-#elif !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
+#elif defined(MC_DYNAMIC_LIBRARIES)
     if(m_impl->handle) dlclose(m_impl->handle);
 #endif
 }
 void* DynamicLibrary::symbol(const char* name) const {
 #if defined(_WIN32)
     return reinterpret_cast<void*>(GetProcAddress(m_impl->handle,name));
-#elif !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
+#elif defined(MC_DYNAMIC_LIBRARIES)
     return dlsym(m_impl->handle,name);
 #else
     (void)name;return nullptr;

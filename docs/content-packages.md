@@ -62,8 +62,8 @@ The manifest explicitly selects the new format:
 Do not combine `package_format` with `data`. Native manifests additionally use the
 existing platform-library map under `native`; the scaffold supplies it. Dependencies,
 versions, visual-only restrictions, configuration and enable switches work as before.
-Android/iOS support external data packages and compiled-in code, not external native
-libraries.
+Android also supports [approved arm64 native ZIPs](../android/README.md#plugin-installation).
+iOS supports external data and compiled-in code only.
 
 ## Definitions and references
 

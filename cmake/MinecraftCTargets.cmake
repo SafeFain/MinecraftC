@@ -57,12 +57,17 @@ set(MINECRAFTC_VULKAN_BACKEND_SOURCES
 add_library(minecraftc_platform STATIC
     src/platform/native/NativePlatform.cpp
     src/platform/native/NativeDynamicLibrary.cpp
+    src/platform/native/NativeAndroidPlugins.cpp
     src/platform/native/NativeNetworkSocket.cpp
     src/platform/native/NativeLanDiscovery.cpp
     src/platform/native/NativeLanDiscoveryBonjour.cpp
     src/platform/native/NativeLanDiscoveryAndroid.cpp
     src/platform/native/NativeCrashHandler.cpp
     src/platform/sdl/SdlPlatformPaths.cpp)
+option(MINECRAFTC_ANDROID_NATIVE_PLUGINS "Allow imported Android native plugins" ON)
+if(ANDROID AND MINECRAFTC_ANDROID_NATIVE_PLUGINS)
+    target_compile_definitions(minecraftc_platform PRIVATE MC_ANDROID_NATIVE_PLUGINS=1)
+endif()
 target_include_directories(minecraftc_platform PUBLIC src)
 target_include_directories(minecraftc_platform SYSTEM PRIVATE external/mdns)
 target_link_libraries(minecraftc_platform PRIVATE ${CMAKE_DL_LIBS})

@@ -17,5 +17,6 @@ private:
     std::function<void()> m_back;
     std::vector<Button> m_buttons;
     int m_selected=0,m_pressed=-1,m_offset=0,m_visible=3;
+    bool m_importFailed=false;
     void rebuild();
 };

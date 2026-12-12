@@ -16,8 +16,8 @@ Put each unpacked package in `<user-data>/mods/<plugin-id>/`, with `mod.json` at
 its root. Locate the user-data root using [data locations](saves-and-commands.md#data-locations);
 a desktop launch-directory `saves/` also redirects plugin/config paths. Package
 directory and manifest ID must match;
-paths are relative to that package and symlinks are rejected. ZIP files are not
-loaded directly. Package files are read-only to the host.
+paths are relative to that package and symlinks are rejected. On Android use [Import ZIP](../android/README.md#plugin-installation) to stage
+a package in private storage. The loader reads unpacked directories only. Package files are read-only to the host.
 
 The main menu's **Plugins** page lists builtin/user plugins, descriptions, versions, dependencies,
 load errors and enabled state. Changes take effect after restarting the game.
@@ -133,9 +133,9 @@ item icons. Shared generated atlases remain derived caches. Runtime content poli
 comes from the enabled package, and reserved numbers retain their historical implicit
 save/wire identity rather than entering dynamic content palettes.
 
-Desktop Linux, Windows and macOS can load native shared libraries. Android/iOS
-accept data packages and compiled-in code plugins; external native libraries are
-unsupported. Native plugins execute trusted code in the game's process. This ABI
+Linux, Windows, macOS and Android arm64 can load native shared libraries.
+Android requires explicit approval of the exact imported package and supports
+an opt-out at build time. iOS accepts data packages and compiled-in plugins only. Native plugins execute trusted code in the game's process. This ABI
 is an interoperability contract, not an isolation or security sandbox.
 
 ## Manifest
@@ -151,7 +151,8 @@ is an interoperability contract, not an isolation or security sandbox.
   "native": {
     "linux": "my_plugin.so",
     "windows": "my_plugin.dll",
-    "macos": "my_plugin.dylib"
+    "macos": "my_plugin.dylib",
+    "android": "android/arm64-v8a/libmy_plugin.so"
   },
   "data": "content.json",
   "dependencies": [{"id": "other_plugin", "min": "1.0.0", "max": "2.0.0", "optional": false}],

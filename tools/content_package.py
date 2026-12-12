@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 CATEGORIES = (
     "materials", "blocks", "block_families", "block_geometry", "items", "dimensions",
@@ -89,7 +90,7 @@ def runtime_files(root):
     return sorted(result, key=lambda path: path.relative_to(root).as_posix())
 
 
-def stage(root, output, module=None, builtin=False, refresh=False):
+def stage(root, output, module=None, builtin=False, refresh=False, platform=None):
     value = manifest(root)
     if root.is_symlink() or getattr(root, "is_junction", lambda: False)():
         raise ValueError("source cannot be a link")
@@ -115,7 +116,9 @@ def stage(root, output, module=None, builtin=False, refresh=False):
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, destination)
         if module:
-            platform = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+            platform = platform or {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+            if not value["native"].get(platform):
+                raise ValueError(f"missing native.{platform}")
             relative = Path(value["native"][platform])
             if relative.is_absolute() or ".." in relative.parts or ":" in str(relative):
                 raise ValueError("invalid native module path")
@@ -152,7 +155,8 @@ def create(root, identifier, kind):
              "version": "1.0.0", "api": 1, "package_format": 1}
     if kind == "native":
         value["native"] = {"windows": f"{identifier}.dll", "linux": f"{identifier}.so",
-                           "macos": f"{identifier}.dylib"}
+                           "macos": f"{identifier}.dylib",
+                           "android": f"android/arm64-v8a/lib{identifier}.so"}
     write_json(root / "mod.json", value)
     for directory in CATEGORIES + RESOURCES:
         (root / directory).mkdir()
@@ -218,7 +222,7 @@ minecraftc_add_content_package(PACKAGE_ID ROOT "${CMAKE_CURRENT_SOURCE_DIR}" MOD
 '''
 
 
-def build(root, output, config, sdk):
+def build(root, output, config, sdk, platform=None, ndk=None, archive=False):
     value = manifest(root)
     destination = output / value["id"]
     if destination.exists():
@@ -226,16 +230,35 @@ def build(root, output, config, sdk):
     if output == root or root in output.parents or output in root.parents:
         raise ValueError("output must be outside the source package")
     module = None
+    zip_path = output / (value["id"] + ".zip")
+    if archive and zip_path.exists():
+        raise ValueError(f"output already exists: {zip_path}")
     if "native" in value:
         source_key = hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:12]
         cache = output.parent / ".content-package-build" / value["id"] / source_key
-        subprocess.run(["cmake", "-S", str(root), "-B", str(cache),
+        options = []
+        if platform == "android":
+            if ndk is None:
+                raise ValueError("--platform android requires --ndk for native builds")
+            toolchain = ndk.resolve() / "build/cmake/android.toolchain.cmake"
+            if not toolchain.is_file():
+                raise ValueError("missing Android NDK toolchain")
+            cache = cache / "android-arm64"
+            options = ["-G", "Ninja", f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",
+                       "-DANDROID_ABI=arm64-v8a", "-DANDROID_PLATFORM=android-29",
+                       "-DANDROID_STL=c++_shared"]
+        subprocess.run(["cmake", "-S", str(root), "-B", str(cache), *options,
                         f"-DMINECRAFTC_SDK={sdk}", f"-DPython3_EXECUTABLE={sys.executable}",
                         f"-DCMAKE_BUILD_TYPE={config}"], check=True)
         subprocess.run(["cmake", "--build", str(cache), "--config", config,
                         "--target", "content_package_module"], check=True)
         module = (cache / f"content-module-{config}.txt").read_text(encoding="utf-8").strip()
-    stage(root, destination, module=module)
+    stage(root, destination, module=module, platform=platform)
+    if archive:
+        with zipfile.ZipFile(zip_path, "x", zipfile.ZIP_DEFLATED) as package:
+            for path in sorted(safe_files(destination)):
+                package.write(path, path.relative_to(destination).as_posix())
+        print(zip_path)
     print(destination)
 
 
@@ -250,6 +273,9 @@ def main():
     command.add_argument("directory", type=Path)
     command.add_argument("--output", type=Path, required=True)
     command.add_argument("--config", default="Release")
+    command.add_argument("--platform", choices=["android"], help="Cross-compile for Android arm64")
+    command.add_argument("--ndk", type=Path, help="Android NDK root")
+    command.add_argument("--zip", action="store_true", help="Also publish a ZIP beside the directory")
     command.add_argument("--sdk", type=Path, default=SDK_DEFAULT)
     # Build-system commands also share exactly the same runtime file selection.
     command = sub.add_parser("stage")
@@ -269,7 +295,7 @@ def main():
         elif args.command == "stage":
             stage(root, args.output.absolute(), builtin=True, refresh=args.refresh)
         else:
-            build(root, args.output.absolute(), args.config, args.sdk.absolute())
+            build(root, args.output.absolute(), args.config, args.sdk.absolute(), args.platform, args.ndk, args.zip)
     except (ValueError, OSError, subprocess.CalledProcessError, KeyError) as error:
         parser.exit(1, f"content package: {error}\n")
 

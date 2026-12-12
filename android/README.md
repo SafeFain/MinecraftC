@@ -26,6 +26,67 @@ GPL-3.0-only except for third-party components and assets that identify a
 different license; their notices remain beside the corresponding source or
 asset and are summarized in [third-party licenses](../docs/licenses.md).
 
+## Plugin installation
+
+In **Plugins → Import ZIP**, select a ZIP containing one package with `mod.json`
+at its root or inside a single enclosing folder. Review the ID, version, dependencies
+and code warning before choosing **Install and enable**. Fully exit and relaunch
+the game. Updates require the same confirmation. Only one pending version per ID
+is accepted. Import dependencies separately. Data packages use this flow too.
+
+The standalone APK permits external native plugins by default. Native code runs
+with the game's permissions, can modify saves and can crash the process. Only
+import trusted packages. SHA-256 detects changes after approval, it does not
+establish publisher identity. A changed package requires reimport. After interrupted
+native initialization the next launch disables external native plugins. Re-enable
+trusted ones in Plugins, then restart. Use `-PminecraftcAndroidNativePlugins=false`
+for builds that must exclude external native libraries, including store builds
+where required. Built-in providers and data packages remain available.
+
+The system document picker grants read access to the chosen ZIP. The game copies
+it into private storage and checks at most 256 MiB compressed, 512 MiB unpacked,
+4096 entries, no links, traversal, encryption, split archives or ZIP64. The game
+publishes approved packages under its private `mods/` directory on startup.
+
+### Building a plugin
+
+Use the pinned NDK above and put the SDK CMake and Ninja on PATH. For a new
+mixed data/code plugin, run these commands from the repository root.
+
+```bash
+ndk="$ANDROID_HOME/ndk/28.2.13676358"
+python3 tools/content_package.py create my_plugin --type native --id my_plugin
+python3 tools/content_package.py build my_plugin --platform android --ndk "$ndk" --zip --output dist
+```
+
+Import `dist/my_plugin.zip`. For the standalone native example run
+
+```bash
+cmake -S examples/plugins/native_demo -B build-local/android-demo -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_shared
+cmake --build build-local/android-demo
+```
+
+Import `build-local/android-demo/native_demo.zip`. Existing manifests add
+`"android": "android/arm64-v8a/libmy_plugin.so"` inside `native`. Export
+`MCPlugin_Query` using the ABI 1 SDK. Link private dependencies statically and
+reuse the app's shared C++ runtime. Linux binaries cannot substitute for NDK
+libraries. The tool builds one target per invocation. For a universal ZIP combine
+the target libraries at their declared paths with the same manifest and assets.
+Keep identical package bytes across installations for save compatibility.
+
+### Host checks
+
+Run `tests/PluginArchiveTest.java` with the two ZIP and library-path pairs used
+in the Android CI job. `tests/PluginStoreTest.java` additionally needs Android's
+`org.json` implementation on the host JVM classpath (the SDK stub jar alone
+cannot execute these tests). Compile both tests alongside `PluginArchive.java`
+and `PluginStore.java`, then run `org.minecraftc.PluginStoreTest` with the
+native demo ZIP as its only argument. The modified-package case logs an expected
+rejection. On device, verify import, cancel, enable after relaunch, the demo's
+crystal interaction, same-ID update, and startup recovery after a failed load.
+
 ## Experimental C++20 modules
 
 Pass the absolute path to Ninja 1.11 or newer to opt in. Gradle continues to
