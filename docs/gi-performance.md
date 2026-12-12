@@ -14,6 +14,61 @@ revisions are never published. Source order remains near-to-far. Small environme
 changes refresh one level/frame; large changes invalidate history and relight all
 levels immediately. Unrelated settings retain the cache.
 
+## Surface lighting and validation (2026-12-12)
+
+Opaque block interiors normally have no sky light. The cache reads incident
+sky and local light on the outside of each exposed face, including across
+loaded chunk borders. Missing neighbors remain closed. Only reflecting
+surfaces contribute to the coarse color average, while buried cells still
+participate in conservative occupancy.
+
+The 24-byte auxiliary record stores four sky nibbles above exposureHi bit 15
+and two above coverage bit 23. Bits 24–29 of emission mark local light by
+face. Emission RGB remains in bits 0–23 and is sampled separately at the
+geometry hit. The injector uses hemispherical sky fill and directional light
+on exposed faces, with a soft cutoff for indirect sky under roofs. The trace
+weights the three facing sides using their light and projected coverage.
+A voxel still has one RGB radiance estimate. This approximates visibility
+and color mixing on coarse cells, especially at corners. It does not trace
+a separate solar shadow ray for each voxel.
+
+Indirect illumination is added after screen AO. Bright surfaces already
+receive an analytic sky/ground fill, so the composite limits overlap there.
+In dim areas part of the PBR Neutral black offset is evaluated on the base
+layer to retain low-energy neutral bounce. Zero indirect light preserves
+the original response. The two signed octahedral normal encoders now map
+axis-aligned negative Z into a corner instead of positive Z.
+
+Use the same tier with and without GI. The optional diagnostic mode skips
+timing samples, settles the source queues and aligns the grove model pose.
+It saves the display PPM, device state, linear effects (half-resolution
+RGBA float32 with AO in alpha on these tiers) and a lighting CSV. Keep
+the original synthetic light fields available by omitting --world-light.
+
+```sh
+./build-local/vulkan_gi_benchmark assets review-on --scene grove --tier very-high --world-light --capture-only --width 768 --height 432
+./build-local/vulkan_gi_benchmark assets review-off --scene grove --tier very-high-off --world-light --capture-only --width 768 --height 432
+```
+
+Repeat with ultra and ultra-off. Use clouds at High for an upward view.
+The shadow override joins the existing outdoor --disable options.
+
+Windows Release, Intel Iris Plus, 768×432 fixed grove, exposure 1 and actual
+WorldLighting. The reference uses the 564f00e renderer with this fixture.
+Coverage here means the fraction of **all** effects pixels with linear GI
+luminance above 0.00001. The output measurements use the same patch of
+the nearest model (x=280..318, y=227..258) in 8-bit display space.
+
+| Tier | Mean linear GI before → after | Coverage before → after | Model median luma off / before / after |
+| --- | --- | --- | --- |
+| Very High | 0.00241 → 0.00673 | 48.4% → 67.5% | 93.3 / 98.1 / 100.8 |
+| Ultra | 0.00215 → 0.00683 | 51.3% → 68.8% | 93.3 / 95.7 / 101.0 |
+
+Both quality levels passed the GPU ray checks for apertures, thin walls,
+source colors, directional light and partial updates. The unilluminated
+back of a wall with sky on its far side returned zero in the normal ray test.
+This is a local correctness check. No GI performance acceptance is claimed.
+
 ## Reproduce on the target GPU
 
 Build from the repository root:
@@ -39,7 +94,7 @@ For a historical comparison, build the earlier commit separately with its matchi
 shader assets. Never mix old binaries with new uniform layouts/shaders.
 
 Use `--scene colored-room|cave-entry|thin-wall` and
-`--tier high|very-high-off|very-high|ultra` to select a case; both default to `all`.
+`--tier high|very-high-off|very-high|ultra-off|ultra` to select a case; both default to `all`.
 `--width`, `--height`, `--frames` and `--warmup` allow diagnostic runs. Fewer than
 600 frames, software Vulkan, and smaller resolutions do not establish target-GPU
 acceptance. A warmup that leaves pending source/plane work fails explicitly.

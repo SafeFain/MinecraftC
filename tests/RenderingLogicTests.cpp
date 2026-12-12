@@ -42,12 +42,25 @@ bool nearMatrix(const glm::mat4& a, const glm::mat4& b, float epsilon = 0.0001f)
 // Rasterize emitted surfaces at the exact-cell resolution. This checks every
 // mixed-resolution seam, including partial coarse sides and both vertical layers.
 void verifyCloudLodSurfaces(const std::vector<CloudInstance>& clouds,
-                           const std::vector<CloudInstance>& exact, int radius) {
+                           const std::vector<CloudInstance>& exact, int radius, bool fullLod = true) {
     constexpr int extent = CLOUD_LOD_RADIUS;
     constexpr int diameter = extent * 2 + 1;
     constexpr size_t area = static_cast<size_t>(diameter * diameter);
-    std::vector<uint8_t> occupancy(area, 0);
-    std::array<std::vector<uint8_t>, 12> faces;
+    std::vector<uint8_t> occupancy(area, 0), surfaces(area, 0);
+    std::array<std::vector<uint8_t>, CLOUD_LAYER_COUNT * 6> faces;
+    const auto layerAt = [](float y) {
+        const auto it = std::find(CLOUD_HEIGHTS.begin(), CLOUD_HEIGHTS.end(), y);
+        require(it < CLOUD_HEIGHTS.end()-1, "Unknown cloud layer");
+        return int(it - CLOUD_HEIGHTS.begin());
+    };
+    // Columns are solid from the exposed bottom through the exposed top.
+    // Interior layers with no visible faces need no draw instance.
+    const auto column = [](int layer, uint32_t mask) {
+        unsigned bits = 1u << layer;
+        if (mask & CloudNegativeY) bits |= 2u;
+        if (mask & CloudPositiveY) bits |= (bits - 1u) & ~1u;
+        return static_cast<uint8_t>(bits);
+    };
     for (auto& face : faces) face.resize(area, 0);
     const auto index = [=](int x, int z) {
         return static_cast<size_t>(x + extent + (z + extent) * diameter);
@@ -59,10 +72,9 @@ void verifyCloudLodSurfaces(const std::vector<CloudInstance>& clouds,
         const int z = static_cast<int>(cloud.z) / CLOUD_CELL_SIZE;
         const int w = static_cast<int>(cloud.width) / CLOUD_CELL_SIZE;
         const int d = static_cast<int>(cloud.depth) / CLOUD_CELL_SIZE;
-        const int layer = cloud.y == 192.0f ? 0 : 1;
-        require((cloud.y == 192.0f && cloud.height == 3.0f) ||
-                    (cloud.y == 195.0f && cloud.height == 2.0f),
-                "LOD cloud layer heights changed");
+        const int layer = layerAt(cloud.y);
+        require(cloud.height == CLOUD_HEIGHTS[layer+1] - cloud.y,
+                "Invalid cloud layer thickness");
         require(w >= 1 && d >= 1 && w <= Config::CLOUD_LOD_MAX_CELL_SCALE &&
                     d <= Config::CLOUD_LOD_MAX_CELL_SCALE &&
                     cloud.width == w * CLOUD_CELL_SIZE &&
@@ -76,9 +88,10 @@ void verifyCloudLodSurfaces(const std::vector<CloudInstance>& clouds,
             foundFar = foundFar || std::max(std::abs(x), std::abs(z)) > radius;
             for (int dz = 0; dz < d; ++dz)
                 for (int dx = 0; dx < w; ++dx) {
-                    auto& covered = occupancy[index(x + dx, z + dz)];
+                    auto& covered = surfaces[index(x + dx, z + dz)];
                     require(!(covered & (1u << layer)), "LOD cloud boxes overlap");
                     covered |= static_cast<uint8_t>(1u << layer);
+                    occupancy[index(x + dx, z + dz)] |= column(layer, cloud.visibleFaces);
                     if (std::abs(x + dx) <= radius && std::abs(z + dz) <= radius)
                         require(w == 1 && d == 1, "LOD replaced an exact near cloud cell");
                 }
@@ -95,22 +108,24 @@ void verifyCloudLodSurfaces(const std::vector<CloudInstance>& clouds,
                     for (int dx = 0; dx < w; ++dx) add(x + dx, z + dz);
         }
     }
-    require(foundCoarse && foundFar, "Cloud LOD did not extend and simplify the near layer");
+    if (fullLod) require(foundCoarse && foundFar, "Cloud LOD did not extend and simplify the near layer");
+    else require(!foundCoarse && !foundFar, "Exact cloud mesh escaped its radius");
     const auto occupied = [&](int x, int z, int layer) {
         return x >= -extent && z >= -extent && x <= extent && z <= extent &&
-            layer >= 0 && layer < 2 && (occupancy[index(x, z)] & (1u << layer));
+            layer >= 0 && layer < CLOUD_LAYER_COUNT && (occupancy[index(x, z)] & (1u << layer));
     };
     std::vector<uint8_t> exactOccupancy(area, 0);
     for (const auto& cloud : exact)
-        exactOccupancy[index(static_cast<int>(cloud.x) / CLOUD_CELL_SIZE,
+        if (cloud.visibleFaces & (CloudPositiveY | CloudNegativeY))
+            exactOccupancy[index(static_cast<int>(cloud.x) / CLOUD_CELL_SIZE,
                              static_cast<int>(cloud.z) / CLOUD_CELL_SIZE)] |=
-            cloud.y == 192.0f ? 1 : 2;
+            column(layerAt(cloud.y), cloud.visibleFaces);
     for (int z = -extent; z <= extent; ++z) {
         for (int x = -extent; x <= extent; ++x) {
             if (std::abs(x) <= radius && std::abs(z) <= radius)
                 require(occupancy[index(x, z)] == exactOccupancy[index(x, z)],
                         "Cloud LOD changed seeded near cloud occupancy");
-            for (int layer = 0; layer < 2; ++layer) {
+            for (int layer = 0; layer < CLOUD_LAYER_COUNT; ++layer) {
                 const bool filled = occupied(x, z, layer);
                 const std::array<bool, 6> expected{
                     filled && !occupied(x, z - 1, layer),
@@ -571,7 +586,7 @@ int main() {
                 return left.x == right.x && left.y == right.y &&
                     left.z == right.z && left.width == right.width &&
                     left.depth == right.depth && left.height == right.height &&
-                    left.visibleFaces == right.visibleFaces;
+                    left.visibleFaces == right.visibleFaces && left.cornerDensity == right.cornerDensity;
             });
     };
     require(!cloudsA.empty() && cloudsA.size() <= MAX_CLOUD_INSTANCES,
@@ -580,36 +595,16 @@ int main() {
             "same-seed cloud layout was not deterministic");
     require(!sameClouds(cloudsA, cloudsC),
             "different cloud seeds produced the same layout");
-    const auto cloudAt = [&cloudsA](float x, float y, float z) {
-        return std::find_if(cloudsA.begin(), cloudsA.end(),
-            [=](const CloudInstance& cloud) {
-                return cloud.x == x && cloud.y == y && cloud.z == z;
-            });
-    };
+    bool relief = false;
     for (const CloudInstance& cloud : cloudsA) {
         require(cloud.width == CLOUD_CELL_SIZE && cloud.depth == CLOUD_CELL_SIZE,
                 "cloud surface cell dimensions are inconsistent");
-        require(cloud.visibleFaces != 0 &&
-                    (cloud.visibleFaces & ~CLOUD_ALL_FACES) == 0,
+        require(cloud.visibleFaces != 0 && !(cloud.visibleFaces & ~CLOUD_ALL_FACES),
                 "cloud visible-face mask is invalid");
-        const auto requireSide = [&](float dx, float dz, uint32_t face) {
-            const bool neighbor = cloudAt(
-                cloud.x + dx, cloud.y, cloud.z + dz) != cloudsA.end();
-            require(((cloud.visibleFaces & face) != 0) == !neighbor,
-                    "cloud shared side face was not culled");
-        };
-        requireSide(0.0f, -CLOUD_CELL_SIZE, CloudNegativeZ);
-        requireSide(0.0f, CLOUD_CELL_SIZE, CloudPositiveZ);
-        requireSide(-CLOUD_CELL_SIZE, 0.0f, CloudNegativeX);
-        requireSide(CLOUD_CELL_SIZE, 0.0f, CloudPositiveX);
-        const float otherLayerY = cloud.y == 192.0f ? 195.0f : 192.0f;
-        const bool verticalNeighbor =
-            cloudAt(cloud.x, otherLayerY, cloud.z) != cloudsA.end();
-        const uint32_t verticalFace = cloud.y == 192.0f
-            ? CloudPositiveY : CloudNegativeY;
-        require(((cloud.visibleFaces & verticalFace) != 0) == !verticalNeighbor,
-                "cloud shared vertical face was not culled");
+        relief |= cloud.y < 192 && (cloud.visibleFaces & CloudNegativeY);
     }
+    require(relief, "dense cloud bank lost its stepped underside");
+    verifyCloudLodSurfaces(cloudsA, cloudsA, 12, false);
     const auto lodClouds = buildCloudLodInstances(0x123456789abcdef0ULL, -7, 11, 12);
     require(sameClouds(lodClouds,
                 buildCloudLodInstances(0x123456789abcdef0ULL, -7, 11, 12)),

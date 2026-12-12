@@ -25,11 +25,17 @@ layout(push_constant) uniform PostConstants {
     vec4 sunScreen;
 } post;
 
-vec3 pbrNeutral(vec3 color){
+float neutralBlack(float x){
+    return x<0.08?x-6.25*x*x:0.04;
+}
+
+vec3 pbrNeutral(vec3 color,float bounceBlack){
     const float startCompression=0.8-0.04;
     const float desaturation=0.10;
     float x=min(color.r,min(color.g,color.b));
-    float offset=x<0.08?x-6.25*x*x:0.04;
+    // The toe subtracts nearly all neutral light below 0.08. Measure part
+    // of that offset on the base layer so local bounce survives in shade.
+    float offset=mix(neutralBlack(x),neutralBlack(max(x-bounceBlack,0.0)),0.72);
     color-=offset;
     float peak=max(color.r,max(color.g,color.b));
     if(peak<startCompression)return max(color,vec3(0.0));
@@ -217,12 +223,18 @@ void main(){
         }
         hdr=mix(hdr,shadeWater(hdr,surface),coverage);
     }
+    float bounceBlack=0.0;
     if(abs(post.gradeScreen.w)>0.5){
         vec4 screen=post.gradeScreen.w<0.0?guidedGi(vUv,surface):texture(screenEffects,vUv);
         if(post.gradeScreen.w<0.0){
             if(surface.z>0.01&&surface.w<1.9)
                 hdr*=mix(1.0,screen.a,0.82*post.exposureBloom.w);
-            hdr+=screen.rgb;
+            // Sunlit receivers already include a hemispherical bounce estimate.
+            // Limit overlap there without suppressing the same source in shade.
+            float bright=smoothstep(0.12,0.50,dot(hdr,vec3(.2126,.7152,.0722)));
+            vec3 bounce=screen.rgb*(1.0-0.56*bright);
+            bounceBlack=min(bounce.r,min(bounce.g,bounce.b))*post.exposureBloom.x;
+            hdr+=bounce;
             // Keep shafts out of irradiance history; moving sun/occlusion must
             // not accumulate as indirect light on the receiver surface.
             float shafts=screenShafts()*(1.0-post.environment.x*0.62);
@@ -274,7 +286,7 @@ void main(){
     // The legacy path uses exposureBloom.z for the filter radius.
     float enhanced=post.effects.w*post.exposureBloom.z;
     color*=mix(vec3(1.0),post.gradeScreen.rgb,post.celestial.w);
-    color=pbrNeutral(max(color,vec3(0.0)));
+    color=pbrNeutral(max(color,vec3(0.0)),bounceBlack);
     if(enhanced>0.001){
         float edge=smoothstep(0.34,0.76,length(vUv-0.5));
         float feedback=max(underwater,hurt);

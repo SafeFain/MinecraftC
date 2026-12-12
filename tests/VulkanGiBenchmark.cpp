@@ -7,6 +7,8 @@
 #include "plugins/official_heaven/HeavenEnvironment.h"
 #include "renderer/backend/vulkan/VulkanDiagnostics.h"
 #include "renderer/backend/vulkan/VulkanRenderer.h"
+#include "world/ChunkStore.h"
+#include "world/WorldLighting.h"
 #include "world/ChunkMesh.h"
 #include "world/ChunkMeshBuilder.h"
 
@@ -23,7 +25,7 @@ struct Options {
     int width=2560, height=1440, frames=600, warmup=120;
     std::filesystem::path assets, output;
     std::string scene="all", tier="all";
-    bool reference=false, cycle=false;
+    bool reference=false, cycle=false, worldLight=false, captureOnly=false;
     std::string disable;
 };
 struct Scene { const char* name; glm::vec3 camera, target; };
@@ -32,7 +34,8 @@ const std::array<Scene,3> outdoorScenes{{
     {"grove",{-9,67,-7},{-8,66,4}},
     {"ridge",{15,75,-20},{-7,71,22}}
 }};
-const std::array<Scene,14> reviewScenes{{
+const std::array<Scene,15> reviewScenes{{
+    {"clouds",{0,127,0},{0,195,55}},
     {"deep",{8,66,-4},{8,63,18}},
     {"pasture",{-8,66.65f,-5},{-8,66,1}},
     {"estuary",{8,69,-8},{7,67,48}},
@@ -54,12 +57,13 @@ const std::array<Scene,3> scenes{{
     {"thin-wall",{21,69,2},{21,67,14}}
 }};
 struct Tier { const char* name; VisualQuality quality; bool gi; };
-const std::array<Tier,6> tiers{{
+const std::array<Tier,7> tiers{{
     {"low",VisualQuality::Low,false},
     {"medium",VisualQuality::Medium,false},
     {"high",VisualQuality::High,false},
     {"very-high-off",VisualQuality::VeryHigh,false},
     {"very-high",VisualQuality::VeryHigh,true},
+    {"ultra-off",VisualQuality::Ultra,false},
     {"ultra",VisualQuality::Ultra,true}
 }};
 
@@ -117,7 +121,7 @@ void run(const Options& o, const Scene& scene, const Tier& tier, std::ofstream& 
         if(quality==VisualQuality::High)return ShadowQuality::Medium;
         return ShadowQuality::High;
     };
-    auto shadow=shadowsFor(tier.quality);
+    auto shadow=o.disable=="shadow"?ShadowQuality::Off:shadowsFor(tier.quality);
     if(outdoor){
         VulkanDiagnostics::setSceneTime(renderer,42.f);
         renderer.setLeafTransparency(settings.enabled);
@@ -133,14 +137,15 @@ void run(const Options& o, const Scene& scene, const Tier& tier, std::ofstream& 
         config.temporalReuse=false; config.emptySpaceSkipping=false;
         VulkanDiagnostics::configureDiagnostic(renderer,config);
     }
-    std::vector<std::unique_ptr<Chunk>> chunks;
-    for(int z=-2;z<=2;++z)for(int x=-2;x<=2;++x)chunks.push_back(std::make_unique<Chunk>(x,z));
+    ChunkStore store;
+    std::vector<Chunk*> chunks;
+    for(int z=-2;z<=2;++z)for(int x=-2;x<=2;++x)chunks.push_back(store.get(x,z));
     const auto source=[&](int x,int z)->Chunk* {
         // The estuary repeats along Z. Give the mesher matching neighbours
         // so it does not emit a vertical water face at each strip boundary.
         if(view=="estuary")z=voxelGiPositiveMod(z+32,80)-32;
         const int cx=voxelGiFloorDiv(x,16),cz=voxelGiFloorDiv(z,16);
-        return cx>=-2&&cx<=2&&cz>=-2&&cz<=2?chunks[size_t(cx+2+(cz+2)*5)].get():nullptr;
+        return cx>=-2&&cx<=2&&cz>=-2&&cz<=2?chunks[size_t(cx+2+(cz+2)*5)]:nullptr;
     };
     const auto put=[&](int x,int y,int z,BlockId id){
         source(x,z)->setBlock(voxelGiPositiveMod(x,16),y,voxelGiPositiveMod(z,16),id);
@@ -196,7 +201,12 @@ void run(const Options& o, const Scene& scene, const Tier& tier, std::ofstream& 
         put(4,66,10,BlockId::TORCH); put(12,66,10,BlockId::STAR_CRYSTAL);
         put(21,67,15,BlockId::STAR_CRYSTAL); // hidden by a one-block wall
     }
-    for(auto& c:chunks)for(int y=Config::WORLD_MIN_Y;y<=(outdoor?90:76);++y)for(int z=0;z<16;++z)for(int x=0;x<16;++x){
+    if(o.worldLight){
+        // Real opaque cells have zero internal sky light. Keep the original
+        // synthetic fields as a separate control for historical comparisons.
+        for(auto* c:chunks)c->generated=true;
+        WorldLighting(store).rebuild();
+    }else for(auto& c:chunks)for(int y=Config::WORLD_MIN_Y;y<=(outdoor?90:76);++y)for(int z=0;z<16;++z)for(int x=0;x<16;++x){
         const int wx=c->cx*16+x,wz=c->cz*16+z;
         const bool roof=!outdoor&&wx>=1&&wx<=15&&wz>=0&&wz<=16&&y<=74;
         const int sky=view=="deep"
@@ -241,7 +251,7 @@ void run(const Options& o, const Scene& scene, const Tier& tier, std::ofstream& 
         }
     }
     if(outdoor){
-        cycle.setPhase((view=="grove"||animals)?.13f:view=="dawn"?.02f:view=="dusk"?.48f:
+        cycle.setPhase((view=="grove"||view=="clouds"||animals)?.13f:view=="dawn"?.02f:view=="dusk"?.48f:
                        view=="night"?.75f:.25f);
         if(!animals)actor=animal(renderer);
         for(size_t i=0;i<meshes.size();++i)if(!meshes[i].empty()){
@@ -263,7 +273,7 @@ void run(const Options& o, const Scene& scene, const Tier& tier, std::ofstream& 
         renderer.setViewProjection(vp);
         renderer.renderSky(environment,glm::inverse(vp),scene.camera,clouds);
         if(outdoor){
-            if(clouds)renderer.renderClouds({0,65,0},vp,17,42.f,128);
+            if(clouds)renderer.renderClouds({0,scene.camera.y,0},vp,17,42.f,128);
             renderer.renderChunkShadows(shadow,
                 glm::inverse(vp),glm::lookAt(scene.camera,scene.target,glm::vec3(0,1,0)),glm::dvec3(0),casters);
         }
@@ -335,7 +345,21 @@ void run(const Options& o, const Scene& scene, const Tier& tier, std::ofstream& 
         renderer.setEnhancedVisualSettings(settings);
         tick=0;
     }
-    for(int i=0;i<o.warmup;++i)frame();
+    int warmed=0;
+    for(int i=0;i<o.warmup;++i){
+        ++warmed;
+        frame();
+        if(o.captureOnly){
+            const auto status=renderer.voxelGiStatus();
+            if(!tier.gi || (status.sourceChunks==chunks.size() && !status.pendingSlices &&
+                           !status.pendingCoarseChunks))break;
+        }
+    }
+    if(o.captureOnly){
+        // Same pose and history settling interval for paired on/off images.
+        tick=114;
+        for(int i=0;i<8;++i)frame();
+    }
     if(tier.gi&&!renderer.voxelGiStatus().active)
         throw std::runtime_error("requested GI is unsupported or unavailable on this device");
     if(tier.gi&&(renderer.voxelGiStatus().pendingSlices||renderer.voxelGiStatus().pendingCoarseChunks))
@@ -343,14 +367,16 @@ void run(const Options& o, const Scene& scene, const Tier& tier, std::ofstream& 
     const std::string name=std::string(scene.name)+"-"+tier.name+(o.reference?"-reference":"");
     std::ofstream metadata(o.output/(name+"-metadata.txt"));
     metadata << VulkanDiagnostics::deviceDescription(renderer) << "\n"
+        << "world_light=" << o.worldLight << " gi_requested=" << tier.gi << " gi_active=" << renderer.voxelGiStatus().active << "\n"
         << "resolution=" << window.width() << 'x' << window.height() << "\n"
-        << "warmup=" << o.warmup << " frames=" << o.frames << " exposure=1\n"
+        << "warmup=" << warmed << " frames=" << o.frames << " exposure=1\n"
         << "reference=" << o.reference << " (reuse and hierarchical skipping disabled; same visual gains)\n"
         << "timestamps are delayed by frame fences; gpu_sample_id identifies their submission\n";
     metadata << "draws=" << renderer.performanceStats().drawCalls << " allocation_bytes="
              << VulkanDiagnostics::allocationBytes(renderer) << "\n";
-    std::ofstream csv(o.output/(name+"-frames.csv"));
-    csv << "frame,cpu_frame_ms,cpu_cache_ms,cpu_coarse_ms,cpu_pack_ms,cpu_wait_ms,gpu_sample_id,gpu_frame_ms,gpu_inject_ms,gpu_screen_ms,gpu_composite_ms,upload_bytes,pending_slices,pending_coarse\n";
+    std::ofstream csv;
+    if(!o.captureOnly)csv.open(o.output/(name+"-frames.csv"));
+    if(!o.captureOnly)csv << "frame,cpu_frame_ms,cpu_cache_ms,cpu_coarse_ms,cpu_pack_ms,cpu_wait_ms,gpu_sample_id,gpu_frame_ms,gpu_inject_ms,gpu_screen_ms,gpu_composite_ms,upload_bytes,pending_slices,pending_coarse\n";
     std::vector<double> cpu,gpu,screen,injection,composite;
     uint64_t lastSample=0;
     for(int i=0;i<o.frames;++i){
@@ -409,6 +435,13 @@ void run(const Options& o, const Scene& scene, const Tier& tier, std::ofstream& 
     for(size_t i=0;i<image.size();i+=4)ppm.write(reinterpret_cast<const char*>(image.data()+i),3);
     if(tier.gi){
         const auto effects=VulkanDiagnostics::readEffects(renderer);
+        if(o.captureOnly){
+            // Store the linear intermediate independently of the postprocessed PPM.
+            std::ofstream raw(o.output/(name+"-effects.rgba32f"),std::ios::binary);
+            raw.write(reinterpret_cast<const char*>(effects.data()),
+                      static_cast<std::streamsize>(effects.size()*sizeof(float)));
+            if(!raw)throw std::runtime_error("could not save GI intermediate");
+        }
         glm::dvec3 mean(0); double peak=0; size_t lit=0;
         for(size_t i=0;i<effects.size();i+=4){
             const glm::dvec3 rgb(effects[i],effects[i+1],effects[i+2]); mean+=rgb;
@@ -421,13 +454,15 @@ void run(const Options& o, const Scene& scene, const Tier& tier, std::ofstream& 
             << mean.r << ',' << mean.g << ',' << mean.b << ',' << peak << ',' << lit << ',' << effects.size()/4 << '\n';
         if(!lighting)throw std::runtime_error("could not save lighting metrics");
     }
-    summary << name << ',' << window.width() << ',' << window.height() << ',' << o.frames << ',' << gpu.size();
-    for(const auto* series:{&cpu,&gpu,&screen,&injection,&composite})
-        for(double f:{0.5,0.95,0.99})summary << ',' << percentile(*series,f);
-    summary << '\n'; summary.flush();
-    std::cout << name << ": CPU median=" << percentile(cpu,.5) << " GPU median=" << percentile(gpu,.5)
-        << " screen median=" << percentile(screen,.5) << " ms (" << gpu.size() << " samples)\n";
-    if(!csv||!ppm||!summary||!metadata)throw std::runtime_error("could not save benchmark evidence");
+    if(!o.captureOnly){
+        summary << name << ',' << window.width() << ',' << window.height() << ',' << o.frames << ',' << gpu.size();
+        for(const auto* series:{&cpu,&gpu,&screen,&injection,&composite})
+            for(double f:{0.5,0.95,0.99})summary << ',' << percentile(*series,f);
+        summary << '\n'; summary.flush();
+        std::cout << name << ": CPU median=" << percentile(cpu,.5) << " GPU median=" << percentile(gpu,.5)
+            << " screen median=" << percentile(screen,.5) << " ms (" << gpu.size() << " samples)\n";
+    }
+    if(!ppm||!metadata||(!o.captureOnly&&(!csv||!summary)))throw std::runtime_error("could not save benchmark evidence");
     renderer.waitIdle(); for(auto& m:meshes)if(m.gpuReady)renderer.releaseChunkMesh(m);
 }
 }
@@ -435,10 +470,12 @@ void run(const Options& o, const Scene& scene, const Tier& tier, std::ofstream& 
 int main(int argc,char** argv)try {
     try{
         Options o;
-        if(argc<3)throw std::runtime_error("usage: vulkan_gi_benchmark assets output [--width N --height N --frames N --warmup N --scene all|colored-room|cave-entry|thin-wall|outdoor|review|deep|shore|grove|ridge|estuary|waterfall|pasture --tier all|low|medium|high|very-high-off|very-high|ultra --disable bloom|ao|shafts|reflection|atmosphere --reference --cycle]");
+        if(argc<3)throw std::runtime_error("usage: vulkan_gi_benchmark assets output [--width N --height N --frames N --warmup N --scene all|colored-room|cave-entry|thin-wall|outdoor|review|clouds|deep|shore|grove|ridge|estuary|waterfall|pasture --tier all|low|medium|high|very-high-off|very-high|ultra-off|ultra --world-light --capture-only --disable shadow|bloom|ao|shafts|reflection|atmosphere --reference --cycle]");
         o.assets=std::filesystem::absolute(argv[1]);o.output=std::filesystem::absolute(argv[2]);
         for(int i=3;i<argc;++i){
             const std::string key=argv[i];
+            if(key=="--capture-only"){o.captureOnly=true;continue;}
+            if(key=="--world-light"){o.worldLight=true;continue;}
             if(key=="--cycle"){o.cycle=true;continue;}
             if(key=="--reference"){o.reference=true;continue;}
             if(i+1>=argc)throw std::runtime_error("missing option value");
@@ -463,12 +500,16 @@ int main(int argc,char** argv)try {
         for(const auto& s:reviewScenes)sceneFound|=o.scene=="review"||o.scene==s.name;
         if(!sceneFound||!tierFound)throw std::runtime_error("unknown scene/tier");
         std::filesystem::create_directories(o.output);
-        std::ofstream summary(o.output/"summary.csv");
-        summary << "case,width,height,cpu_samples,gpu_samples";
-        for(const auto* metric:{"cpu_frame","gpu_frame","gpu_screen","gpu_inject","gpu_composite"})
-            for(const auto* p:{"median","p95","p99"})summary << ',' << metric << '_' << p << "_ms";
-        summary << '\n';
-        if(o.frames<600)std::cout << "Diagnostic run below 600 frames; not hardware performance acceptance.\n";
+        if(o.captureOnly)o.frames=0;
+        std::ofstream summary;
+        if(!o.captureOnly){
+            summary.open(o.output/"summary.csv");
+            summary << "case,width,height,cpu_samples,gpu_samples";
+            for(const auto* metric:{"cpu_frame","gpu_frame","gpu_screen","gpu_inject","gpu_composite"})
+                for(const auto* p:{"median","p95","p99"})summary << ',' << metric << '_' << p << "_ms";
+            summary << '\n';
+            if(o.frames<600)std::cout << "Diagnostic run below 600 frames; not hardware performance acceptance.\n";
+        }
         for(const auto& s:scenes)if(o.scene=="all"||o.scene==s.name)
             for(const auto& t:tiers)if(o.tier==t.name||(o.tier=="all"&&t.quality!=VisualQuality::Low&&t.quality!=VisualQuality::Medium))run(o,s,t,summary);
         for(const auto& s:outdoorScenes)if(o.scene=="outdoor"||o.scene==s.name)

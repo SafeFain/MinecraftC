@@ -34,11 +34,18 @@ target. No changes are needed to worlds, network profiles or plugin manifests.
 - The cloud occupancy mask covers 64 × 64 cells around the camera. It is derived
   from the submitted cloud boxes when the cloud cache changes. Ground shading
   projects toward the light through that moving layer and fades at the mask edge.
-- Shared cloud corners carry a normalized count of the neighboring occupied
-  layers. Rim lighting follows the exposed X/Z sides of the voxel shape.
-  A cloud instance uses 32 bytes including four density bytes. No extra pass
-  is needed. Clear daylight weights the direct beam and reduces mid-distance
-  extinction while preserving final extinction at the streaming boundary.
+- The 16/32/64/128-block cloud grid keeps its seeded horizontal coverage.
+  The main base starts at Y=192, with occasional two-block downward steps
+  and a one-block cap in dense cores. Only exposed bands and side runs are
+  emitted. Each 32-byte instance carries four shared density samples.
+  Bilinear thickness and its slope toward the active light control transmission.
+  Recessed steps receive less direct light. Opaque clouds fade into sky color
+  with distance and rain. A second bit plane distinguishes thin and thick
+  cloud shadows. These changes reuse the existing passes and frame descriptor.
+- Clear daylight weights the direct beam and reduces mid-distance extinction
+  while preserving final extinction at the streaming boundary. Voxel GI uses
+  incident light on exposed faces. See [GI validation](gi-performance.md)
+  for its controls, comparisons and limitations.
 - Sand, dirt, stone and grass tops use a stable cell hash to mirror isotropic
   texture samples inside a tile. Gradients and normal components follow the
   same transform. Tall grass shares its rooted geometry with the shadow mesh.

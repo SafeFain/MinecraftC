@@ -420,7 +420,7 @@ if(BUILD_TESTING)
     target_link_libraries(vulkan_gi_benchmark PRIVATE
         minecraftc_log minecraftc_image_decoder minecraftc_model_animation minecraftc_assets
         minecraftc_sdk glm::glm ${MINECRAFTC_VULKAN_TARGET} minecraftc_render_vulkan
-        minecraftc_platform_sdl minecraftc_platform minecraftc_simulation_common
+        minecraftc_platform_sdl minecraftc_platform minecraftc_simulation
         minecraftc_render_data minecraftc_content_registry minecraftc_atlas_bindings)
     target_include_directories(vulkan_gi_benchmark PRIVATE src external/stb)
     target_include_directories(vulkan_gi_benchmark SYSTEM PRIVATE external/VulkanMemoryAllocator/include)

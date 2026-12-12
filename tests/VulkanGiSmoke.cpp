@@ -34,7 +34,9 @@ void runSmoke(const std::filesystem::path& assets, VisualQuality quality,
         auto chunk = std::make_unique<Chunk>(x, z);
         for (int cz = 0; cz < 16; ++cz) for (int cx = 0; cx < 16; ++cx) {
             chunk->setBlock(cx, 64, cz, BlockId::STONE);
-            chunk->setSkyLight(cx, 64, cz, 15);
+            if(z != 1) chunk->setSkyLight(cx, 65, cz, 15);
+            if(z == 0 && cz == 15)
+                for(int y=65;y<76;++y) chunk->setBlockLight(cx, y, cz, 14);
             if (z == 1) for (int y = 65; y < 76; ++y) {
                 chunk->setBlock(cx, y, cz, BlockId::PLANKS);
                 chunk->setBlockLight(cx, y, cz, 14);
@@ -268,6 +270,7 @@ void runSmoke(const std::filesystem::path& assets, VisualQuality quality,
         chunk.setBlockLight(voxelGiPositiveMod(p.x,16),p.y,voxelGiPositiveMod(p.z,16),0);
     };
     const auto clear = [&] {
+        for (auto& chunk : chunks) chunk->clearLight();
         for(auto& chunk:chunks)for(int y=64;y<84;++y)for(int z=0;z<16;++z)for(int x=0;x<16;++x)
             chunk->setBlock(x,y,z,BlockId::AIR);
     };
@@ -341,7 +344,8 @@ void runSmoke(const std::filesystem::path& assets, VisualQuality quality,
         previousColor=glm::normalize(color);
     }
     clear();
-    put({4,68,4},BlockId::STONE,15);
+    put({4,68,4},BlockId::STONE);
+    put({4,69,4},BlockId::AIR,15);
     for(const auto d:{glm::ivec3(0,-1,0),glm::ivec3(1,0,0),glm::ivec3(-1,0,0),
                       glm::ivec3(0,0,1),glm::ivec3(0,0,-1)})put(glm::ivec3(4,68,4)+d,BlockId::STONE);
     environment.directIntensity=1; environment.directColor=glm::vec3(1);
@@ -355,7 +359,8 @@ void runSmoke(const std::filesystem::path& assets, VisualQuality quality,
     requireSmoke(energy(facing)>0.00001f && energy(away)<0.000001f,
                  "face exposure did not control sun direction injection");
     clear();
-    put({15,68,4},BlockId::STONE,15);
+    put({15,68,4},BlockId::STONE);
+    put({16,68,4},BlockId::AIR,15);
     for(const auto d:{glm::ivec3(0,1,0),glm::ivec3(0,-1,0),glm::ivec3(-1,0,0),
                       glm::ivec3(0,0,1),glm::ivec3(0,0,-1)})put(glm::ivec3(15,68,4)+d,BlockId::STONE);
     environment.lightDirection={1,0,0}; settle();
@@ -366,9 +371,15 @@ void runSmoke(const std::filesystem::path& assets, VisualQuality quality,
                  "neighbor edit retained stale GPU face exposure");
     compareFull({15.9f,68.5f,4.5f},{-1,0,0});
     clear();
-    for(int x=0;x<16;++x)for(int y=64;y<80;++y)put({x,y,4},BlockId::STONE,15);
+    for(int x=0;x<16;++x)for(int y=64;y<80;++y){
+        put({x,y,4},BlockId::STONE);
+        put({x,y,3},BlockId::AIR,15);
+    }
     environment.ambientIntensity=1; environment.ambientColor=glm::vec3(1);
     environment.directIntensity=0; settle();
+    const auto darkSide=ray("unlit-back",{4.5f,68.5f,5.5f},{0,0,-1},0);
+    requireSmoke(energy(darkSide)<0.000001f,
+                 "the lit wall injected daylight through its unlit back face");
     for(float boundary:{2.0f,4.0f}){
         std::vector<VulkanDiagnostics::Ray> inputs(2);
         for(int i=0;i<2;++i){

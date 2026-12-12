@@ -57,6 +57,17 @@ inline void setVoxelGiExposure(VoxelGiAux& value, int face, uint8_t exposure) {
     const int shift = (face < 4 ? face : face - 4) * 8;
     word = (word & ~(255u << shift)) | (uint32_t(exposure) << shift);
 }
+// Six four-bit incident sky samples fit the unused high bytes of the
+// exposure and coverage words. Keep the std430 stride and emission intact.
+inline uint8_t voxelGiFaceSky(const VoxelGiAux& a, int face) {
+    const uint32_t word = face < 4 ? a.exposureHi >> 16 : a.coverage >> 24;
+    return static_cast<uint8_t>((word >> ((face % 4) * 4)) & 15u);
+}
+inline void setVoxelGiFaceSky(VoxelGiAux& a, int face, uint8_t sky) {
+    uint32_t& word = face < 4 ? a.exposureHi : a.coverage;
+    const int shift = face < 4 ? 16 + face * 4 : 24 + (face - 4) * 4;
+    word = (word & ~(15u << shift)) | (uint32_t(sky & 15u) << shift);
+}
 inline bool voxelGiOccupied(const VoxelGiAux& value, int bit) {
     return ((bit < 32 ? value.occupiedLo : value.occupiedHi) >> (bit % 32)) & 1u;
 }

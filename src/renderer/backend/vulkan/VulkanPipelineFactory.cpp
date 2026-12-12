@@ -1392,6 +1392,8 @@ void VulkanPipelineFactory::createSecondaryPipelines(
         cloudRange.size = sizeof(CloudUniforms);
         VkPipelineLayoutCreateInfo cloudLayoutInfo{};
         cloudLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        cloudLayoutInfo.setLayoutCount = 1;
+        cloudLayoutInfo.pSetLayouts = &inputs.chunkFrameLayout;
         cloudLayoutInfo.pushConstantRangeCount = 1;
         cloudLayoutInfo.pPushConstantRanges = &cloudRange;
         require(vkCreatePipelineLayout(m_device, &cloudLayoutInfo, nullptr,

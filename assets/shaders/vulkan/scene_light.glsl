@@ -23,6 +23,7 @@ layout(set=LIGHT_SET,binding=0) uniform ChunkEnvironment {
     vec4 horizon;
     vec4 zenith;
     uvec4 terrainTiles; // sand, dirt, stone, grass top
+    uvec4 thickClouds[32];
 } environment;
 layout(set=LIGHT_SET,binding=1) uniform sampler2D shadowMap;
 layout(set=LIGHT_SET,binding=2) uniform sampler2D actorShadow;
@@ -30,7 +31,9 @@ layout(set=LIGHT_SET,binding=2) uniform sampler2D actorShadow;
 float cloudCell(ivec2 cell){
     cell=clamp(cell,ivec2(0),ivec2(63));
     int word=cell.y*2+cell.x/32;
-    return float((environment.coverage[word/4][word%4]>>uint(cell.x%32))&1u);
+    uint mask=1u<<uint(cell.x%32);
+    return (environment.coverage[word/4][word%4]&mask)==0u?0.0:
+        ((environment.thickClouds[word/4][word%4]&mask)!=0u?1.0:0.64);
 }
 
 float cloudVisibility(vec3 p){

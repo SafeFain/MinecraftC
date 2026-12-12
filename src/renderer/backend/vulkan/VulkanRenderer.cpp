@@ -801,13 +801,17 @@ void VulkanRenderer::renderClouds(const glm::dvec3& playerPosition,
             worldSeed, view.centerX, view.centerZ, view.radius);
         // Rasterize the actual LOD footprints once per cloud cache revision.
         auto& bits=m_impl->submittedChunkEnvironment.coverage;
+        auto& thick=m_impl->submittedChunkEnvironment.thickClouds;
         bits.fill(glm::uvec4(0));
+        thick.fill(glm::uvec4(0));
         for(const auto& cell:m_impl->cloudInstances){
+            if (!(cell.visibleFaces & CloudPositiveY)) continue;
             const int left=32+int(cell.x/CLOUD_CELL_SIZE),top=32+int(cell.z/CLOUD_CELL_SIZE);
             for(int z=std::max(0,top);z<std::min(64,top+int(cell.depth/CLOUD_CELL_SIZE));++z)
                 for(int x=std::max(0,left);x<std::min(64,left+int(cell.width/CLOUD_CELL_SIZE));++x){
                     const int word=z*2+x/32;
                     bits[word/4][word%4]|=1u<<(x%32);
+                    if(cell.y>=195.f)thick[word/4][word%4]|=1u<<(x%32);
                 }
         }
         m_impl->cloudCacheRadius = view.radius;

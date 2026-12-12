@@ -198,11 +198,16 @@ void checkDirectionalAttributes() {
     };
     auto value = frame(false);
     require(voxelGiExposure(value.aux,4) == 0,"unknown neighbor became an exposed surface");
+    neighbor.setSkyLight(0,64,4,15);
+    neighbor.setBlockLight(0,64,4,9);
     value = frame(true);
+    require(voxelGiFaceSky(value.aux,4) == 15 && voxelGiFaceSky(value.aux,5) == 0 &&
+            value.skyLight > 0 && value.blockLight > 0 && receiver.getSkyLight(15,64,4) == 0,
+            "unlit solid did not collect the light on its exposed border");
     require(voxelGiExposure(value.aux,4) == 255,"loaded air neighbor did not expose the cached border");
     neighbor.setBlock(0,64,4,BlockId::STONE);
     value = frame(true);
-    require(voxelGiExposure(value.aux,4) == 0,"neighbor edit left stale border exposure");
+    require(value.skyLight == 0 && value.blockLight == 0 && voxelGiExposure(value.aux,4) == 0,"neighbor edit left stale border exposure");
     neighbor.setBlock(0,64,4,BlockId::AIR); frame(true);
     frame(false); frame(false); value = frame(false);
     require(voxelGiExposure(value.aux,4) == 0,"neighbor retirement retained old exposure");

@@ -2588,12 +2588,16 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
             if (!cloudsQueued || cloudInstances.empty()) return;
             vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS,
                               swapchain.cloudPipeline);
+            vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                swapchain.cloudPipelineLayout,0,1,&chunkBuffers[currentFrame].descriptorSet,0,nullptr);
+            ++performance.descriptorBinds;
             const VkBuffer buffer = cloudBuffers[currentFrame].instance.handle;
             vkCmdBindVertexBuffers(command, 0, 1, &buffer, &offset);
             const CloudUniforms constants{
                 clipSpaceCorrection() * viewProjection,
-                glm::vec4(cloudOrigin, enhancedVisualConfig(
-                    visualQuality, enhancedVisualSettings).atmosphereStrength),
+                glm::vec4(cloudOrigin, visualQuality == VisualQuality::Ultra ? 1.f :
+                    visualQuality == VisualQuality::VeryHigh ? 0.85f :
+                    visualQuality == VisualQuality::High ? 0.65f : 0.30f),
                 glm::vec4(cloudColor, submittedChunkEnvironment.cameraPosition.y),
                 glm::vec4(glm::normalize(glm::vec3(submittedChunkEnvironment.lightDirection)),
                           postProcess.environment.rainIntensity), nearRegion};

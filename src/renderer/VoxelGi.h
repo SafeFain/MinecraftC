@@ -569,6 +569,7 @@ private:
                                                {0,0,1},{1,0,0},{-1,0,0}}};
         glm::vec3 color(0.0f);
         float total = 0.0f;
+        unsigned incidentSky = 0, incidentBlock = 0;
         for (int f = 0; f < 6; ++f) {
             const auto p = glm::ivec3(x,y,z) + normals[f];
             uint8_t exposure = 0;
@@ -583,12 +584,23 @@ private:
                     const size_t i = static_cast<size_t>(voxelGiPositiveMod(p.x,16) +
                         16 * (voxelGiPositiveMod(p.z,16) + 16 * p.y));
                     exposure = 255 - voxelGiBlockOpacity(static_cast<BlockId>(neighbor->blocks[i]));
+                    // Lighting lives outside the solid, including across chunk borders.
+                    if (exposure) {
+                        const uint8_t light = neighbor->light[i];
+                        setVoxelGiFaceSky(result.aux, f, light >> 4);
+                        incidentSky += (light >> 4) * exposure;
+                        incidentBlock += (light & 15u) * exposure;
+                        // The high byte records which faces can return local light.
+                        if (light & 15u) result.aux.emission |= 1u << (24 + f);
+                    }
                 }
             }
             setVoxelGiExposure(result.aux, f, exposure);
             if (m_hasMaterials) color += m_materials[static_cast<size_t>(id)].reflectance[f] * float(exposure);
             total += exposure;
         }
+        result.skyLight = total > 0 ? voxelGiByte(float(incidentSky) / (15.f * total)) : 0;
+        result.blockLight = total > 0 ? voxelGiByte(float(incidentBlock) / (15.f * total)) : 0;
         if (m_hasMaterials && total > 0) {
             color /= total;
             result.red = voxelGiByte(color.r); result.green = voxelGiByte(color.g); result.blue = voxelGiByte(color.b);
@@ -615,7 +627,7 @@ private:
                 const int y = static_cast<int>(cursor / (width * width));
                 VoxelGiPacked aggregate;
                 unsigned red = 0, green = 0, blue = 0, weight = 0, sky = 0, block = 0;
-                std::array<unsigned,6> exposure{};
+                std::array<unsigned,6> exposure{}, faceSky{};
                 glm::vec3 emission(0.0f);
                 unsigned emitters = 0;
                 const int n = std::min(size,4), previousN = std::min(size/2,4);
@@ -630,11 +642,24 @@ private:
                             aggregate.opacity = std::max(aggregate.opacity,value.opacity);
                             aggregate.emission = std::max(aggregate.emission,value.emission);
                             aggregate.valid = 255;
-                            red += value.red*value.opacity; green += value.green*value.opacity;
-                            blue += value.blue*value.opacity; weight += value.opacity;
-                            sky += value.skyLight*value.opacity; block += value.blockLight*value.opacity;
-                            for (int f = 0; f < 6; ++f) exposure[f] += voxelGiExposure(value.aux,f)*value.opacity;
-                            if (value.aux.emission) { emission += voxelGiUnpackRgb(value.aux.emission); ++emitters; }
+                            // Buried cells still block rays but have no reflecting area.
+                            unsigned surface = 0;
+                            for (int f = 0; f < 6; ++f) {
+                                const unsigned area = voxelGiExposure(value.aux,f) * value.opacity;
+                                surface += area;
+                                exposure[f] += area;
+                                faceSky[f] += voxelGiFaceSky(value.aux,f) * area;
+                            }
+                            if (surface) {
+                                red += value.red*value.opacity; green += value.green*value.opacity;
+                                blue += value.blue*value.opacity; weight += value.opacity;
+                                sky += value.skyLight*value.opacity; block += value.blockLight*value.opacity;
+                            }
+                            aggregate.aux.emission |= value.aux.emission & 0x3f000000u;
+                            if (value.aux.emission & 0xffffffu) {
+                                emission += voxelGiUnpackRgb(value.aux.emission);
+                                ++emitters;
+                            }
                             for (int sz = 0; sz < previousN; ++sz)
                                 for (int sy = 0; sy < previousN; ++sy)
                                     for (int sx = 0; sx < previousN; ++sx)
@@ -647,11 +672,16 @@ private:
                                         }
                         }
                 if (weight) {
-                    aggregate.red = red/weight; aggregate.green = green/weight; aggregate.blue = blue/weight;
-                    aggregate.skyLight = sky/weight; aggregate.blockLight = block/weight;
-                    for (int f = 0; f < 6; ++f) setVoxelGiExposure(aggregate.aux,f,exposure[f]/weight);
+                    const auto average = [weight](unsigned v) { return static_cast<uint8_t>(v / weight); };
+                    aggregate.red = average(red); aggregate.green = average(green); aggregate.blue = average(blue);
+                    aggregate.skyLight = average(sky); aggregate.blockLight = average(block);
+                    for (int f = 0; f < 6; ++f) {
+                        setVoxelGiExposure(aggregate.aux, f, average(exposure[f]));
+                        if (exposure[f]) setVoxelGiFaceSky(aggregate.aux, f,
+                            static_cast<uint8_t>((faceSky[f] + exposure[f]/2) / exposure[f]));
+                    }
                 }
-                if (emitters) aggregate.aux.emission = voxelGiRgb(emission/float(emitters));
+                if (emitters) aggregate.aux.emission |= voxelGiRgb(emission/float(emitters));
                 updateVoxelGiCoverage(aggregate.aux,n);
                 output[static_cast<size_t>(x+width*(z+width*y))] = aggregate;
             }

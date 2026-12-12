@@ -41,12 +41,14 @@ struct CloudView {
     CloudLayerStyle style = CloudLayerStyle::Overworld;
 };
 
+constexpr int CLOUD_LAYER_COUNT = 4;
+constexpr std::array<float, CLOUD_LAYER_COUNT + 1> CLOUD_HEIGHTS{190,192,195,197,198};
 constexpr int CLOUD_CELL_SIZE = 16;
 constexpr int MAX_CLOUD_RADIUS = 1024 / CLOUD_CELL_SIZE;
 constexpr int CLOUD_LOD_RADIUS = Config::CLOUD_LOD_DISTANCE / CLOUD_CELL_SIZE;
 // Conservative bound including split side faces at mixed-resolution edges.
 constexpr size_t MAX_CLOUD_INSTANCES =
-    10u * (2u * CLOUD_LOD_RADIUS + 1u) * (2u * CLOUD_LOD_RADIUS + 1u);
+    5u * CLOUD_LAYER_COUNT * (2u * CLOUD_LOD_RADIUS + 1u) * (2u * CLOUD_LOD_RADIUS + 1u);
 
 CloudView cloudView(const glm::dvec3& playerPosition, float timeSeconds,
                     int renderDistanceBlocks,

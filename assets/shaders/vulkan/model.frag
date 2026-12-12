@@ -34,7 +34,7 @@ layout(location=3) out float opaqueDistance;
 vec2 encodeNormal(vec3 n){
     n/=abs(n.x)+abs(n.y)+abs(n.z);
     vec2 encoded=n.xy;
-    if(n.z<0.0)encoded=(1.0-abs(encoded.yx))*sign(encoded.xy);
+    if(n.z<0.0)encoded=(1.0-abs(encoded.yx))*mix(vec2(-1.0),vec2(1.0),greaterThanEqual(encoded,vec2(0)));
     return encoded*0.5+0.5;
 }
 

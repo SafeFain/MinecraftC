@@ -72,79 +72,30 @@ CloudView cloudView(const glm::dvec3& playerPosition, float timeSeconds,
     return result;
 }
 
-std::vector<CloudInstance> buildCloudInstances(uint64_t worldSeed,
-                                               int centerX, int centerZ,
-                                               int radius,
-                                               CloudLayerStyle style) {
-    if (radius < 1 || radius > MAX_CLOUD_RADIUS)
-        throw std::invalid_argument("Cloud radius is outside the supported range");
-    if (style == CloudLayerStyle::Suppressed) return {};
-    const int diameter = radius * 2 + 1;
-    std::vector<float> density(static_cast<size_t>(diameter * diameter));
-    for (int z = 0; z < diameter; ++z) {
-        for (int x = 0; x < diameter; ++x) {
-            density[static_cast<size_t>(x + z * diameter)] = cloudDensity(
-                worldSeed, centerX + x - radius, centerZ + z - radius);
-        }
-    }
-
-    constexpr std::array<float, 2> thresholds{0.53f, 0.68f};
-    std::array<std::vector<bool>, 2> occupied;
-    for (size_t layer = 0; layer < occupied.size(); ++layer) {
-        occupied[layer].resize(density.size());
-        for (size_t index = 0; index < density.size(); ++index)
-            occupied[layer][index] = density[index] >= thresholds[layer];
-    }
-
-    std::vector<CloudInstance> instances;
-    instances.reserve(std::min(MAX_CLOUD_INSTANCES,
-        static_cast<size_t>(diameter * diameter * 2)));
-    const auto appendLayer = [&](size_t layer, float y, float height) {
-        const auto isOccupied = [&](int x, int z) {
-            return x >= 0 && x < diameter && z >= 0 && z < diameter &&
-                occupied[layer][static_cast<size_t>(x + z * diameter)];
-        };
-        for (int z = 0; z < diameter; ++z) {
-            for (int x = 0; x < diameter; ++x) {
-                const size_t index = static_cast<size_t>(x + z * diameter);
-                if (!occupied[layer][index]) continue;
-                uint32_t visibleFaces = 0;
-                if (!isOccupied(x, z - 1)) visibleFaces |= CloudNegativeZ;
-                if (!isOccupied(x, z + 1)) visibleFaces |= CloudPositiveZ;
-                if (!isOccupied(x - 1, z)) visibleFaces |= CloudNegativeX;
-                if (!isOccupied(x + 1, z)) visibleFaces |= CloudPositiveX;
-                const bool occupiedAbove = layer + 1 < occupied.size() &&
-                    occupied[layer + 1][index];
-                const bool occupiedBelow = layer > 0 && occupied[layer - 1][index];
-                if (!occupiedAbove) visibleFaces |= CloudPositiveY;
-                if (!occupiedBelow) visibleFaces |= CloudNegativeY;
-                instances.push_back({
-                    static_cast<float>((x - radius) * CLOUD_CELL_SIZE), y,
-                    static_cast<float>((z - radius) * CLOUD_CELL_SIZE),
-                    static_cast<float>(CLOUD_CELL_SIZE),
-                    static_cast<float>(CLOUD_CELL_SIZE), height, visibleFaces});
-            }
-        }
-    };
-    appendLayer(0, 192.0f, 3.0f);
-    appendLayer(1, 195.0f, 2.0f);
-    return instances;
+namespace {
+// The horizontal thresholds and drift stay identical at every resolution.
+// Only the densest parts of the same continuous field grow downwards.
+uint8_t cloudLayers(float density) {
+    if (density < 0.53f) return 0;
+    if (density < 0.68f) return 2;
+    if (density < 0.74f) return 6;
+    return density < 0.81f ? 7 : 15;
 }
 
-std::vector<CloudInstance> buildCloudLodInstances(uint64_t worldSeed,
-    int centerX, int centerZ, int radius, CloudLayerStyle style) {
+std::vector<CloudInstance> cloudBoxes(uint64_t worldSeed, int centerX, int centerZ,
+    int radius, CloudLayerStyle style, int extent) {
     if (radius < 1 || radius > MAX_CLOUD_RADIUS)
         throw std::invalid_argument("Cloud radius is outside the supported range");
     if (style == CloudLayerStyle::Suppressed) return {};
 
     struct Cell { int x, z, size; uint8_t layers; };
     std::vector<Cell> cells;
-    constexpr int diameter = CLOUD_LOD_RADIUS * 2 + 1;
+    const int diameter = extent * 2 + 1;
     std::vector<uint8_t> coverage(static_cast<size_t>(diameter * diameter), 0);
-    const int minX = centerX - CLOUD_LOD_RADIUS;
-    const int minZ = centerZ - CLOUD_LOD_RADIUS;
-    const int maxX = centerX + CLOUD_LOD_RADIUS + 1;
-    const int maxZ = centerZ + CLOUD_LOD_RADIUS + 1;
+    const int minX = centerX - extent;
+    const int minZ = centerZ - extent;
+    const int maxX = centerX + extent + 1;
+    const int maxZ = centerZ + extent + 1;
     const auto buildCell = [&](const auto& self, int x, int z, int size) -> void {
         if (x >= maxX || z >= maxZ || x + size <= minX || z + size <= minZ)
             return;
@@ -168,7 +119,7 @@ std::vector<CloudInstance> buildCloudLodInstances(uint64_t worldSeed,
             return;
         }
         const float density = cloudDensity(worldSeed, x + size / 2, z + size / 2);
-        const uint8_t layers = density >= 0.68f ? 3 : density >= 0.53f ? 1 : 0;
+        const uint8_t layers = cloudLayers(density);
         if (!layers) return;
         cells.push_back({x, z, size, layers});
         for (int dz = 0; dz < size; ++dz)
@@ -186,32 +137,42 @@ std::vector<CloudInstance> buildCloudLodInstances(uint64_t worldSeed,
         return x >= minX && z >= minZ && x < maxX && z < maxZ &&
             (coverage[static_cast<size_t>(x - minX + (z - minZ) * diameter)] & layer);
     };
+    // Partial LOD side runs and adjacent columns share the same optical samples.
+    // Zero is the sentinel. Avoid repeating four noise evaluations per corner.
+    const int stride = diameter + 1;
+    std::vector<uint8_t> samples(static_cast<size_t>(stride * stride));
+    const auto cornerDensity = [&](int cx, int cz) {
+        auto& sample = samples[static_cast<size_t>(cx - minX + (cz - minZ) * stride)];
+        if (!sample) {
+            float thickness = 0.0f;
+            for (int dz = -1; dz <= 0; ++dz) for (int dx = -1; dx <= 0; ++dx) {
+                const float d = cloudDensity(worldSeed, cx + dx, cz + dz);
+                thickness += std::clamp((d - 0.42f) * 2.0f, 0.0f, 1.0f);
+            }
+            sample = static_cast<uint8_t>(1 + std::lround(thickness * 63.5f));
+        }
+        return sample;
+    };
+    const auto cornersAt = [&](int x, int z, int w, int d) {
+        return std::array{cornerDensity(x,z), cornerDensity(x+w,z),
+                          cornerDensity(x,z+d), cornerDensity(x+w,z+d)};
+    };
     std::vector<CloudInstance> instances;
     instances.reserve(cells.size() * 2);
     for (const Cell& cell : cells) {
-        for (int layer = 0; layer < 2; ++layer) {
+        const auto corners = cornersAt(cell.x, cell.z, cell.size, cell.size);
+        for (int layer = 0; layer < CLOUD_LAYER_COUNT; ++layer) {
             const uint8_t bit = static_cast<uint8_t>(1u << layer);
             if (!(cell.layers & bit)) continue;
             CloudInstance box{
                 static_cast<float>((cell.x - centerX) * CLOUD_CELL_SIZE),
-                layer == 0 ? 192.0f : 195.0f,
+                CLOUD_HEIGHTS[layer],
                 static_cast<float>((cell.z - centerZ) * CLOUD_CELL_SIZE),
                 static_cast<float>(cell.size * CLOUD_CELL_SIZE),
                 static_cast<float>(cell.size * CLOUD_CELL_SIZE),
-                layer == 0 ? 3.0f : 2.0f,
-                layer == 0 ? CloudNegativeY : CloudPositiveY};
-            if (layer == 0 && !(cell.layers & 2)) box.visibleFaces |= CloudPositiveY;
-            // Share density at every touching corner. A two-layer column
-            // contributes twice the optical thickness of a single layer.
-            for(int corner=0;corner<4;++corner){
-                const int cx=cell.x+(corner&1)*cell.size;
-                const int cz=cell.z+(corner>>1)*cell.size;
-                int layers=0;
-                for(int dz=-1;dz<=0;++dz)for(int dx=-1;dx<=0;++dx)
-                    for(uint8_t mask : {uint8_t(1),uint8_t(2)})
-                        layers+=occupied(cx+dx,cz+dz,mask)?1:0;
-                box.cornerDensity[corner]=static_cast<uint8_t>(layers*255/8);
-            }
+                CLOUD_HEIGHTS[layer + 1] - CLOUD_HEIGHTS[layer], 0, corners};
+            if (!(cell.layers & (bit >> 1))) box.visibleFaces |= CloudNegativeY;
+            if (!(cell.layers & (bit << 1))) box.visibleFaces |= CloudPositiveY;
             const auto addSide = [&](uint32_t face, bool alongZ, int nx, int nz) {
                 int start = -1;
                 for (int i = 0; i <= cell.size; ++i) {
@@ -233,6 +194,9 @@ std::vector<CloudInstance> buildCloudLodInstances(uint64_t worldSeed,
                             side.x += start * CLOUD_CELL_SIZE;
                             side.width = static_cast<float>((i - start) * CLOUD_CELL_SIZE);
                         }
+                        side.cornerDensity = alongZ
+                            ? cornersAt(cell.x, cell.z + start, cell.size, i - start)
+                            : cornersAt(cell.x + start, cell.z, i - start, cell.size);
                         instances.push_back(side);
                     }
                     start = -1;
@@ -242,10 +206,22 @@ std::vector<CloudInstance> buildCloudLodInstances(uint64_t worldSeed,
             addSide(CloudPositiveX, true, cell.x + cell.size, cell.z);
             addSide(CloudNegativeZ, false, cell.x, cell.z - 1);
             addSide(CloudPositiveZ, false, cell.x, cell.z + cell.size);
-            instances.push_back(box);
+            if (box.visibleFaces) instances.push_back(box);
         }
     }
     return instances;
+}
+
+} // namespace
+
+std::vector<CloudInstance> buildCloudInstances(uint64_t seed, int x, int z,
+    int radius, CloudLayerStyle style) {
+    return cloudBoxes(seed, x, z, radius, style, radius);
+}
+
+std::vector<CloudInstance> buildCloudLodInstances(uint64_t seed, int x, int z,
+    int radius, CloudLayerStyle style) {
+    return cloudBoxes(seed, x, z, radius, style, CLOUD_LOD_RADIUS);
 }
 
 glm::vec4 cloudNearRegion(const glm::dvec3& playerPosition, int distanceChunks) {
