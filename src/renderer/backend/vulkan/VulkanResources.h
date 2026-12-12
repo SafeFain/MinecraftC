@@ -261,6 +261,7 @@ struct VulkanSwapchainBundle {
     std::vector<VkFence> imagesInFlight;
     std::vector<VkSemaphore> renderFinished;
 
+    // Returns an empty bundle if the surface cannot be drawn to until a later frame.
     static VulkanSwapchainBundle create(const CreateParams& params);
 
     VulkanSwapchainBundle() = default;

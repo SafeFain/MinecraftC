@@ -94,6 +94,12 @@ if(BUILD_TESTING)
     minecraftc_add_test(NAME vulkan_zero_base_vertex_index_rebasing
         COMMAND vulkan_index_rebase_tests)
 
+    add_executable(vulkan_extent_tests tests/VulkanExtentTests.cpp)
+    target_include_directories(vulkan_extent_tests PRIVATE src)
+    target_link_libraries(vulkan_extent_tests PRIVATE
+        glm::glm ${MINECRAFTC_VULKAN_TARGET} minecraftc_render_vulkan)
+    minecraftc_add_test(NAME vulkan_minimized_surface_extent COMMAND vulkan_extent_tests)
+
     add_executable(model_asset_tests
         tests/ModelAssetTests.cpp)
     target_link_libraries(model_asset_tests PRIVATE

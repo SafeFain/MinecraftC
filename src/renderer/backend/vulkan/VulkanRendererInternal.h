@@ -1759,7 +1759,8 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         voxelGiPreviousHistoryTime.assign(swapchain.images.size(), 0);
         voxelGiHistoryPhase.assign(swapchain.images.size(), 0);
         voxelGiHistoryValid = false;
-        swapchainDirty = false;
+        // Restoration can leave the SDL pixel size unchanged, with no resize event.
+        swapchainDirty = !swapchain.handle;
     }
 
 
@@ -3143,14 +3144,17 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
     void drawFrame() {
         if (window.isMinimized() || window.width() <= 0 || window.height() <= 0)
             return;
-        if (presentationSuspended) resumePresentation();
-        if (presentationSuspended || !swapchain.handle) return;
+        if (presentationSuspended) {
+            resumePresentation();
+            if (presentationSuspended || !swapchain.handle) return;
+        }
         if (voxelGiRuntime.availability == VoxelGiAvailability::AllocationFailed &&
             effectiveVoxelGiConfig().enabled &&
             RuntimeClock::seconds(RuntimeClock::elapsed(voxelGiRetryAt,
                 RuntimeClock{}.now())) >= 5.0)
             swapchainDirty = true;
         if (swapchainDirty) recreateSwapchain();
+        if (!swapchain.handle) return;
         performance = {};
         RuntimeClock clock;
         auto mark = clock.now();
@@ -3172,7 +3176,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
             return;
         }
         if (acquire == VK_ERROR_OUT_OF_DATE_KHR) {
-            recreateSwapchain();
+            swapchainDirty = true;
             return;
         }
         if (acquire != VK_SUCCESS && acquire != VK_SUBOPTIMAL_KHR)
@@ -3251,12 +3255,12 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         if (presentationSuspended || !surface) return;
         if (window.isMinimized() || window.width() <= 0 || window.height() <= 0)
             return;
-        require(vkDeviceWaitIdle(device), "vkDeviceWaitIdle");
-        if(pluginBackend)pluginBackend->invalidate();
-        // Destroy the previous bundle before creating a replacement: some
-        // drivers reject a second swapchain on the same surface while the
-        // old one is still alive.
-        swapchain = vkp::VulkanSwapchainBundle{};
+        if (swapchain.handle) {
+            require(vkDeviceWaitIdle(device), "vkDeviceWaitIdle");
+            if (pluginBackend) pluginBackend->invalidate();
+            // Some drivers reject a second live swapchain on the same surface.
+            swapchain = vkp::VulkanSwapchainBundle{};
+        }
         createSwapchain();
     }
 

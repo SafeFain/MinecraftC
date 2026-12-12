@@ -150,6 +150,8 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(const CreateParams& params) 
     require(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(params.physicalDevice,
                 params.surface, &capabilities),
             "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+    const auto extent = chooseExtent(capabilities, params.windowWidth, params.windowHeight);
+    if (!extent) return {};
     uint32_t formatCount = 0;
     uint32_t modeCount = 0;
     require(vkGetPhysicalDeviceSurfaceFormatsKHR(params.physicalDevice,
@@ -169,8 +171,6 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(const CreateParams& params) 
     if (formats.empty() || modes.empty())
         throw std::runtime_error("Vulkan surface has no swapchain configuration");
     const VkSurfaceFormatKHR format = chooseSurfaceFormat(formats);
-    const VkExtent2D extent = chooseExtent(
-        capabilities, params.windowWidth, params.windowHeight);
     uint32_t imageCount = capabilities.minImageCount + 1;
     if (capabilities.maxImageCount > 0)
         imageCount = std::min(imageCount, capabilities.maxImageCount);
@@ -180,7 +180,7 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(const CreateParams& params) 
     info.minImageCount = imageCount;
     info.imageFormat = format.format;
     info.imageColorSpace = format.colorSpace;
-    info.imageExtent = extent;
+    info.imageExtent = *extent;
     info.imageArrayLayers = 1;
     info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     result.captureSupported = (capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
@@ -201,11 +201,21 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(const CreateParams& params) 
         LOG_WARN("Vulkan benchmark requested unsynchronized presentation, but "
                  "VK_PRESENT_MODE_IMMEDIATE_KHR is unavailable");
     info.clipped = VK_TRUE;
-    require(vkCreateSwapchainKHR(params.device, &info, nullptr, &result.handle),
-            "vkCreateSwapchainKHR");
+    VkSwapchainKHR handle = VK_NULL_HANDLE;
+    const VkResult created = vkCreateSwapchainKHR(params.device, &info, nullptr, &handle);
+    if (created == VK_ERROR_OUT_OF_DATE_KHR) return {};
+    if (created != VK_SUCCESS) {
+        // The window may have been minimized between the query and creation.
+        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(params.physicalDevice,
+                params.surface, &capabilities) == VK_SUCCESS &&
+            !chooseExtent(capabilities, params.windowWidth, params.windowHeight))
+            return {};
+        require(created, "vkCreateSwapchainKHR");
+    }
+    result.handle = handle;
     result.swapchainFormat = format.format;
     result.framebufferSrgb = isSrgbFormat(result.swapchainFormat);
-    result.swapchainExtent = extent;
+    result.swapchainExtent = *extent;
     require(vkGetSwapchainImagesKHR(params.device, result.handle, &imageCount,
                                     nullptr),
             "vkGetSwapchainImagesKHR");
@@ -739,7 +749,7 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(const CreateParams& params) 
         require(vkCreateSemaphore(params.device, &presentSemaphore, nullptr, &semaphore),
                 "vkCreateSemaphore(present)");
 
-    LOG_INFO("Vulkan swapchain: " << extent.width << "x" << extent.height
+    LOG_INFO("Vulkan swapchain: " << extent->width << "x" << extent->height
              << ", " << imageCount << " images, format "
              << static_cast<int>(result.swapchainFormat) << ", "
              << (result.framebufferSrgb ? "hardware sRGB"

@@ -148,17 +148,20 @@ VkSurfaceTransformFlagBitsKHR chooseSurfaceTransform(
     return capabilities.currentTransform;
 }
 
-VkExtent2D chooseExtent(const VkSurfaceCapabilitiesKHR& capabilities,
-                        int windowWidth, int windowHeight) {
-    if (capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max())
-        return capabilities.currentExtent;
-    return {
-        std::clamp(static_cast<uint32_t>(std::max(1, windowWidth)),
-                   capabilities.minImageExtent.width,
-                   capabilities.maxImageExtent.width),
-        std::clamp(static_cast<uint32_t>(std::max(1, windowHeight)),
-                   capabilities.minImageExtent.height,
-                   capabilities.maxImageExtent.height)};
+std::optional<VkExtent2D> chooseExtent(const VkSurfaceCapabilitiesKHR& capabilities,
+                                       int windowWidth, int windowHeight) {
+    // A minimized surface can report zero before SDL delivers its window event.
+    const auto current = capabilities.currentExtent;
+    const auto min = capabilities.minImageExtent;
+    const auto max = capabilities.maxImageExtent;
+    if (windowWidth <= 0 || windowHeight <= 0 || !current.width || !current.height ||
+        !max.width || !max.height || min.width > max.width || min.height > max.height)
+        return std::nullopt;
+    if (current.width != std::numeric_limits<uint32_t>::max())
+        return current;
+    return VkExtent2D{
+        std::clamp(static_cast<uint32_t>(windowWidth), min.width, max.width),
+        std::clamp(static_cast<uint32_t>(windowHeight), min.height, max.height)};
 }
 
 VkFormat findDepthFormat(VkPhysicalDevice physicalDevice) {

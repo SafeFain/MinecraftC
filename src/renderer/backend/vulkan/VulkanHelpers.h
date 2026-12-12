@@ -40,8 +40,8 @@ VkCompositeAlphaFlagBitsKHR chooseCompositeAlpha(
     VkCompositeAlphaFlagsKHR supported);
 VkSurfaceTransformFlagBitsKHR chooseSurfaceTransform(
     const VkSurfaceCapabilitiesKHR& capabilities);
-VkExtent2D chooseExtent(const VkSurfaceCapabilitiesKHR& capabilities,
-                        int windowWidth, int windowHeight);
+std::optional<VkExtent2D> chooseExtent(const VkSurfaceCapabilitiesKHR& capabilities,
+                                       int windowWidth, int windowHeight);
 VkFormat findDepthFormat(VkPhysicalDevice physicalDevice);
 
 TextureData loadRgbaTexture(const std::filesystem::path& path);
