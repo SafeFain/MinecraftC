@@ -2,18 +2,27 @@
   "key": "grass_side",
   "replace": true,
   "sequence": {
-    "variants": 1,
+    "variants": 4,
     "frames": 1,
     "fps_milli": 0,
     "seed": 3470942453,
     "images": [
-      "textures/materials/grass_side-0-images.png"
+      "textures/materials/grass_side-0-images.png",
+      "textures/materials/grass_side-1-images.png",
+      "textures/materials/grass_side-2-images.png",
+      "textures/materials/grass_side-3-images.png"
     ],
     "normals": [
-      "textures/materials/grass_side-0-normals.png"
+      "textures/materials/grass_side-0-normals.png",
+      "textures/materials/grass_side-1-normals.png",
+      "textures/materials/grass_side-2-normals.png",
+      "textures/materials/grass_side-3-normals.png"
     ],
     "properties": [
-      "textures/materials/grass_side-0-properties.png"
+      "textures/materials/grass_side-0-properties.png",
+      "textures/materials/grass_side-1-properties.png",
+      "textures/materials/grass_side-2-properties.png",
+      "textures/materials/grass_side-3-properties.png"
     ]
   }
 }

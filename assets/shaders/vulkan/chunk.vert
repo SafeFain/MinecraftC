@@ -32,6 +32,8 @@ layout(location=2) flat out float tile;
 layout(location=3) flat out float face;
 layout(location=4) out vec3 worldPosition;
 layout(location=5) out vec3 materialPosition;
+layout(location=6) out vec2 climate;
+layout(location=7) flat out uint surface;
 
 void main() {
     vec3 position=inPosition;
@@ -54,6 +56,11 @@ void main() {
     }
     gl_Position=frame.modelViewProjection*vec4(position,1.0);
     lighting=inLighting;
+    // SurfaceClimate::encode stores only opaque natural faces in this range.
+    uint data=uint(max(0.0,-inLighting.w));
+    surface=data&32767u;
+    climate=vec2(float((data>>15)&31u)/15.0-1.0,float(data>>20)/7.0-1.0);
+    if(surface!=0u) lighting.w=1.0;
     tileUv=inTileCoord.xy;
     tile=inTileCoord.z;
     face=inFace;

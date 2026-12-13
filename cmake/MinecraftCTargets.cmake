@@ -219,6 +219,8 @@ set(MINECRAFTC_SIMULATION_WORLD_SOURCES
     src/player/Player.cpp
     src/world/BuiltinPortalGeneration.cpp
     src/world/ChunkMeshPipeline.cpp
+    src/world/SurfaceClimate.cpp
+    src/world/SurfaceClimate.h
     src/world/ChunkStreamer.cpp
     src/world/FluidScheduler.cpp
     src/world/LodTerrainSystem.cpp

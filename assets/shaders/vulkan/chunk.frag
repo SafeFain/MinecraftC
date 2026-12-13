@@ -8,6 +8,8 @@ layout(location=2) flat in float tile;
 layout(location=3) flat in float face;
 layout(location=4) in vec3 worldPosition;
 layout(location=5) in vec3 materialPosition;
+layout(location=6) in vec2 climate;
+layout(location=7) flat in uint surface;
 layout(push_constant) uniform FrameUniforms {
     mat4 modelViewProjection;
     vec4 atlasAndLighting;
@@ -68,6 +70,55 @@ float valueNoise(vec2 point) {
     float c = fract(sin(dot(cell + vec2(0.0, 1.0),
         vec2(127.1, 311.7))) * 43758.5453);
     return mix(mix(a, b, local.x), mix(c, d, local.x), local.y);
+}
+
+// Edges are in increasing world axes, independent of the texture orientation.
+// Keep marks on the 16x16 lattice and use the logical terrain palette in linear light.
+vec3 weatheredSurface(vec3 base, uint kind, uint seed, bool lod, bool detailed) {
+    float wet=climate.x, warm=climate.y;
+    if(kind==5u) return base*(1.0+vec3(.026*warm,-.016*wet,-.03*warm));
+    bool turf=kind==1u||kind==6u;
+    vec3 tint=turf ? vec3(-.12*wet+.065*warm,.045*wet,.10*wet-.095*warm)
+                   : vec3(-.11*wet+.08*warm,-.085*wet,-.065*wet-.09*warm);
+    if(kind==4u) tint*=.65;
+    vec3 color=base*(1.0+tint);
+    if(lod) return color;
+    float fade=1.0-smoothstep(22.0,58.0,length(worldPosition));
+    uint edges=surface>>3;
+    bool moss=detailed&&(kind==3u||kind==7u)&&wet>.22;
+    if(fade<=0.0||(edges==0u&&!moss)) return color;
+    uvec2 p=uvec2(floor(fract(tileUv)*16.0));
+    uint h=seed^(p.x*1664525u+p.y*1013904223u);
+    h=(h^(h>>16))*2246822519u;
+    h^=h>>13;
+    if(moss && (h&255u)<uint((wet-.22)*32.0))
+        color=mix(color,color*vec3(.80,1.09,.61),fade);
+    if(edges==0u) return color;
+    uvec4 dist=uvec4(p.x,15u-p.x,p.y,15u-p.y);
+    // Split the outline into two-pixel clusters. Vary the strength inside
+    // each cluster so a long straight seam never becomes a solid stripe.
+    uvec2 group=(p+uvec2((seed>>12)&1u,(seed>>13)&1u))>>1;
+    uint patchHash=seed+group.x*2246822519u+group.y*3266489917u;
+    patchHash=(patchHash^(patchHash>>16))*668265263u;
+    if((patchHash>>30)==0u) return color;
+    uint depth=detailed?1u+((patchHash>>8)%3u):1u;
+    uint neighbor=0u;
+    for(int i=0;i<4;++i) {
+        uint k=(edges>>(3*i))&7u;
+        if(k!=0u&&dist[i]<depth) {
+            depth=dist[i];
+            neighbor=k;
+        }
+    }
+    if(neighbor==0u||(h&7u)==0u) return color;
+    vec3 pigment=neighbor==1u || (neighbor==6u&&p.y>=10u) ? vec3(.16,.275,.075) :
+                 neighbor==2u || neighbor==6u ? vec3(.215,.13,.074) :
+                 neighbor==4u ? vec3(.54,.425,.23) :
+                 neighbor==7u ? vec3(.085,.083,.10) : vec3(.237,.233,.218);
+    float fleck=float((h>>12)&7u)/7.0;
+    float weight=(.34+.49*fleck-.115*float(depth))*fade;
+    if((kind==3u||kind==7u)&&(neighbor==3u||neighbor==7u)) weight*=.52;
+    return mix(color,pigment*(1.0+tint),weight);
 }
 
 void main() {
@@ -143,7 +194,9 @@ void main() {
     int physicalSlot=slotIndex;
     bvec4 terrain=equal(uvec4(slotIndex),environment.terrainTiles);
     bool grass=uint(slotIndex)==environment.materialOrigin.w;
-    bool varyTile=!isLod&&(any(terrain)||grass);
+    uint kind=surface&7u;
+    bool isotropic=kind>=1u&&kind<=4u;
+    bool varyTile=!isLod&&(kind!=0u||any(terrain)||grass);
     uint variation=0u;
     if(slotIndex<sequences.length()&&sequences[slotIndex].parameters.x>0u){
         uvec4 p=sequences[slotIndex].parameters;
@@ -168,12 +221,15 @@ void main() {
     // Mirror only isotropic ground tiles. Differentiate before the per-cell
     // transform to keep greedy quad boundaries out of the mip calculation.
     vec2 flip=vec2(1.0);
-    if(varyTile&&!grass)
+    if(varyTile&&!grass&&(kind==0u||isotropic))
         flip=vec2(1.0)-2.0*vec2((variation>>8)&1u,(variation>>9)&1u);
-    vec2 localPixel=8.0+(fract(tileUv)-0.5)*15.0*flip;
+    bool transposeUv=isotropic&&!isLod&&(variation&1024u)!=0u;
+    vec2 coord=fract(tileUv)-0.5;
+    vec2 localPixel=8.0+(transposeUv?coord.yx:coord)*15.0*flip;
     vec2 uv=(origin+localPixel/16.0)/tiles;
-    vec2 dx=dFdx(tileUv)*flip*(15.0/16.0)/tiles;
-    vec2 dy=dFdy(tileUv)*flip*(15.0/16.0)/tiles;
+    vec2 dx=dFdx(tileUv),dy=dFdy(tileUv);
+    dx=(transposeUv?dx.yx:dx)*flip*(15.0/16.0)/tiles;
+    dy=(transposeUv?dy.yx:dy)*flip*(15.0/16.0)/tiles;
     vec4 texel=textureGrad(blockAtlas,uv,dx,dy);
     float encodedFace=face>=64.0?face-64.0:face;
     bool alwaysCutoutLeaf=encodedFace>=32.0;
@@ -189,6 +245,7 @@ void main() {
     if(materialDetail){
         tangentNormal=textureGrad(normalAtlas,uv,dx,dy).xyz*2.0-1.0;
         tangentNormal.xy*=flip;
+        if(transposeUv) tangentNormal.xy=tangentNormal.yx;
         properties=textureGrad(propertyAtlas,uv,dx,dy);
     }
     texel.a*=lighting.w;
@@ -218,7 +275,9 @@ void main() {
                              detailStrength*environment.materialParams.w);
     // Integer harmonics keep phases continuous at floating-origin wraps.
     vec2 phase=stableXZ*(6.28318530718/4096.0);
-    if(varyTile){
+    if(kind!=0u){
+        texel.rgb=weatheredSurface(texel.rgb,kind,variation,isLod,materialDetail);
+    }else if(varyTile){
         float tint=float((variation>>16)&255u)/255.0-0.5;
         if(grass){
             texel.rgb*=1.0+tint*vec3(0.32,0.22,0.13);

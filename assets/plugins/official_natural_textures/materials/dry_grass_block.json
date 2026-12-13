@@ -2,18 +2,27 @@
   "key": "dry_grass_block",
   "replace": true,
   "sequence": {
-    "variants": 1,
+    "variants": 4,
     "frames": 1,
     "fps_milli": 0,
     "seed": 1719812037,
     "images": [
-      "textures/materials/dry_grass_block-0-images.png"
+      "textures/materials/dry_grass_block-0-images.png",
+      "textures/materials/dry_grass_block-1-images.png",
+      "textures/materials/dry_grass_block-2-images.png",
+      "textures/materials/dry_grass_block-3-images.png"
     ],
     "normals": [
-      "textures/materials/dry_grass_block-0-normals.png"
+      "textures/materials/dry_grass_block-0-normals.png",
+      "textures/materials/dry_grass_block-1-normals.png",
+      "textures/materials/dry_grass_block-2-normals.png",
+      "textures/materials/dry_grass_block-3-normals.png"
     ],
     "properties": [
-      "textures/materials/dry_grass_block-0-properties.png"
+      "textures/materials/dry_grass_block-0-properties.png",
+      "textures/materials/dry_grass_block-1-properties.png",
+      "textures/materials/dry_grass_block-2-properties.png",
+      "textures/materials/dry_grass_block-3-properties.png"
     ]
   }
 }

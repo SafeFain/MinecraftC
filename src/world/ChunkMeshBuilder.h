@@ -18,12 +18,14 @@
 #include "world/BlockLightLogic.h"
 #include "world/ChunkMesh.h"
 #include "world/FluidLogic.h"
+#include "world/SurfaceClimate.h"
 
     template<typename NeighborFunc, typename LightFunc>
     void ChunkMesh::build(int chunkWorldX, int chunkWorldZ,
                const uint16_t* blocks,
                const int columnMaxY[Config::CHUNK_SIZE_X][Config::CHUNK_SIZE_Z],
-               NeighborFunc&& getNeighbor, LightFunc&& getLight)
+               NeighborFunc&& getNeighbor, LightFunc&& getLight,
+               const SurfaceClimate* climate)
     {
         clear();
         std::vector<unsigned int> opaqueIndices;
@@ -68,14 +70,24 @@
             return shouldRenderCubeFace(id, nid) ? id : BlockId::AIR;
         };
 
+        const auto& surfaceTypes = naturalSurfaceTypes();
+        auto surfaceKind = [&](BlockId id, FaceDir face) -> uint8_t {
+            if (id == BlockId::AIR || getBlockProps(id).shape != RenderShape::Cube ||
+                getBlockProps(id).layer != RenderLayer::Opaque || getBlockProps(id).alpha != 1.0f)
+                return 0;
+            const auto tile = getFaceTextureIndex(id, face);
+            return tile < surfaceTypes.size() ? surfaceTypes[tile] : 0;
+        };
         struct MaskCell {
+            uint16_t edges = 0;
+            uint8_t kind = 0;
             uint16_t block = 0;
             uint8_t ao[4] = {3, 3, 3, 3};
             uint8_t sky[4] = {};
             uint8_t light[4] = {};
 
             bool operator==(const MaskCell& other) const {
-                return block == other.block &&
+                return block == other.block && edges == other.edges &&
                        std::equal(std::begin(sky),std::end(sky),std::begin(other.sky)) &&
                        std::equal(std::begin(light),std::end(light),std::begin(other.light)) &&
                        ao[0] == other.ao[0] && ao[1] == other.ao[1] &&
@@ -184,6 +196,28 @@
                         if (visible == BlockId::AIR) continue;
                         MaskCell& cell = mask[u + v * size1];
                         cell.block = static_cast<uint16_t>(visible);
+                        if (climate) {
+                            cell.kind = surfaceKind(visible, face);
+                            if (cell.kind && cell.kind != 5 && face != FaceDir::BOTTOM) {
+                                glm::ivec3 uAxis, vAxis;
+                                faceAxes(face, uAxis, vAxis);
+                                const auto normal = FACE_OFFSETS[static_cast<int>(face)];
+                                const glm::ivec3 origin(chunkWorldX+x,y,chunkWorldZ+z);
+                                int shift = 0;
+                                for (const auto& step : {-uAxis, uAxis, -vAxis, vAxis}) {
+                                    const auto pos = origin + step;
+                                    const auto adjacent = getNeighbor(pos.x,pos.y,pos.z);
+                                    if (adjacent != visible) {
+                                        const uint8_t kind = surfaceKind(adjacent, face);
+                                        const auto outside = pos + normal;
+                                        if (kind && kind != 5 && kind != cell.kind &&
+                                            shouldRenderCubeFace(adjacent, getNeighbor(outside.x,outside.y,outside.z)))
+                                            cell.edges |= static_cast<uint16_t>(kind << shift);
+                                    }
+                                    shift += 3;
+                                }
+                            }
+                        }
                         cell.ao[0] = cornerAO(x, y, z, face, -1, -1);
                         cell.ao[1] = cornerAO(x, y, z, face,  1, -1);
                         cell.ao[2] = cornerAO(x, y, z, face,  1,  1);
@@ -325,6 +359,10 @@
                             default: break;
                         }
 
+                        if (cell.kind) {
+                            for (auto& vertex : vtx)
+                                vertex.alpha = climate->encode(vertex.px,vertex.py,vertex.pz,cell.kind,cell.edges);
+                        }
                         const float width = u1 - u0;
                         const float height = v1 - v0;
                         const bool patternA = face == FaceDir::TOP ||

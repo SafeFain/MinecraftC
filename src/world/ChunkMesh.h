@@ -11,6 +11,8 @@
 #include "Config.h"
 #include "renderer/RenderHandles.h"
 
+struct SurfaceClimate;
+
 struct MeshVertex {
     float px, py, pz;
     float ao, skyLight, blockLight, alpha;
@@ -92,7 +94,8 @@ struct ChunkMesh {
     void build(int chunkWorldX, int chunkWorldZ,
                const uint16_t* blocks,
                const int columnMaxY[Config::CHUNK_SIZE_X][Config::CHUNK_SIZE_Z],
-               NeighborFunc&& getNeighbor, LightFunc&& getLight);
+               NeighborFunc&& getNeighbor, LightFunc&& getLight,
+               const SurfaceClimate* climate = nullptr);
 
     void upload();
     void destroy();

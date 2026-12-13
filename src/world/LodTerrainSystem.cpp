@@ -1438,6 +1438,7 @@ void LodTerrainSystem::enqueueRequests(bool allowRefinements) {
                             ChunkMesh mesh = buildLodTileMesh(
                                 data, 1 << key.level, spanLimit, neighborPointer,
                                 edgePointer, true, !generator->isNether());
+                            applyLodClimate(mesh, *generator, key);
                             // A neighbor callback fault must not leave a newly
                             // written tile from an incomplete sampling request.
                             if(generatedTile)writeTileFile(tilePath(root,key),key,*generator,*generatedTile);
@@ -1788,6 +1789,7 @@ void LodTerrainSystem::releaseGpuMeshes(bool retainCpuGeometry) {
                 }
                 tile->mesh = buildLodTileMesh(tile->data, 1 << key.level,
                     spanLimit, neighborPointer, edgePointer, true,!m_generator||!m_generator->isNether());
+                if (m_generator) applyLodClimate(tile->mesh, *m_generator, key);
             }
             m_cpuBytes += tile->data.memoryBytes() + tile->mesh.uploadBytes();
             if (tile->pendingData && tile->pendingMesh)

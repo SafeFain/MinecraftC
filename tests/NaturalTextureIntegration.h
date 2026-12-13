@@ -38,7 +38,14 @@ inline int run() {
             for(uint16_t id=1;id<static_cast<uint16_t>(ItemId::COUNT);++id)
                 if(Plugins::availableItem(static_cast<ItemId>(id)))require(Plugins::content().itemIconOverrides.count(id),"valid item has no natural icon");
             const auto natural=buildBlockAtlasData(assets);const auto gi=buildVoxelGiMaterials(natural);
-            require(natural.tilesPerSide==normal.tilesPerSide,"matching sequences changed atlas dimensions");
+            require(pack(enabled).manifest.version=="1.1.0","wrong Natural Pixels version");
+            publishBlockAtlas(natural);
+            const auto grass=getAtlasTextureIndex(BlockTexture::GrassTop);
+            const auto& blades=natural.sequences.at(grass);
+            require(blades.variants==4 && blades.slots[0]==grass &&
+                    blades.slots[3]<natural.tilesPerSide*natural.tilesPerSide &&
+                    blades.slots[3]!=blades.slots[0],"grass replacement lost logical or appended slots");
+            require(naturalSurfaceTypes().at(grass)==1,"natural grass classification missing");
             require(natural.texture.pixels!=normal.texture.pixels,"natural atlas equals baseline");
             require(gi[uint16_t(BlockId::STONE)].reflectance[0]!=normalGi[uint16_t(BlockId::STONE)].reflectance[0],"GI retained old texture color");
             require(!natural.texture.mipLevels.empty()&&natural.texture.mipLevels.size()==normal.texture.mipLevels.size()&&
@@ -62,7 +69,9 @@ inline int run() {
             enabled.setEnabled(index,false);require(!Plugins::content().itemIconOverrides.empty(),"toggle applied before restart");enabled.shutdown();
             Plugins::PluginManager restored({assets,data});restored.initialize();
             require(!pack(restored).active&&Plugins::content().itemIconOverrides.empty(),"disabled overlays survived restart");
-            require(buildBlockAtlasData(assets).texture.pixels==normal.texture.pixels,"default atlas not restored");restored.shutdown();
+            const auto disabled=buildBlockAtlasData(assets);
+            publishBlockAtlas(disabled);
+            require(disabled.texture.pixels==normal.texture.pixels&&naturalSurfaceTypes().empty(),"default atlas not restored");restored.shutdown();
             config(true);Plugins::PluginManager safe({assets,data});safe.initialize(true);
             require(!pack(safe).active&&Plugins::content().itemIconOverrides.empty(),"safe mode applied natural textures");safe.shutdown();
         }
@@ -86,6 +95,7 @@ inline int run() {
         write(owner/"mod.json",R"({"id":"z_owner","version":"1.0.0","api":1,"package_format":1})");
         write(owner/"items/gem.json",R"({"key":"z_owner:gem","name":"Owned gem","material":"stone"})");
         write(winner/"mod.json",R"({"id":"z_winner","version":"1.0.0","api":1,"package_format":1,"visual_only":true,"after":["official_natural_textures","z_owner"]})");
+        write(winner/"materials/dirt.json",R"({"key":"dirt","replace":true,"image":"icon.png"})");
         write(winner/"item_icons/plugin.json",R"({"item":"z_owner:gem","image":"icon.png"})");
         const auto ownership=fixture("z_ownership",R"({"item":"minecraftc:stone","image":"icon.png"})");
         write(ownership/"mod.json",R"({"id":"z_ownership","version":"1.0.0","api":1,"package_format":1})");
@@ -99,6 +109,10 @@ inline int run() {
         Plugins::PluginManager rollback({assets,data});rollback.initialize();
         for(const auto& p:rollback.plugins())if(p.manifest.id=="z_failed"||p.manifest.id=="z_gameplay"||p.manifest.id=="z_unknown"||p.manifest.id=="z_ownership"||p.manifest.id.rfind("z_bad_",0)==0)require(!p.active&&!p.status.empty(),"bad visual package loaded");
         require(Plugins::content().materials.at("stone").images.size()>1,"failed package did not roll back material sequence");
+        publishBlockAtlas(buildBlockAtlasData(assets));
+        const auto dirtTile=getAtlasTextureIndex(BlockTexture::Dirt);
+        require(Plugins::content().materials.at("dirt").provider=="z_winner" &&
+                naturalSurfaceTypes().at(dirtTile)==0,"foreign dirt received natural tint");
         const auto stone=uint16_t(Plugins::resolveItem("minecraftc:stone")),dirt=uint16_t(Plugins::resolveItem("minecraftc:dirt"));
         require(Plugins::content().itemIconOverrides.at(stone).generic_string().find("official_natural_textures")!=std::string::npos,"failed icon overlay survived rollback");
         require(std::filesystem::equivalent(Plugins::content().itemIconOverrides.at(dirt),winner/"icon.png"),"later icon package did not win");

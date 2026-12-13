@@ -822,6 +822,10 @@ const char* getBlockTextureAssetName(BlockTexture texture) {
     return index < TEXTURE_ASSET_NAMES.size() ? TEXTURE_ASSET_NAMES[index] : "dirt";
 }
 
+const std::vector<uint8_t>& naturalSurfaceTypes() {
+    return g_textureDefinitions.naturalSurfaces;
+}
+
 uint16_t getFaceTextureIndex(BlockId id, FaceDir face) {
     if (Plugins::pluginBlock(id)) {
         const auto raw = static_cast<uint16_t>(id);

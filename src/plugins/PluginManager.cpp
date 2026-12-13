@@ -363,6 +363,7 @@ int32_t PluginManager::item(MC_PluginContext& ctx,const MC_Item& v,uint16_t& out
 int32_t PluginManager::material(MC_PluginContext& ctx,const MC_Material& v) {
     check(v.size>=sizeof(v)&&m_phase==MC_REGISTER&&!mutableContentState().frozen,"Material registration is closed");MaterialContent m;m.key=required(v.key);m.replace=v.replace!=0;
     const auto& info=m_info.at(ctx.index);
+    m.provider=info.manifest.id;
     check(m.replace||(validKey(m.key)&&m.key.rfind(info.manifest.id+":",0)==0),"Material must use its plugin namespace");
     bool foundation=false;
     for(uint16_t i=0;i<static_cast<uint16_t>(BlockTexture::Count);++i)if(m.key==getBlockTextureAssetName(static_cast<BlockTexture>(i)))foundation=true;

@@ -2,18 +2,27 @@
   "key": "warped_planks",
   "replace": true,
   "sequence": {
-    "variants": 1,
+    "variants": 4,
     "frames": 1,
     "fps_milli": 0,
     "seed": 1093806217,
     "images": [
-      "textures/materials/warped_planks-0-images.png"
+      "textures/materials/warped_planks-0-images.png",
+      "textures/materials/warped_planks-1-images.png",
+      "textures/materials/warped_planks-2-images.png",
+      "textures/materials/warped_planks-3-images.png"
     ],
     "normals": [
-      "textures/materials/warped_planks-0-normals.png"
+      "textures/materials/warped_planks-0-normals.png",
+      "textures/materials/warped_planks-1-normals.png",
+      "textures/materials/warped_planks-2-normals.png",
+      "textures/materials/warped_planks-3-normals.png"
     ],
     "properties": [
-      "textures/materials/warped_planks-0-properties.png"
+      "textures/materials/warped_planks-0-properties.png",
+      "textures/materials/warped_planks-1-properties.png",
+      "textures/materials/warped_planks-2-properties.png",
+      "textures/materials/warped_planks-3-properties.png"
     ]
   }
 }

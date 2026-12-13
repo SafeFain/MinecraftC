@@ -2,18 +2,27 @@
   "key": "podzol_top",
   "replace": true,
   "sequence": {
-    "variants": 1,
+    "variants": 4,
     "frames": 1,
     "fps_milli": 0,
     "seed": 1563329993,
     "images": [
-      "textures/materials/podzol_top-0-images.png"
+      "textures/materials/podzol_top-0-images.png",
+      "textures/materials/podzol_top-1-images.png",
+      "textures/materials/podzol_top-2-images.png",
+      "textures/materials/podzol_top-3-images.png"
     ],
     "normals": [
-      "textures/materials/podzol_top-0-normals.png"
+      "textures/materials/podzol_top-0-normals.png",
+      "textures/materials/podzol_top-1-normals.png",
+      "textures/materials/podzol_top-2-normals.png",
+      "textures/materials/podzol_top-3-normals.png"
     ],
     "properties": [
-      "textures/materials/podzol_top-0-properties.png"
+      "textures/materials/podzol_top-0-properties.png",
+      "textures/materials/podzol_top-1-properties.png",
+      "textures/materials/podzol_top-2-properties.png",
+      "textures/materials/podzol_top-3-properties.png"
     ]
   }
 }

@@ -364,6 +364,35 @@ BlockAtlasData buildBlockAtlasData(const std::filesystem::path& assetRoot) {
         throw std::runtime_error("Generated block atlas must be a square 16px grid");
     }
     BlockAtlasData result;
+    // Resolve the winning provider before publishing this immutable atlas.
+    // Keys, not PNG paths or physical slots, determine eligible surfaces.
+    // Definition fallback can carry a previous atlas. Provider ownership
+    // belongs exclusively to this registry, even when it is empty.
+    definitions.naturalSurfaces.clear();
+    const auto& materials = Plugins::content().materials;
+    for (size_t i = 0; i < definitions.slots.size(); ++i) {
+        const std::string key = getBlockTextureAssetName(static_cast<BlockTexture>(i));
+        const auto it = materials.find(key);
+        if (it == materials.end() || it->second.provider != "official_natural_textures") continue;
+        const auto among = [&](std::initializer_list<const char*> keys) {
+            return std::find(keys.begin(), keys.end(), key) != keys.end();
+        };
+        uint8_t kind = 0;
+        if (among({"grass_top","moss","dry_grass_block","cave_moss"})) kind = 1;
+        else if (among({"dirt","coarse_dirt","rooted_dirt","podzol_top","mud","cracked_mud",
+                        "leaf_litter_soil","leaf_litter_side","clay","peat","silt","laterite","red_clay"})) kind = 2;
+        else if (among({"stone","granite","limestone","wet_limestone","tuff","calcite",
+                        "dripstone_block","andesite","diorite","gneiss","marble"})) kind = 3;
+        else if (among({"sand","gravel","red_sand","black_sand"})) kind = 4;
+        else if (key.ends_with("_log") || key.ends_with("_log_top")) kind = 5;
+        else if (among({"grass_side","dry_grass_side"})) kind = 6;
+        else if (among({"deepslate","basalt","shale"})) kind = 7;
+        if (!kind) continue;
+        const auto tile = definitions.slots[i];
+        if (definitions.naturalSurfaces.size() <= tile)
+            definitions.naturalSurfaces.resize(size_t(tile) + 1);
+        definitions.naturalSurfaces[tile] = kind;
+    }
     result.baseDefinitions = std::make_shared<BlockTextureDefinitions>(std::move(definitions));
     result.tilesPerSide = static_cast<uint32_t>(width) / TILE_SIZE;
     uint32_t requiredSide = 1;

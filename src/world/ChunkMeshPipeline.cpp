@@ -208,7 +208,7 @@ void ChunkMeshPipeline::enqueueMeshBuilds(int maxInFlight) {
                 chunkPtr->m_pendingMesh.build(
                     chunkPtr->worldX(), chunkPtr->worldZ(),
                     snapshot.targetBlocks.data(), snapshot.columnData(),
-                    neighborFunc, lightFunc);
+                    neighborFunc, lightFunc, chunkClimate(*chunkPtr, m_world.generator()));
                 chunkPtr->pendingMeshRevision = revision;
 
                 // Signal completion
@@ -300,7 +300,7 @@ void ChunkMeshPipeline::buildMeshesSync(IChunkMeshDevice* renderer, int maxCount
                     chunk->worldX(), chunk->worldZ(),
                     chunk->rawBlocks(),
                     chunk->getColumnMaxYData(),
-                    neighborFunc, lightFunc
+                    neighborFunc, lightFunc, chunkClimate(*chunk, m_world.generator())
                 );
                 renderer->uploadChunkMesh(mesh);
             }
@@ -330,7 +330,8 @@ void ChunkMeshPipeline::buildAtomicMeshes(IChunkMeshDevice* renderer,const std::
         ChunkMesh prepared;
         prepared.build(target->worldX(),target->worldZ(),snapshot.targetBlocks.data(),snapshot.columnData(),
             [&](int x,int y,int z){return snapshot.block(x,y,z);},
-            [&](int x,int y,int z){return snapshot.sampleLight(x,y,z);});
+            [&](int x,int y,int z){return snapshot.sampleLight(x,y,z);},
+            chunkClimate(*target, m_world.generator()));
         if(target->dataRevision()!=revision){target->markDirty();continue;}
         {
             std::lock_guard lock(target->getMeshMutex());

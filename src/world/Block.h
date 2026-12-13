@@ -553,6 +553,7 @@ bool pointInsideBlockCollision(BlockId id, const glm::vec3& localPosition);
 
 BlockTexture getFaceTexture(BlockId id, FaceDir face);
 uint16_t getAtlasTextureIndex(BlockTexture texture);
+const std::vector<uint8_t>& naturalSurfaceTypes();
 uint16_t getFaceTextureIndex(BlockId id, FaceDir face);
 const char* getBlockTextureAssetName(BlockTexture texture);
 bool loadTextureAssetDefinitions(

@@ -65,35 +65,77 @@ def natural_tile(name, seed, local_seeds=None):
             for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1), (2, 1), (1, 2)):
                 x, y = (cx + dx + offset) % 16, (cy + dy) % 16
                 roles[y * 16 + x] = min(maximum, 5 if dx + dy < 2 else 4 if dx else 3)
-    elif pattern == 'soil':
-        roles=[3]*256
-        for k in range(22):
-            h=noise(local,name,k,7);blob=tg.grow_blob(local,name,(h%16,(h>>8)%16),4+(h>>16)%9,k)
-            for x,y in blob:
-                roles[y*16+x]=4 if (x,(y-1)%16) not in blob else 1 if (x,(y+1)%16) not in blob else 2 if k%3==0 else 3
-    elif pattern == 'turf':
-        roles=tg.generate_grass(local)
-        for k in range(26):
-            h=noise(local,name,k,9);x=h%16;y=(h>>8)%16
-            roles[y*16+x]=4;roles[((y+1)%16)*16+(x+1)%16]=2
-            if h%3==0:roles[((y+2)%16)*16+(x+1)%16]=1
-    elif pattern in ('stone', 'grain', 'weave'):
+    elif pattern in ('soil', 'turf', 'cap'):
+        # Small connected marks follow a quieter field of larger clumps.
+        turf = pattern == 'turf'
+        roles = [max(1, min(4, round(2.85 + .68*f))) for f in facets(local, name)]
+        for k in range(17 if turf else 12):
+            h = noise(local, name, k, 9)
+            x, y = h % 16, (h >> 8) % 16
+            size = 3 + (h >> 16) % (6 if turf else 9)
+            blob = tg.grow_blob(local, name, (x, y), size, k)
+            for xx, yy in blob:
+                rim = (xx, (yy-1)%16) not in blob
+                low = (xx, (yy+1)%16) not in blob
+                roles[yy*16+xx] = (4 if h & 32 else 3) if rim else (1 if low else 2)
+            if turf:
+                roles[y*16+x] = 5 if h & 64 else 4
+                roles[((y+1)%16)*16+(x+1)%16] = 2
+                if name == 'grass_top' and k < 3:
+                    roles[y*16+x] = 6
+                    roles[y*16+(x+1)%16] = 7 if k == 0 else 6
+            elif name == 'dirt' and k < 4:
+                roles[y*16+x] = 6
+                roles[((y+1)%16)*16+x] = 7
+            elif name in ('rooted_dirt', 'leaf_litter_soil', 'cracked_mud') and k%4 == 0:
+                for j in range(5):
+                    roles[((y+j)%16)*16+(x+j//2)%16] = 0 if name == 'cracked_mud' else 5
+        if pattern == 'cap':
+            for x in range(16):
+                h = noise(local, name, x, 12)
+                depth = 5 + min(3, max(0, round(1 + field(local,name,x,5)))) + int(h%5 == 0)
+                for y in range(16):
+                    i = y*16+x
+                    if y < depth:
+                        roles[i] = 4 + min(maximum-4, (roles[i]* (maximum-3))//6)
+                    else:
+                        roles[i] = 1 if y == depth else min(3, roles[i])
+    elif pattern == 'stone':
+        layered = name in ('deepslate', 'basalt', 'blackstone', 'shale')
         for y in range(16):
             for x in range(16):
-                i = y * 16 + x
+                f = field(local,name,x,y)
+                role = 3 + int(f > .65) - int(f < -.48)
+                if layered:
+                    # Displaced bedding planes, with occasional missing segments.
+                    u,v = (y,x) if name == 'basalt' else (x,y)
+                    seam = (v + round(.7*field(local,name,u,2)))%16
+                    if seam in (2,7,10,14) and f < .7: role = 1
+                    elif seam in (3,8,11,15) and f > -.65: role = 4
+                if f > 1 and field(local,name,x,y-1) < .7: role = 5
+                if noise(local,name,x,y)%41 == 0: role = 2 if role > 3 else 4
+                roles[y*16+x] = role
+        for k in range(3):
+            h = noise(local,name,11,k)
+            x,y = h%16,(h>>8)%16
+            for j in range(3+(h>>16)%5):
+                if noise(local,name,j,k)%6:
+                    roles[y*16+x] = 1 if k == 0 else 2
+                    if j%3 == 1: roles[((y-1)%16)*16+x] = 4
+                x = (x+1)%16
+                y = (y+(1 if h&32 else -1)*(noise(local,name,j,k)%3 == 1))%16
+    elif pattern in ('grain', 'weave'):
+        for y in range(16):
+            for x in range(16):
                 f = field(local, name, x, y)
-                role = 3 + (1 if f > .55 else -1 if f < -.65 else 0)
-                if pattern == 'stone':
-                    if any(s in name for s in ('deepslate', 'basalt', 'blackstone')):
-                        role = 2 if y % 4 == 0 else 4 if y % 4 == 1 and f > -.3 else role
-                    if f < -1.1 and noise(local, name, x // 2, y) % 3 == 0: role = 1
-                    if f > .7 and field(local, name, x, (y - 1) % 16) < .7: role = 5
-                elif pattern == 'grain':
-                    role = 3 + (1 if f > .9 else -1 if f < -1 else 0)
-                    if noise(local, name, x, y) % 17 == 0: role = 4 if (x+y) % 2 else 2
+                if pattern == 'grain':
+                    role = 3 + int(f > .85) - int(f < -.95)
+                    h = noise(local,name,x,y)
+                    if h%13 == 0: role = 4 if h&32 else 2
+                    if name == 'gravel' and f < -1.1: role = 1
                 else:
                     role = 2 if (x + y) % 4 == 0 else 4 if (x + y) % 4 == 1 else 3
-                roles[i] = max(0, min(maximum, role))
+                roles[y*16+x] = role
     elif pattern == 'cobble':
         centers = ((2, 2), (9, 1), (14, 5), (5, 7), (10, 11), (1, 13))
         for y in range(16):
@@ -104,30 +146,47 @@ def natural_tile(name, seed, local_seeds=None):
                 roles[y*16+x] = 1 if gap < 5 else 4 if gap < 12 else 2 if y % 5 == 4 else 3
     elif pattern == 'planks':
         for y in range(16):
+            row = ((y+2)%16)//4
+            joint = noise(local,name,row,3)%16
             for x in range(16):
-                row = (y + 2) // 4; joint = (x + 3 + (row % 2) * 4) % 8
-                role = 1 if (y+2) % 4 == 3 or joint == 0 else 4 if (y+2) % 4 == 0 else 3
-                if role == 3 and noise(local, name, x // 3, y) % 4 == 0: role = 2
-                if role == 3 and noise(local, name, x // 4, y) % 7 == 1: role = 4
+                line = (y+2)%4
+                role = 1 if line == 3 or x == joint else 4 if line == 0 else 3
+                if role == 3:
+                    grain = field(local,name,x//2,y)
+                    role += int(grain > .8) - int(grain < -.5)
                 roles[y*16+x] = role
     elif pattern == 'bark':
-        roles=tg.generate_wood_side(name,local)
+        roles = tg.generate_wood_side(name,local)
+        birch = 'birch' in name
         for y in range(16):
             for x in range(16):
-                i=y*16+x
-                if 'birch' not in name and field(local,name,x,y)<-.5:roles[i]=max(0,roles[i]-1)
-        for k in range(12 if 'birch' not in name else 6):
-            h=noise(local,name,k,11);x=h%16;y=(h>>8)%16
-            for step in range(2+(h>>16)%4):
-                xx=(x+step//3)%16;yy=(y+step)%16
-                roles[yy*16+xx]=1 if 'birch' not in name else 0
-                if 'birch' not in name:roles[yy*16+(xx+1)%16]=4
+                if not birch and field(local,name,x,y) < -.65:
+                    roles[y*16+x] = max(1,roles[y*16+x]-1)
+        for k in range(8 if not birch else 6):
+            h = noise(local,name,k,11)
+            x,y = h%16,(h>>8)%16
+            for j in range(2+(h>>16)%(4 if birch else 7)):
+                roles[y*16+x] = 0 if birch else 1
+                if not birch:
+                    roles[y*16+(x+1)%16] = 4
+                    y = (y+1)%16
+                    if j%4 == 2: x = (x+(1 if h&32 else -1))%16
+                else: x = (x+1)%16
+        if not birch and local%3:
+            cx,cy = 3+local%10,4+(local>>8)%8
+            for dy in range(-3,4):
+                for dx in range(-2,3):
+                    d = dx*dx*2+dy*dy
+                    if d <= 9: roles[(cy+dy)*16+cx+dx] = 1 if d < 2 or d >= 7 else 4
     elif pattern == 'rings':
-        cx=7+(noise(local,name,0,3)%3)*.4;cy=7+(noise(local,name,1,3)%3)*.4
+        cx,cy = 6+local%4,6+(local>>8)%4
         for y in range(16):
             for x in range(16):
-                radius=math.hypot(x-cx,(y-cy)*1.1)+.3*field(local,name,x,y)
-                roles[y*16+x] = 1 if x in (0,15) or y in (0,15) else 2 if radius%2.8<.8 else 4 if radius%2.8<1.5 else 3
+                radius = math.hypot(x-cx,(y-cy)*1.12)+.43*field(local,name,x,y)
+                role = 2 if int(radius) in (1,4,6,9) else 4 if int(radius) in (2,5,7) else 3
+                if x in (0,15) or y in (0,15): role = 1
+                if y == cy+(x-cx)//3 and x > cx+3: role = 1
+                roles[y*16+x] = role
     elif pattern == 'functional':
         root=name
         for suffix in ('_top','_side','_bottom'):
@@ -162,13 +221,13 @@ def natural_tile(name, seed, local_seeds=None):
                     if 3<=x<=12 and 3<=y<=12:r=4 if x%2 else 1
                 roles[y*16+x]=min(maximum,int(r))
     elif pattern == 'leaves':
-        # Preserve clustered alpha holes, draw dense overlapping 3px leaves.
         for y in range(16):
             for x in range(16):
                 i = y*16+x
                 if base[i][3]:
-                    tip = (x + 2 * (y // 3)) % 4
-                    roles[i] = min(maximum, 5 if y % 3 == 0 and tip < 2 else 2 if tip == 3 else 4 if tip == 0 else 3)
+                    f = field(local,name,x,y)
+                    tip = field(local,name,x-1,y-1) < f-.45
+                    roles[i] = min(maximum,max(1,round(3+f*.9)+int(tip)))
     elif pattern == 'fluid':
         for y in range(16):
             for x in range(16):
@@ -188,6 +247,10 @@ def natural_tile(name, seed, local_seeds=None):
                 elif r == 3 and y % 4 == 1 and noise(local,name,x//3,y)%3 == 0: roles[i] = 4
     pixels=[palette[max(0, min(maximum, r))] if base[i][3] else palette[0]
             for i, r in enumerate(roles)]
+    if pattern == 'planks':
+        pixels = tg.center_periodic_tile(pixels, ('x',))
+    elif pattern == 'stone':
+        pixels = tg.center_periodic_tile(pixels)
     if name.startswith('polished_') or name=='smooth_sandstone':
         pixels=tg.center_periodic_tile(pixels)
     return pixels
@@ -282,7 +345,15 @@ def generate(package, review):
         paths={kind:[] for kind in ('images','normals','properties')}
         for variant in range(variants):
             for frame in range(frames):
-                result=recipes.generate_material(tg,name,seed,variant=variant,frame=frame)
+                # Rebuild the actual structure for each natural variant. Keep the
+                # shared recipe modulation for animated and masked materials.
+                if AUTHORING['patterns'][name] in ('cap','soil','stone','turf','grain','bark','rings','planks'):
+                    local = tg.resolve_seed(seed,name,None)
+                    if variant:
+                        local = tg.mix64(local ^ tg.name_hash('natural/structure/'+str(variant)))
+                    result = recipes.generate_material(tg,name,seed,{name:local},frame=frame)
+                else:
+                    result = recipes.generate_material(tg,name,seed,variant=variant,frame=frame)
                 if variant==0 and frame==0:tiles[name]=result['pixels']
                 profile=AUTHORING['profiles'][name]
                 normal,properties,_=recipes.material_maps(tg,name,result,profile)

@@ -11,6 +11,7 @@
 #include "Config.h"
 #include "world/Block.h"
 #include "world/ChunkMesh.h"
+#include "world/SurfaceClimate.h"
 #include "world/RegionGenerationData.h"
 
 enum class ChunkLifecycleState : uint8_t {
@@ -209,6 +210,8 @@ public:
     // Atomic flags for async mesh building
     std::atomic<bool> meshReady{false};      // worker finished building pending mesh
     std::atomic<bool> meshInProgress{false}; // worker is currently building
+    std::once_flag climateReady;
+    SurfaceClimate surfaceClimate;
     ChunkMesh m_pendingMesh;                 // built by worker thread
     std::atomic<uint64_t> pendingMeshRevision{0};
 

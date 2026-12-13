@@ -2,18 +2,27 @@
   "key": "netherrack",
   "replace": true,
   "sequence": {
-    "variants": 1,
+    "variants": 4,
     "frames": 1,
     "fps_milli": 0,
     "seed": 118413017,
     "images": [
-      "textures/materials/netherrack-0-images.png"
+      "textures/materials/netherrack-0-images.png",
+      "textures/materials/netherrack-1-images.png",
+      "textures/materials/netherrack-2-images.png",
+      "textures/materials/netherrack-3-images.png"
     ],
     "normals": [
-      "textures/materials/netherrack-0-normals.png"
+      "textures/materials/netherrack-0-normals.png",
+      "textures/materials/netherrack-1-normals.png",
+      "textures/materials/netherrack-2-normals.png",
+      "textures/materials/netherrack-3-normals.png"
     ],
     "properties": [
-      "textures/materials/netherrack-0-properties.png"
+      "textures/materials/netherrack-0-properties.png",
+      "textures/materials/netherrack-1-properties.png",
+      "textures/materials/netherrack-2-properties.png",
+      "textures/materials/netherrack-3-properties.png"
     ]
   }
 }

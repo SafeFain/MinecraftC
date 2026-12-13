@@ -31,7 +31,15 @@ class NaturalPixelsTests(unittest.TestCase):
             definition=json.loads((PACK/f'materials/{name}.json').read_text())
             self.assertEqual(definition['key'],name);self.assertTrue(definition['replace'])
             sequence=definition['sequence'];base=default_recipes['materials'][name]
-            self.assertEqual(sequence['variants'],base.get('variants',1))
+            pattern=author['patterns'][name]
+            expanded=pattern in ('cap','soil','turf','stone','bark','rings','planks') and name!='bedrock'
+            self.assertEqual(sequence['variants'],4 if expanded else base.get('variants',1))
+            if expanded:
+                samples=[tg.read_generated_png(PACK/p)[2] for p in sequence['images']]
+                for i,first in enumerate(samples):
+                    for second in samples[:i]:
+                        self.assertGreater(sum(a!=b for a,b in zip(first,second)),24,name)
+            self.assertEqual(sequence['fps_milli'],round(base.get('animation',{}).get('fps',0)*1000))
             self.assertEqual(sequence['frames'],base.get('animation',{}).get('frames',1))
             count=sequence['variants']*sequence['frames']
             for kind in ('images','normals','properties'):
@@ -51,6 +59,7 @@ class NaturalPixelsTests(unittest.TestCase):
         manifest=content_package.manifest(PACK)
         self.assertTrue(manifest['visual_only']);self.assertTrue(manifest['enabled_by_default'])
         self.assertEqual(manifest['name'],'Natural Pixels')
+        self.assertEqual(manifest['version'],'1.1.0')
         self.assertEqual(manifest['after'],['official_heaven'])
         self.assertNotIn('native',manifest)
         self.assertFalse(any(p.name.startswith('.') for p in PACK.rglob('*')),

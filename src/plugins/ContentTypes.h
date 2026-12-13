@@ -51,7 +51,7 @@ struct ItemContent {
 struct MaterialContent {
     uint32_t variants=1,frames=1,fpsMilli=0,seed=0;
     std::vector<std::filesystem::path> images,normals,propertyFrames;
-    std::string key;
+    std::string key, provider;
     std::filesystem::path image, normal, properties;
     glm::vec4 color{1.0f};
     bool replace=false;
