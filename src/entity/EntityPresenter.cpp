@@ -105,9 +105,7 @@ void EntityPresenter::render(IGameRenderer& renderer,
                             entity.villager.profession), .85f, .72f), .5f) :
                     glm::vec3(1)),
                 light, entity.sleeping,
-                (entity.type == EntityType::Villager ||
-                 entity.type == EntityType::ZombieVillager) &&
-                    !entity.villager.adult() ? .5f : 1.0f);
+                EntityManager::visualScale(entity));
             continue;
         }
         const float facingLength = std::hypot(entity.facing.x, entity.facing.z);
@@ -125,7 +123,7 @@ void EntityPresenter::render(IGameRenderer& renderer,
             dead.facing, dead.behaviorSeed, renderOrigin,
             glm::vec3(0.0f), renderer.modelRenderer(),
             glm::vec3(1.0f),
-            world.sampleLight(dead.position + glm::dvec3(0.0, 0.8, 0.0)));
+            world.sampleLight(dead.position + glm::dvec3(0.0, 0.8 * dead.scale, 0.0)), false, dead.scale);
     }
     m_modelRegistry.endFrame();
     std::vector<uint64_t> liveModels;
@@ -170,6 +168,13 @@ EntityAttackTiming EntityPresenter::attackTiming(EntityType type) const {
         break;
     }
     return timing;
+}
+
+void EntityPresenter::updateVisual(const Entity& entity,float dt) {
+    m_modelRegistry.updateVisual(entity,dt);
+}
+void EntityPresenter::seekAction(EntityType type,uint64_t id,std::string_view action,float elapsed) {
+    m_modelRegistry.seekAction(type,id,std::string(action),elapsed);
 }
 
 void EntityPresenter::setLocomotion(EntityType type, uint64_t id, float speed) {

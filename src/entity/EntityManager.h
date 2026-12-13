@@ -46,6 +46,8 @@ struct EntityAiStats {
 struct Entity {
     uint64_t id = 0;
     ExperienceOrbState experienceOrb;
+    EntityVisualState visual;
+    float lookCooldown=-1;
     EntityType type = EntityType::Item;
     glm::dvec3 position{0.0};
     glm::vec3 velocity{0.0f};
@@ -99,6 +101,7 @@ struct DeadEntityRender {
     glm::vec3 facing{0.0f, 0.0f, -1.0f};
     uint32_t behaviorSeed = 0;
     float elapsed = 0.0f;
+    float scale = 1;
 };
 
 struct EntityPlayerView {
@@ -167,9 +170,11 @@ public:
     void setPresentation(IEntityPresentation* presentation) {
         m_presentation = presentation;
     }
+    static float visualScale(const Entity& entity) {
+        return entityVisualScale(entity.type,entity.nether.magmaSize,!entity.villager.adult());
+    }
     static glm::vec3 entitySize(const Entity& entity) {
-        return renderSize(entity.type)*(jumpingCube(entity.type) ? static_cast<float>(1u<<entity.nether.magmaSize) : 1.f)*((entity.type==EntityType::Villager ||
-            entity.type==EntityType::ZombieVillager) && !entity.villager.adult() ? .5f : 1.0f);
+        return renderSize(entity.type)*visualScale(entity);
     }
     const std::vector<Entity>& entities() const { return m_entities; }
     const std::vector<DeadEntityRender>& deadEntityRenders() const {
@@ -183,7 +188,7 @@ public:
                                    const glm::vec3& direction,
                                    float reach) const;
     TradeResult tradeWith(uint64_t entityId, uint8_t offerIndex,
-                          InventoryModel& inventory);
+                          InventoryModel& inventory, const Player* customer=nullptr);
     const Entity* entityById(uint64_t entityId) const;
     bool isLogicalVillageMember(uint64_t entityId) const;
     size_t logicalVillageCount() const { return m_logicalVillages.size(); }

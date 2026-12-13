@@ -22,8 +22,12 @@ void EntityManager::applyReplicaSnapshots(const std::vector<EntitySnapshot>& sna
         entity.health = snapshot.health; entity.ageSeconds = snapshot.age;
         if (presentation().hasVisual(entity.type)) {
             if (snapshot.hurt > 0 && entity.hurtFlashSeconds <= 0) presentation().play(entity.type, entity.id, "hurt");
-            if (snapshot.attacking && !entity.attackPending) presentation().play(entity.type, entity.id, "attack");
+            if (snapshot.visual.action && (!retained || snapshot.visual.actionSequence!=entity.visual.actionSequence))
+                presentation().seekAction(entity.type,entity.id,"attack",snapshot.visual.actionTime);
+            else if (!snapshot.visual.action && snapshot.attacking && !entity.attackPending)
+                presentation().play(entity.type,entity.id,"attack");
         }
+        entity.visual=snapshot.visual;
         entity.hurtFlashSeconds = snapshot.hurt; entity.burningSeconds = snapshot.burning;
         entity.item = snapshot.item; entity.behaviorSeed = snapshot.seed;
         entity.inGround = snapshot.inGround; entity.playerOwned = snapshot.playerOwned; entity.sleeping = snapshot.sleeping;
@@ -39,8 +43,8 @@ void EntityManager::applyReplicaSnapshots(const std::vector<EntitySnapshot>& sna
     m_deadEntityRenders.clear();
     for (const auto& death : deaths) {
         if (!presentation().hasVisual(death.type)) continue;
-        m_deadEntityRenders.push_back({death.id, death.type, death.position, death.velocity, death.facing, death.seed, death.elapsed});
-        if (!previousDeaths.count(death.id)) presentation().play(death.type, death.id, "death");
+        m_deadEntityRenders.push_back({death.id, death.type, death.position, death.velocity, death.facing, death.seed, death.elapsed, death.scale});
+        if (!previousDeaths.count(death.id)) presentation().seekAction(death.type, death.id, "death", death.elapsed);
     }
 }
 void EntityManager::advanceReplicaPresentation(float dt) {
@@ -56,6 +60,7 @@ void EntityManager::advanceReplicaPresentation(float dt) {
         if (presentation().hasVisual(entity.type)) {
             presentation().setLocomotion(entity.type, entity.id, std::hypot(entity.locomotionVelocity.x, entity.locomotionVelocity.z));
             presentation().advance(entity.type, entity.id, dt);
+            presentation().updateVisual(entity,dt);
         }
     }
     for (auto& dead : m_deadEntityRenders) {

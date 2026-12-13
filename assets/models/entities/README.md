@@ -1,7 +1,7 @@
 # MinecraftC entity models
 
-These eleven GLBs are original MinecraftC assets generated deterministically by
-`tools/generate_entity_models.py` version 5 with seed `0x4D43474C`. Embedded
+The 23 native mob GLBs are original MinecraftC assets generated deterministically by
+`tools/generate_entity_models.py` and `tools/generate_nether_models.py` using motion revision 6 with seed `0x4D43474C`. Embedded
 skins use texture generator version 5 and the `bright-comfortable` style. The
 original ten models are licensed under CC0-1.0. The later `iron_golem` asset
 family is recorded under the repository GPL-3.0-only license in
@@ -30,6 +30,7 @@ Regenerate and verify with:
 
 ```bash
 python3 tools/generate_entity_models.py --output assets/models/entities
+python3 tools/generate_nether_models.py --output assets/models/entities
 python3 tests/test_entity_models.py
 ```
 

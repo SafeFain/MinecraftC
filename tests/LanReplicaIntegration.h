@@ -30,13 +30,29 @@ inline int run(const std::filesystem::path& assets) {
     appearance.health = 20; appearance.position = {-16.5, 64, 2};
     appearance.villager.profession = VillagerProfession::Fletcher; appearance.villager.level = 3;
     appearance.villager.reputation = -7; appearance.villager.uses[0] = 4; appearance.villager.demand[0] = 2;
+    appearance.visual={-3.1415926f,1.5707963f,true,true,65535,.321f,true};
     sample.entities.push_back(appearance); sample.deaths.push_back({20, EntityType::Cow, {0, 1, 0}, {}, {0, 0, 1}, 7, .4f});
+    sample.deaths.front().type=EntityType::Slime;
+    sample.deaths.front().scale=4;
     const auto bytes = Lan::encodeEntityBatch(sample);
     const auto decoded = Lan::decodeEntityBatch(bytes);
     require(decoded.entities.front().villager.reputation == -7 && decoded.entities.front().position.x == -16.5 && decoded.deaths.size() == 1,
             "entity codec preserves appearance, quote and death data");
     require(decoded.entities.front().item==appearance.item,"Entity wire codec preserves nonempty item field order");
     auto rejected = [](auto operation) { try { operation(); } catch (const Lan::ProtocolError&) { return true; } return false; };
+    const auto& visual=decoded.entities.front().visual;
+    require(visual.looking && visual.grounded && visual.action && visual.actionSequence==65535 &&
+            std::abs(visual.yaw-appearance.visual.yaw)<.0001f && std::abs(visual.pitch-appearance.visual.pitch)<.0001f &&
+            visual.actionTime==.321f && decoded.deaths.front().scale==4,"LAN pose and death scale");
+    auto badPose=sample;
+    badPose.entities.front().visual.pitch=4;
+    require(rejected([&]{ Lan::encodeEntityBatch(badPose); }),"invalid pitch rejected");
+    auto oldSchema=bytes;
+    oldSchema[0]=1;
+    require(rejected([&]{ Lan::decodeEntityBatch(oldSchema); }),"legacy entity schema rejected");
+    auto badScale=sample;
+    badScale.deaths.front().scale=3;
+    require(rejected([&]{ Lan::encodeEntityBatch(badScale); }),"invalid death scale rejected");
     auto duplicate = sample; duplicate.deaths.front().id = appearance.id;
     require(rejected([&] { Lan::encodeEntityBatch(duplicate); }), "entity live/death IDs cannot collide");
     auto invalid = sample; invalid.entities.front().velocity.x = std::numeric_limits<float>::infinity();

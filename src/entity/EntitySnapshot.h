@@ -23,6 +23,7 @@ struct EntitySnapshot {
     std::vector<ActiveStatusEffect> effects;
     uint64_t riderId=UINT64_MAX;
     ExperienceOrbState experienceOrb;
+    EntityVisualState visual;
 };
 struct EntityDeathSnapshot {
     uint64_t id = 0;
@@ -31,4 +32,5 @@ struct EntityDeathSnapshot {
     glm::vec3 velocity{0}, facing{0, 0, -1};
     uint32_t seed = 0;
     float elapsed = 0;
+    float scale = 1;
 };

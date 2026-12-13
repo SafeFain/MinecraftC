@@ -13,6 +13,7 @@ enum class EntityType : uint16_t;
 // Simulation owns attack wind-up, the one impact event and combat resolution.
 // The presenter may supply the matching animation timing and consume action
 // intents; drawing and asset lifetimes belong to the implementing presenter.
+struct Entity;
 class IEntityPresentation {
 public:
     virtual ~IEntityPresentation() = default;
@@ -26,6 +27,8 @@ public:
     // and falls back to its canonical table, so this may return defaults when
     // models or action graphs are unavailable.
     virtual EntityAttackTiming attackTiming(EntityType) const = 0;
+    virtual void updateVisual(const Entity&, float) {}
+    virtual void seekAction(EntityType, uint64_t, std::string_view, float) {}
     virtual void setLocomotion(EntityType, uint64_t, float) {}
     virtual void advance(EntityType, uint64_t, float) {}
 };

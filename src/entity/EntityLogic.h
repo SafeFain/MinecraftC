@@ -20,6 +20,20 @@ enum class EntityType : uint16_t {
 };
 static_assert(static_cast<uint16_t>(EntityType::IronGolem)==13 && static_cast<uint16_t>(EntityType::Ghast)==14 && static_cast<uint16_t>(EntityType::EnderPearl)==28,"Append-only entity identities");
 inline bool jumpingCube(EntityType type) {return type==EntityType::MagmaCube || type==EntityType::Slime;}
+inline float entityVisualScale(EntityType type, uint8_t level, bool juvenile) {
+    if (jumpingCube(type)) return float(1u << std::min<unsigned>(level, 2));
+    return juvenile && (type==EntityType::Villager || type==EntityType::ZombieVillager) ? .5f : 1.f;
+}
+
+struct EntityVisualState {
+    float yaw=0, pitch=0;
+    bool looking=false, grounded=false;
+    uint16_t actionSequence=0;
+    float actionTime=0;
+    bool action=false;
+    void trigger() { ++actionSequence; actionTime=0; action=true; }
+};
+
 inline bool nativeNetherMob(EntityType type) {return type>=EntityType::Ghast && type<=EntityType::Enderman;}
 inline bool nativeProjectile(EntityType type) {return type>=EntityType::GhastFireball && type<=EntityType::EnderPearl;}
 inline bool nativeFireImmune(EntityType type) {

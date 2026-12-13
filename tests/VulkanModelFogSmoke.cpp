@@ -2,6 +2,8 @@
 #include "plugins/official_heaven/HeavenEnvironment.h"
 #include "core/Window.h"
 #include "model/ModelRenderer.h"
+#include "entity/EntityModelRegistry.h"
+#include "entity/EntityManager.h"
 #include "renderer/backend/vulkan/VulkanDiagnostics.h"
 #include "renderer/backend/vulkan/VulkanRenderer.h"
 
@@ -131,6 +133,73 @@ glm::vec3 capture(VulkanRenderer& renderer, model::ModelHandle model,
 
 #include "VulkanModelBatchCases.h"
 
+// Capture each native rig at rest, in motion and during a reaction using
+// the gameplay pose and submission paths. Optional raw RGBA is row-major.
+void nativeMobReadback(VulkanRenderer& renderer,const std::filesystem::path& root,const char* prefix) {
+    EntityModelRegistry registry;
+    registry.loadAll(root);
+    registry.uploadAll(renderer.modelRenderer());
+    constexpr int columns=6;
+    constexpr int rows=12;
+    std::vector<uint8_t> gallery(width*height*columns*rows*4);
+    int index=0;
+    for (int value=int(EntityType::Cow);value<=int(EntityType::Slime);++value) {
+        const auto type=EntityType(value);
+        if (type==EntityType::Arrow || type==EntityType::PrimedTnt ||
+            type==EntityType::ExperienceOrb || nativeProjectile(type)) continue;
+        const auto& def=registry.definition(type);
+        if (def.usesPlaceholder || !def.graph->findAction("idle_variant"))
+            throw std::runtime_error("missing native pose graph: "+def.filename.string());
+        Entity e;
+        e.id=uint64_t(value);
+        e.type=type;
+        e.behaviorSeed=unsigned(value);
+        e.visual.grounded=true;
+        const auto extent=def.asset->boundsMax-def.asset->boundsMin;
+        const float radius=std::max({extent.x,extent.y,extent.z});
+        const glm::vec3 center(0,extent.y*.5f,0);
+        const auto eye=center+radius*glm::vec3(.82f,.4f,-1.92f);
+        const auto vp=glm::perspective(glm::radians(46.f),1.f,.02f,64.f)*
+            glm::lookAt(eye,center,glm::vec3(0,1,0));
+        for (int frame=0;frame<3;++frame) {
+            if (frame==1) {
+                e.visual.looking=true;
+                e.visual.yaw=-.38f;
+                e.locomotionVelocity.z=-1;
+                if (jumpingCube(type)) { e.velocity.y=4; e.visual.grounded=false; }
+            }
+            if (frame==2) registry.playAction(type,e.id,"hurt");
+            for (int n=0;n<12;++n) {
+                e.ageSeconds+=1.f/60;
+                registry.advance(type,e.id,1.f/60);
+                registry.updateVisual(e,1.f/60);
+            }
+            renderer.beginFrame();
+            renderer.setEnvironment(RenderEnvironment{},eye);
+            renderer.setViewProjection(vp);
+            registry.queue(type,e.id,e.position,e.facing,e.behaviorSeed,glm::dvec3(0),eye,
+                           renderer.modelRenderer(),glm::vec3(1),{1,0});
+            renderer.flushModels(vp);
+            VulkanDiagnostics::requestCapture(renderer);
+            renderer.endFrame();
+            const auto pixels=VulkanDiagnostics::readCapture(renderer);
+            if (pixels.size()!=width*height*4) throw std::runtime_error("missing native model capture");
+            if (std::equal(pixels.begin(),pixels.end()-4,pixels.begin()+4))
+                throw std::runtime_error("blank native model capture: "+def.filename.string());
+            const int tile=index+frame*24;
+            for (int y=0;y<height;++y)
+                std::copy_n(pixels.begin()+y*width*4,width*4,
+                    gallery.begin()+((tile/columns*height+y)*columns+tile%columns)*width*4);
+        }
+        ++index;
+    }
+    if (index!=23) throw std::runtime_error("native model count");
+    if (prefix) {
+        std::ofstream output(std::string(prefix)+".mobs.rgba",std::ios::binary);
+        output.write(reinterpret_cast<const char*>(gallery.data()),std::streamsize(gallery.size()));
+    }
+}
+
 int main(int argc, char** argv) try {
     if (argc != 2 && argc != 3) return 2;
     try {
@@ -182,6 +251,7 @@ int main(int argc, char** argv) try {
             } else if(glm::any(glm::lessThan(color,glm::vec3(60))))
                 throw std::runtime_error("white texture UV sampled wrong texel");
         }
+        nativeMobReadback(renderer,std::filesystem::absolute(argv[1]),argc==3?argv[2]:nullptr);
         droppedLightReadback(renderer);
         modelBatchCases(renderer,argc==3?argv[2]:nullptr);
         std::cout << "PASS Vulkan model fog: both dimensions, opaque/mask/blend, "

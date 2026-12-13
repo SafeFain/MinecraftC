@@ -1,5 +1,12 @@
 {
   "actions": {
+    "airborne": {
+      "clip": "airborne",
+      "fade_in": 0.12,
+      "fade_out": 0.05,
+      "layer": "base",
+      "loop": true
+    },
     "attack": {
       "clip": "attack",
       "duration": 0.75,
@@ -38,6 +45,34 @@
       "layer": "base",
       "loop": true
     },
+    "idle_variant": {
+      "clip": "idle_variant",
+      "fade_in": 0.12,
+      "fade_out": 0.05,
+      "layer": "base",
+      "loop": true
+    },
+    "jump": {
+      "clip": "jump",
+      "fade_in": 0.035,
+      "fade_out": 0.05,
+      "layer": "base",
+      "loop": true
+    },
+    "land": {
+      "clip": "land",
+      "fade_in": 0.035,
+      "fade_out": 0.05,
+      "layer": "base",
+      "loop": false
+    },
+    "sleep": {
+      "clip": "sleep",
+      "fade_in": 0.12,
+      "fade_out": 0.05,
+      "layer": "base",
+      "loop": true
+    },
     "walk": {
       "clip": "walk",
       "fade_in": 0.15,
@@ -47,10 +82,15 @@
     }
   },
   "bindings": {
+    "airborne": "airborne",
     "attack": "attack",
     "death": "death",
     "hurt": "hurt",
     "idle": "idle",
+    "idle_variant": "idle_variant",
+    "jump": "jump",
+    "land": "land",
+    "sleep": "sleep",
     "walk": "walk"
   },
   "layers": [

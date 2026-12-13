@@ -1,5 +1,6 @@
 #include "TestSupport.h"
 #include "entity/EntityModelRegistry.h"
+#include "entity/EntityManager.h"
 #include "plugins/ContentMutation.h"
 #include "plugins/ContentQueries.h"
 
@@ -14,6 +15,48 @@ void require(bool value, const char* message) {
 }
 
 int main() try {
+    for (auto type:{EntityType::Slime,EntityType::MagmaCube})
+        for (uint8_t size=0;size<3;++size)
+            require(entityVisualScale(type,size,false)==float(1u<<size),"jumping cube visual size");
+    require(entityVisualScale(EntityType::Villager,2,true)==.5f &&
+            entityVisualScale(EntityType::ZombieVillager,2,true)==.5f &&
+            entityVisualScale(EntityType::Cow,2,true)==1.f,"juvenile scale limited to villagers");
+    Entity mob;
+    mob.type=EntityType::Slime;
+    mob.visual.grounded=true;
+    mob.nether.attackTicks=2;
+    EntityMotionState motion;
+    const auto step=[&] {return std::string_view(EntityPoseController::update(mob,.016f,motion,{}));};
+    require(step()=="crouch","pre-jump compression");
+    mob.visual.grounded=false; mob.velocity.y=4;
+    require(step()=="jump","rising");
+    mob.velocity.y=-2;
+    require(step()=="airborne","falling");
+    mob.visual.grounded=true;
+    require(step()=="land","landing edge");
+    mob.type=EntityType::Blaze;
+    require(step()=="hover","stationary flight");
+    mob.locomotionVelocity={0,2,0};
+    require(step()=="fly","vertical flight");
+    mob.type=EntityType::Villager;
+    mob.sleeping=true;
+    require(step()=="sleep","sleep overrides movement");
+    mob.sleeping=false;
+    mob.visual.looking=true; mob.visual.yaw=3; mob.visual.pitch=1.5f;
+    mob.locomotionVelocity={0,0,-1};
+    EntityMotionState slow,fast;
+    for (int i=0;i<30;++i) EntityPoseController::update(mob,1.f/30,slow,{});
+    for (int i=0;i<120;++i) EntityPoseController::update(mob,1.f/120,fast,{});
+    require(std::abs(slow.headYaw-fast.headYaw)<.0001f && fast.headYaw<=glm::radians(65.f) &&
+            fast.pitch<=glm::radians(35.f),"time-based constrained aim");
+    fast.yaw=3.13f;
+    mob.locomotionVelocity={.01f,0,1};
+    EntityPoseController::update(mob,.016f,fast,{});
+    require(fast.yaw<-3.f,"shortest arc across pi");
+    mob.position.x=20;
+    mob.locomotionVelocity={0,0,-1};
+    EntityPoseController::update(mob,.016f,fast,{});
+    require(std::abs(fast.yaw)<.001f,"teleport clears turning history");
     std::map<std::string, int> loads;
     EntityModelRegistry registry([&](const std::filesystem::path& path) {
         ++loads[path.filename().string()];

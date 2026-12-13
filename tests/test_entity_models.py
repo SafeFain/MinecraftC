@@ -96,6 +96,25 @@ def main():
         "each entity model needs a matching action graph"
     native_files=[p for p in files if p.stem in native]
     files=[p for p in files if p.stem in NAMES]
+    mobs = files + [p for p in native_files if p.stem not in
+                    {"ghast_fireball","blaze_fireball","thrown_potion","ender_pearl"}]
+    assert len(mobs)==23
+    for path in mobs:
+        doc,binary=document(path)
+        assert "generator v6 " in doc["asset"]["generator"]
+        clips={a["name"]:a for a in doc["animations"]}
+        graph=json.loads(path.with_suffix(".anim.json").read_text())
+        required={"idle","walk","idle_variant","sleep","hurt","death"}
+        required.update({"hover","fly"} if path.stem in {"ghast","blaze"} else {"jump","airborne","land"})
+        if path.stem in {"slime","magma_cube"}:
+            required.add("crouch")
+        assert required <= clips.keys() and required <= graph["bindings"].keys(), path.name
+        assert all(a["clip"] in clips for a in graph["actions"].values())
+        nodes=doc["nodes"]
+        head=next(n for n in nodes if n["name"]=="head")
+        for index,n in enumerate(nodes):
+            if n["name"].startswith(("tusk_","ear_","snout")):
+                assert index in head["children"]
     for path in native_files:
         doc,binary=document(path)
         assert {a["name"] for a in doc["animations"]}>={"idle","walk","hurt","death","attack"}

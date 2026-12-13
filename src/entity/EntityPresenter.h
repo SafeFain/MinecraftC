@@ -29,6 +29,8 @@ public:
     void clearInstances() override;
     bool play(EntityType type, uint64_t id, std::string_view action) override;
     EntityAttackTiming attackTiming(EntityType type) const override;
+    void updateVisual(const Entity&,float) override;
+    void seekAction(EntityType,uint64_t,std::string_view,float) override;
     void setLocomotion(EntityType type, uint64_t id, float speed) override;
     void advance(EntityType type, uint64_t id, float dt) override;
 

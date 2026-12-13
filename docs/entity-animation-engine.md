@@ -18,21 +18,27 @@ and a general layered animation mixer.
 
 ## Assets and combat
 
-Generator version 5 emits eleven deterministic mob GLBs and adjacent version-1
-action graphs. Walk cycles use closed three-key loops and species-specific
-phases: diagonal quadrupeds, opposite biped limbs, chicken legs/wings, and four
-alternating spider leg groups.
+Revision 6 generates 23 native mob rigs. The player and four projectiles
+retain their earlier generation path. Graph schema 1 still supports older plugin
+assets. New native loops vary in speed and phase by behavior seed. Timed actions
+keep their original simulation clocks. Movement selects ground, rising, falling,
+landing or flight poses. Sleep and death suppress gaze. The pose controller
+updates once per simulation step, then rendering applies the local head rotation
+before composing joint globals. Attached ears, snouts and tusks inherit it.
 
-Zombie and spider impacts occur at 0.30 seconds, skeleton arrows release at
-0.45 seconds, and blastlings explode at 1.00 second. Range and line of sight
-are checked again at the event; skeleton aim is refreshed at release. Mixer and
-pending-action state remain transient and add no fields to the current save
-format (v21).
+## Multiplayer
+
+LAN v11 requires matching peers. Entity batch schema 2 carries look angles
+in units of 0.0001 radians, grounded and gaze flags, and an action sequence
+with elapsed milliseconds. A new sequence starts the current action at its
+reported time without replaying earlier events. Older ticks are ignored. Ordered
+updates can share a tick in the same epoch and dimension. Live scale uses age and cube level.
+Death snapshots retain scale independently, including for late arrivals.
+All pose interpolation is transient. Save v25 and profile v7 are unchanged.
 
 ## Validation
 
-Current regression coverage includes the full CTest suite, deterministic asset
-regeneration, installed asset enumeration, whitespace checking, and xvfb Vulkan
-startup. Manual in-world review of all ten animations remains an unperformed
-visual check. Historical test totals are retained in the corresponding task and
-merge records rather than frozen into this current design document.
+The model contract regenerates GLBs and graph bindings, including the separate
+transparent slime shell. Registry and mixer tests exercise movement transitions,
+turn limits, playback seeking and fallback. LAN integration covers snapshot
+bounds and schema rejection. See [model benchmarks](gltf-entity-model-engine.md#performance-validation).

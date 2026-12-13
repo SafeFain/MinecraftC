@@ -137,7 +137,7 @@ void GameSession::executeTrade(uint64_t entityId, uint8_t offerIndex,
         action.inventory.argument = offerIndex;
         action.inventory.containerRevision = villagerQuoteRevision(entity->villager);
         queueReplicaAction(std::move(action));
-    } else (void)entities().tradeWith(entityId, offerIndex, inventory);
+    } else (void)entities().tradeWith(entityId, offerIndex, inventory, &player);
 }
 void GameSession::giveCreativeItem(ItemId item, int hotbarSlot, EnchantmentId enchantment) {
     if (usesInventoryCommands()) {

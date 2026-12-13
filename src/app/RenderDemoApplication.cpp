@@ -8,6 +8,7 @@
 #include "debug/CrashHandler.h"
 #include "debug/Log.h"
 #include "entity/EntityModelRegistry.h"
+#include "entity/EntityManager.h"
 #include "renderer/ChunkRenderScene.h"
 #include "renderer/TexturedCubeScene.h"
 #include "renderer/backend/vulkan/VulkanRenderer.h"
@@ -166,6 +167,7 @@ private:
     double m_loadMs=0,m_poseTotal=0,m_queueTotal=0,m_updateTotal=0,m_updateMs=0;
     RuntimeClock m_clock;
     std::vector<double> m_frameSamples;
+    std::vector<Entity> m_mixed;
     RendererPerformanceStats m_rendererTotals{};
 
     int benchmarkWarmupFrames() const {
@@ -176,14 +178,38 @@ private:
         static constexpr std::array<EntityType, 4> TYPES{
             EntityType::Cow, EntityType::Pig,
             EntityType::Sheep, EntityType::Chicken};
+        static constexpr EntityType mixed[]={
+            EntityType::Cow,EntityType::Pig,EntityType::Sheep,EntityType::Chicken,
+            EntityType::Zombie,EntityType::Skeleton,EntityType::Spider,EntityType::Blastling,
+            EntityType::Villager,EntityType::ZombieVillager,EntityType::IronGolem,EntityType::Slime,
+#define MIXED_MOB(type,...) EntityType::type,
+            MC_NETHER_MOBS(MIXED_MOB)
+#undef MIXED_MOB
+        };
+        if (m_modelOptions.mixed && m_mixed.empty()) {
+            m_mixed.resize(size_t(m_modelOptions.instances));
+            for (size_t i=0;i<m_mixed.size();++i) {
+                auto& mob=m_mixed[i];
+                mob.id=i+1;
+                mob.behaviorSeed=uint32_t(i+1);
+                mob.type=mixed[i%std::size(mixed)];
+                mob.visual={.45f,.12f,true,true};
+                mob.locomotionVelocity={0,0,-1};
+            }
+        }
         m_benchmarkModels->beginFrame();
         m_updateMs=0;
         for (uint64_t id = 1; id <= static_cast<uint64_t>(m_modelOptions.instances); ++id) {
-            const EntityType type = TYPES[static_cast<size_t>(id) % TYPES.size()];
+            const EntityType type = m_modelOptions.mixed ? m_mixed[id-1].type : TYPES[static_cast<size_t>(id) % TYPES.size()];
             const auto updateStart=m_clock.now();
             m_benchmarkModels->setLocomotion(type, id, 1.0f);
             if(m_renderedFrames==0) m_benchmarkModels->advance(type,id,static_cast<float>(id%97)/97.0f);
             m_benchmarkModels->advance(type, id, 1.0f / 60.0f);
+            if (m_modelOptions.mixed && !m_modelOptions.clipsOnly) {
+                auto& mob=m_mixed[id-1];
+                mob.ageSeconds+=1.f/60;
+                m_benchmarkModels->updateVisual(mob,1.f/60);
+            }
             m_updateMs+=RuntimeClock::seconds(RuntimeClock::elapsed(updateStart,m_clock.now()))*1000;
             const int row = static_cast<int>((id - 1) / 16);
             const int column = static_cast<int>((id - 1) % 16);

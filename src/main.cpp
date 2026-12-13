@@ -32,7 +32,7 @@ void printHelp() {
     std::cout << "MinecraftC " << Config::GAME_VERSION << "\n"
               << "Usage: minecraftc [--help] [--version]"
               << " [--renderer=vulkan|vulkan-demo|vulkan-textured-demo]"
-              << " [--benchmark-frames=N] [--benchmark-models=128|512] [--benchmark-model-parts=1|4] [--benchmark-single-instance] [--benchmark-model-only] [--safe-mode]\n"
+              << " [--benchmark-frames=N] [--benchmark-models=128|512] [--benchmark-model-parts=1|4] [--benchmark-single-instance] [--benchmark-model-only] [--benchmark-model-mixed|--benchmark-model-clips] [--safe-mode]\n"
               << "Worlds and settings are stored in the platform user-data directory.\n";
 }
 
@@ -75,6 +75,10 @@ std::unique_ptr<ApplicationHost> createApplication(int argc, char** argv) {
         parseOption("--benchmark-models=",128,512,modelOptions.instances);
         parseOption("--benchmark-model-parts=",1,4,modelOptions.parts);
         if(argument=="--benchmark-single-instance") modelOptions.batching=false;
+        if(argument=="--benchmark-model-mixed" || argument=="--benchmark-model-clips") {
+            modelOptions.mixed=true;
+            modelOptions.clipsOnly=argument=="--benchmark-model-clips";
+        }
         if(argument=="--benchmark-model-only") modelOptions.only=true;
         if(argument.rfind("--benchmark-model",0)==0 || argument=="--benchmark-single-instance")
             if(benchmarkFrames==0) throw CommandLineError("Model benchmark options require --benchmark-frames");

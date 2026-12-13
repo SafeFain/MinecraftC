@@ -22,11 +22,11 @@
   paged within device range limits and rotated with frame fences.
 - Shared per-type assets with per-instance layered animation graphs; missing or
   invalid graphs use the builtin fallback. See [animation behavior](entity-animation-engine.md).
-- Generator v5 supplies eleven original mob GLBs, including villager, zombie
+- Generator v6 supplies 23 original mob GLBs, including villager, zombie
   villager and iron golem. Player and held-item assets have separate ownership.
   Dropped items use their block/tool/icon rendering paths; arrows and primed TNT
   retain their entity rendering paths.
-- Animation mixer/transition state is transient. Current world persistence is v21;
+- Animation mixer/transition state is transient. Current world persistence is v25;
   plugin entity types persist stable keys and revisioned instance state.
 - Local pose workspaces are reused, node globals compose in precomputed topology
   order, and revision caching avoids duplicate evaluation. Game events advance in
@@ -42,6 +42,7 @@ and [asset pipeline](../ASSET_PIPELINE.md) cover related resources.
 
 ```sh
 python3 tools/generate_entity_models.py --output assets/models/entities
+python3 tools/generate_nether_models.py --output assets/models/entities
 python3 tests/test_entity_models.py
 ```
 
@@ -108,6 +109,12 @@ isolate animation/submission costs from terrain GPU time:
 ```sh
 python3 tools/model_benchmark.py cmake-build-windows/Release/minecraftc.exe --output build-local/model-benchmark
 ```
+
+To compare procedural pose CPU cost with clip-only playback on the same 23 species,
+pass either `--benchmark-model-mixed` or `--benchmark-model-clips` to the Vulkan demo
+alongside `--benchmark-model-only --benchmark-frames=1800 --benchmark-models=128`.
+Repeat with 512 instances and compare median `animation_ms`. The standard runner
+uses the original four-species scene for draw reduction and frame timing.
 
 The runner alternates instanced and single-instance recording with identical new
 shaders, 128/512 models, one/four primitives, and three repeats per case. Each run

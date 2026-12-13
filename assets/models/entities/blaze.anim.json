@@ -21,6 +21,20 @@
       "loop": false,
       "priority": 300
     },
+    "fly": {
+      "clip": "fly",
+      "fade_in": 0.12,
+      "fade_out": 0.05,
+      "layer": "base",
+      "loop": true
+    },
+    "hover": {
+      "clip": "hover",
+      "fade_in": 0.12,
+      "fade_out": 0.05,
+      "layer": "base",
+      "loop": true
+    },
     "hurt": {
       "clip": "hurt",
       "fade_in": 0.04,
@@ -36,6 +50,20 @@
       "layer": "base",
       "loop": true
     },
+    "idle_variant": {
+      "clip": "idle_variant",
+      "fade_in": 0.12,
+      "fade_out": 0.05,
+      "layer": "base",
+      "loop": true
+    },
+    "sleep": {
+      "clip": "sleep",
+      "fade_in": 0.12,
+      "fade_out": 0.05,
+      "layer": "base",
+      "loop": true
+    },
     "walk": {
       "clip": "walk",
       "fade_in": 0.15,
@@ -47,8 +75,12 @@
   "bindings": {
     "attack": "attack",
     "death": "death",
+    "fly": "fly",
+    "hover": "hover",
     "hurt": "hurt",
     "idle": "idle",
+    "idle_variant": "idle_variant",
+    "sleep": "sleep",
     "walk": "walk"
   },
   "layers": [
@@ -58,7 +90,7 @@
       "order": 0
     },
     {
-      "blend": "override",
+      "blend": "additive",
       "name": "action",
       "order": 100
     },

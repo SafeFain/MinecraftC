@@ -1,6 +1,7 @@
 #include "core/Utf8Path.h"
 #include "entity/EntityModelRegistry.h"
 #include <chrono>
+#include "entity/EntityManager.h"
 #include "entity/EntityAttackTiming.h"
 #include "model/AnimationGraph.h"
 #include "model/ModelRenderer.h"
@@ -12,6 +13,10 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace {
+float visualPhase(uint32_t seed) {
+    return float((seed*2654435761u)>>8)/16777216.f;
+}
+
 std::shared_ptr<const model::ModelAsset> makePlaceholder() {
     auto asset = std::make_shared<model::ModelAsset>();
     asset->materials.push_back({glm::vec4(1, 0, 1, 1), -1,
@@ -218,6 +223,14 @@ EntityModelRegistry::InstanceEntry& EntityModelRegistry::ensure(
         entry = {};
         entry.type = type;
         entry.initialized = true;
+        auto& p=entry.profile;
+        if (type==EntityType::Cow || type==EntityType::Pig || type==EntityType::Sheep ||
+            type==EntityType::Hoglin || type==EntityType::Zoglin || type==EntityType::Blastling)
+            p={45,25,140,.16f};
+        if (type==EntityType::Spider) p={25,15,240,.10f};
+        if (!jumpingCube(type) && type!=EntityType::Ghast && type!=EntityType::Strider)
+            for (size_t i=0;i<current.asset->nodes.size();++i)
+                if (current.asset->nodes[i].name=="head") p.head=int(i);
         entry.mixer.reset(current.asset.get(), current.graph.get());
         const std::string idle = current.graph->actionFor("idle");
         entry.mixer.play(idle);
@@ -225,10 +238,96 @@ EntityModelRegistry::InstanceEntry& EntityModelRegistry::ensure(
     return entry;
 }
 
+void EntityModelRegistry::seekAction(EntityType type,uint64_t id,const std::string& semantic,float elapsed) {
+    if (!m_loaded) return;
+    const auto& graph=*definition(type).graph;
+    const auto name=graph.actionFor(semantic);
+    const auto* action=graph.findAction(name);
+    if (action && elapsed*action->speed<action->duration && playAction(type,id,semantic))
+        ensure(type,id).mixer.seek(name,elapsed);
+}
+
+const char* EntityPoseController::update(const Entity& e,float dt,EntityMotionState& m,
+                                          const EntityVisualProfile& p) {
+    const auto& v=e.visual;
+    const float speed=std::hypot(e.locomotionVelocity.x,e.locomotionVelocity.z);
+    const bool moving=speed>ENTITY_WALK_SPEED_THRESHOLD;
+    const bool flying=e.type==EntityType::Ghast || e.type==EntityType::Blaze;
+    const bool reset=!m.active || glm::distance(e.position,m.previous)>4.;
+    const float phase=visualPhase(e.behaviorSeed);
+    const float period=4+5*phase;
+    const float cycle=moving || v.looking ? period : std::fmod(e.ageSeconds+phase*period,period);
+    const bool variant=!moving && !v.looking && cycle<1.4f;
+    const auto direction=moving && !flying ? e.locomotionVelocity : e.facing;
+    float target=std::abs(direction.x)+std::abs(direction.z)>.001f ?
+        std::atan2(-direction.x,-direction.z) : m.yaw;
+    if (reset) {
+        m={};
+        m.yaw=target;
+        m.grounded=v.grounded;
+        m.rate=.95f+.1f*phase;
+    }
+    m.active=true;
+    m.dirty=true;
+    m.previous=e.position;
+    const auto wrap=[](float x){
+        constexpr float pi=3.141592654f;
+        return x>pi ? x-2*pi : x<-pi ? x+2*pi : x;
+    };
+    const float limit=glm::radians(p.yawLimit);
+    if (v.looking && !moving && !e.sleeping) {
+        const float offset=wrap(v.yaw-m.yaw);
+        target=v.yaw-std::clamp(offset,-limit*.7f,limit*.7f);
+    }
+    const float step=glm::radians(p.turnRate)*dt;
+    m.yaw=wrap(m.yaw+std::clamp(wrap(target-m.yaw),-step,step));
+    const float look=v.looking ? wrap(v.yaw-m.yaw) :
+        variant ? glm::radians(15.f)*std::sin(cycle*4.48f) : 0.f;
+    const float pitchLimit=glm::radians(p.pitchLimit);
+    const float blend=1-std::exp(-dt/p.smoothing);
+    m.headYaw+=blend*(std::clamp(look,-limit,limit)-m.headYaw);
+    m.pitch+=blend*((v.looking ? std::clamp(v.pitch,-pitchLimit,pitchLimit) : 0.f)-m.pitch);
+
+    m.land=std::max(0.f,m.land-dt);
+    if (!m.grounded && v.grounded) m.land=.18f;
+    m.grounded=v.grounded;
+    const char* loop=moving ? "walk" : "idle";
+    if (e.sleeping) loop="sleep";
+    else if (flying) loop=glm::length(e.locomotionVelocity)>.95f ? "fly" : "hover";
+    else if (!v.grounded && std::abs(e.velocity.y)>.05f) loop=e.velocity.y>0 ? "jump" : "airborne";
+    else if (m.land>0) loop="land";
+    else if (jumpingCube(e.type)) loop=e.nether.attackTicks<=3 ? "crouch" : "idle";
+    else if (variant || e.nether.barterTicks || (e.type==EntityType::ZombifiedPiglin && e.nether.angerTicks)) loop="idle_variant";
+    return loop;
+}
+
+void EntityModelRegistry::updateVisual(const Entity& e,float dt) {
+    if (!m_loaded || nativeProjectile(e.type) || !registeredMob(e.type)) return;
+    auto& entry=ensure(e.type,e.id);
+    auto& m=entry.motion;
+    const auto& def=definition(e.type);
+    if (!m.active && (def.usesPlaceholder || Plugins::entityContent(uint16_t(e.type)) ||
+                      !def.graph->findAction("idle_variant"))) return;
+    const auto loop=EntityPoseController::update(e,dt,m,entry.profile);
+    const float speed=std::hypot(e.locomotionVelocity.x,e.locomotionVelocity.z);
+    if (m.loop==loop && m.loop!="walk") return;
+    const auto* action=def.graph->findAction(loop);
+    if (!action) return;
+    const float rate=action->loop ? m.rate*(std::string_view(loop)=="walk" ? walkPlaybackRate(speed) : 1.f) : 1.f;
+    if (m.loop!=loop || action->loop) {
+        entry.mixer.play(action->name,model::PlayPolicy::Replace,rate);
+        if (m.loop!=loop && action->loop && action->events.empty())
+            entry.mixer.seek(action->name,(m.loop.empty() || std::string_view(loop)=="walk" ?
+                visualPhase(e.behaviorSeed)*action->duration : 0.f));
+        m.loop=loop;
+    }
+}
+
 void EntityModelRegistry::setLocomotion(EntityType type, uint64_t id, float speed) {
     if (!m_loaded) return;
     InstanceEntry& entry = ensure(type, id);
     const auto& graph = *definition(type).graph;
+    if (entry.motion.active) return;
     const bool walking = speed > ENTITY_WALK_SPEED_THRESHOLD;
     entry.mixer.play(graph.actionFor(walking ? "walk" : "idle"),
                      model::PlayPolicy::Replace,
@@ -240,6 +339,7 @@ bool EntityModelRegistry::playAction(EntityType type, uint64_t id,
                                      model::PlayPolicy policy) {
     if (!m_loaded) return false;
     InstanceEntry& entry = ensure(type, id);
+    if (semantic=="death") entry.motion.active=false;
     return entry.mixer.play(definition(type).graph->actionFor(semantic), policy);
 }
 
@@ -267,11 +367,26 @@ void EntityModelRegistry::queue(
     const auto& definition = this->definition(type);
     InstanceEntry& entry = ensure(type, id);
     const auto poseStart=m_measure?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
-    entry.mixer.evaluate(entry.instance);
+    auto& m=entry.motion;
+    if (!m.active) entry.mixer.evaluate(entry.instance);
+    else if (m.dirty || entry.instance.revision!=entry.mixer.revision()) {
+        auto& pose=entry.instance.pose;
+        entry.mixer.evaluateLocal(pose);
+        if (entry.profile.head>=0 && !sleeping) {
+            auto& head=pose.rotation[size_t(entry.profile.head)];
+            head=glm::angleAxis(m.headYaw,glm::vec3(0,1,0))*
+                 glm::angleAxis(m.pitch,glm::vec3(1,0,0))*head;
+        }
+        model::composeGlobals(*definition.asset,pose);
+        model::updatePalettes(*definition.asset,entry.instance);
+        entry.instance.revision=entry.mixer.revision();
+        entry.instance.evaluatedBy=nullptr;
+        m.dirty=false;
+    }
     const auto queueStart=m_measure?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
     if(m_measure) m_poseCpuMs+=std::chrono::duration<double,std::milli>(queueStart-poseStart).count();
     const float facingLength = std::hypot(facing.x, facing.z);
-    const float yaw = facingLength > 0.001f
+    const float yaw = m.active ? m.yaw : facingLength > 0.001f
         ? std::atan2(-facing.x, -facing.z)
         : static_cast<float>(behaviorSeed % 628u) * 0.01f;
     const glm::vec3 localPosition(glm::dvec3(position) - renderOrigin);

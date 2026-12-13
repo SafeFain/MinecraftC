@@ -25,6 +25,23 @@ struct EntityModelDefinition {
     bool usesPlaceholder = false;
 };
 
+struct Entity;
+struct EntityVisualProfile {
+    float yawLimit=65, pitchLimit=35, turnRate=180, smoothing=.12f;
+    int head=-1;
+};
+struct EntityMotionState {
+    glm::dvec3 previous{};
+    float yaw=0, headYaw=0, pitch=0, land=0, rate=1;
+    bool active=false, grounded=false, dirty=true;
+    std::string loop;
+};
+
+class EntityPoseController {
+public:
+    static const char* update(const Entity&,float,EntityMotionState&,const EntityVisualProfile&);
+};
+
 class EntityModelRegistry {
 public:
     using Loader = std::function<model::LoadResult(const std::filesystem::path&)>;
@@ -39,6 +56,8 @@ public:
     void uploadAll(model::ModelRenderer& renderer);
     const EntityModelDefinition& definition(EntityType type) const;
     bool hasModel(EntityType type) const;
+    void updateVisual(const Entity&,float);
+    void seekAction(EntityType,uint64_t,const std::string&,float);
     void setLocomotion(EntityType type, uint64_t id, float speed);
     bool playAction(EntityType type, uint64_t id, const std::string& semantic,
                     model::PlayPolicy policy = model::PlayPolicy::Replace);
@@ -64,6 +83,8 @@ private:
     std::shared_ptr<const model::ModelAsset> m_placeholder;
     struct InstanceEntry {
         model::ModelInstance instance;
+        EntityMotionState motion;
+        EntityVisualProfile profile;
         model::AnimationMixer mixer;
         EntityType type = EntityType::Cow;
         bool initialized = false;

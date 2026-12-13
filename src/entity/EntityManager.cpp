@@ -423,7 +423,7 @@ std::optional<uint64_t> EntityManager::useRay(
 }
 
 TradeResult EntityManager::tradeWith(
-    uint64_t entityId, uint8_t offerIndex, InventoryModel& inventory) {
+    uint64_t entityId, uint8_t offerIndex, InventoryModel& inventory, const Player* customer) {
     auto found = std::find_if(m_entities.begin(), m_entities.end(),
         [entityId](const Entity& entity) { return entity.id == entityId; });
     if (found == m_entities.end() || found->type != EntityType::Villager ||
@@ -434,6 +434,13 @@ TradeResult EntityManager::tradeWith(
         found->villager, offerIndex, inventory);
     if (result == TradeResult::Success) {
         const auto position=found->position;
+        if (customer && !found->ai.hasTarget) {
+            const auto delta=customer->getEyePosition()-position-glm::dvec3(0,entitySize(*found).y*.84,0);
+            found->visual.looking=true;
+            found->visual.yaw=float(std::atan2(-delta.x,-delta.z));
+            found->visual.pitch=float(std::atan2(delta.y,std::hypot(delta.x,delta.z)));
+            found->lookCooldown=1.f;
+        }
         const bool leveled=found->villager.level>beforeLevel;
         m_dirtyEntityChunks.insert(entityChunk(position));
         spawnExperience(position,(leveled?8:3)+experienceRandom()%4);
@@ -926,12 +933,47 @@ void EntityManager::update(const std::vector<EntityPlayerView>& players, float d
                 return glm::distance(entity.position, a.player->getPosition()) <
                        glm::distance(entity.position, b.player->getPosition());
             });
+        if (entity.visual.action) {
+            entity.visual.actionTime+=dt;
+            if (entity.visual.actionTime>=2.f) entity.visual.action=false;
+        }
         const auto& view = selected ? *selected : fallback;
         const bool nativeTarget=selected && view.targetable && nativeTargetsPlayer(entity,*view.player);
         if(!updateNativeMob(entity,*view.player,dt,nativeTarget) && !pluginAi(entity,dt))
             updateMobAi(entity,*view.player,dt,isDay,nativeTarget,worldTick,thunderstorm);
         if (entity.ai.hasTarget && !entity.ai.targetId)
             entity.ai.targetPlayerId = view.id;
+        auto& visual=entity.visual;
+        visual.grounded=entity.ai.grounded;
+        if (entity.lookCooldown<0) entity.lookCooldown=float(entity.behaviorSeed%200)*.001f;
+        entity.lookCooldown-=dt;
+        if (entity.lookCooldown<=0 || entity.sleeping || (entity.ai.hasTarget && entity.ai.targetVisible)) {
+            entity.lookCooldown=.2f;
+            visual.looking=false;
+            const auto eye=entity.position+glm::dvec3(0,entitySize(entity).y*.84,0);
+            glm::dvec3 delta(0);
+            if (!entity.sleeping && entity.ai.hasTarget && entity.ai.targetVisible) {
+                const bool flying=entity.type==EntityType::Ghast || entity.type==EntityType::Blaze;
+                delta=entity.ai.lastSeen+glm::dvec3(0,flying?0.:entity.ai.targetId?.9:1.55,0)-eye;
+            } else if (!entity.sleeping) {
+                double nearest=6;
+                for (const auto& candidate:m_framePlayers) {
+                    const auto target=candidate.player->getEyePosition();
+                    const double distance=glm::distance(target,eye);
+                    if (candidate.targetable && distance<nearest && distance>.001 &&
+                        !m_world.raycast(eye,glm::vec3((target-eye)/distance),float(distance))) {
+                        nearest=distance;
+                        delta=target-eye;
+                    }
+                }
+            }
+            if (glm::length(delta)>.001) {
+                visual.looking=true;
+                visual.yaw=float(std::atan2(-delta.x,-delta.z));
+                visual.pitch=float(std::atan2(delta.y,std::hypot(delta.x,delta.z)));
+            }
+        }
+        presentation().updateVisual(entity,dt);
     }
     for(auto& queued:m_nativeSpawns) {
         queued.id=m_nextId++;m_entities.push_back(std::move(queued));
@@ -970,7 +1012,7 @@ void EntityManager::update(const std::vector<EntityPlayerView>& players, float d
             presentation().play(entity.type, entity.id, "death");
             m_deadEntityRenders.push_back({entity.id, entity.type,
                 entity.position, entity.velocity, entity.facing,
-                entity.behaviorSeed, 0.0f});
+                entity.behaviorSeed, 0.0f, visualScale(entity)});
         }
     }
     m_entities.erase(std::remove_if(m_entities.begin(), m_entities.end(),

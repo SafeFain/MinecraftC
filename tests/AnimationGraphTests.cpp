@@ -62,6 +62,10 @@ int main() try {
 
     std::string prepareError;
     require(model::prepareAsset(asset,prepareError),"animation fixture preparation failed");
+    model::AnimationMixer joined(&asset,&graph);
+    joined.play("wave");
+    joined.seek("wave",.65f);
+    require(joined.advance(.1f).empty(),"joining mid-action replayed an old event");
     model::AnimationMixer mixer(&asset, &graph);
     require(mixer.play("walk") && mixer.play("wave") && mixer.play("hurt"),
             "mixer rejected valid actions");

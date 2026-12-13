@@ -36,7 +36,7 @@ DEFINITIONS = {
 def parts(name, base_parts):
     if name in ("ghast", "blaze"):
         if name == "ghast":
-            result = [("body", (0, 2.8, 0), (4, 2.4, 4)), ("head", (0, 2.8, -1.98), (3.8, 2.2, .04))]
+            result = [("body", (0, 2.8, 0), (4, 2.4, 4)), ("head", (0, 2.8, -1.986), (3.8, 2.2, .04))]
             for side, x in (("l", -1), ("r", 1)):
                 for i in range(4):
                     result.append((f"leg_{side}{i}", (x * (1.1 if i < 2 else .4), .8, (i % 2) * 1.4 - .7), (.3, 1.6, .3)))
@@ -44,7 +44,7 @@ def parts(name, base_parts):
         result = [("body", (0, 1, 0), (.25, .7, .25)), ("head", (0, 1.55, 0), (.6, .5, .6))]
         for side, phase in (("l", 0), ("r", math.pi)):
             for i in range(4):
-                angle = i * math.pi / 2 + phase / 2
+                angle = i * math.pi / 2 + phase / 4
                 result.append((f"leg_{side}{i}", (.38 * math.cos(angle), .35 + i * .28, .38 * math.sin(angle)), (.12, .45, .12)))
         return result
     if name in ("hoglin", "zoglin"):
@@ -145,12 +145,12 @@ def generate(output):
             native_parts = parts(name, original_parts(base))
             models.parts_for = lambda _base, value=native_parts: value
             textures.generate_entity_skin = lambda _name, _seed, n=name, c=color: skin(n, c)
-            data = models.build_v2(base, size, color + (255,))
-            # Quadrupeds need an attack action as well as locomotion. Reuse the
-            # authored hurt squash as a short lunge without changing base assets.
+            species = None if name.endswith("fireball") or name in ("thrown_potion","ender_pearl") else name
+            data = models.build_v2(base, size, color + (255,), species)
+            # Preserve the original projectile binaries and their legacy graph.
             length = struct.unpack_from("<I", data, 12)[0]
             document = json.loads(data[20:20 + length])
-            if not any(a["name"] == "attack" for a in document["animations"]):
+            if species is None and not any(a["name"] == "attack" for a in document["animations"]):
                 action = copy.deepcopy(next(a for a in document["animations"] if a["name"] == "hurt"))
                 action["name"] = "attack"
                 document["animations"].append(action)
@@ -161,7 +161,7 @@ def generate(output):
             if name == 'slime': data = slime_gel(data)
             (output / (name + ".glb")).write_bytes(data)
             graph_path = output / (name + ".anim.json")
-            models.write_action_graph(graph_path, base)
+            models.write_action_graph(graph_path, base, species)
             graph = json.loads(graph_path.read_text())
             graph["actions"]["attack"] = {"clip": "attack", "layer": "action", "loop": False, "duration": .55, "priority": 100, "events": [{"name": "melee", "time": .30}]}
             graph["bindings"]["attack"] = "attack"

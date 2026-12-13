@@ -29,6 +29,8 @@ public:
     void reset(const ModelAsset* asset, const AnimationGraphAsset* graph);
     bool play(const std::string& action, PlayPolicy policy = PlayPolicy::Replace,
               float speed = 1.0f);
+    uint64_t revision() const { return m_revision; }
+    void seek(const std::string& action, float seconds);
     void stop(const std::string& layer);
     void setLayerWeight(const std::string& layer, float weight);
     std::vector<FiredAnimationEvent> advance(float dt);

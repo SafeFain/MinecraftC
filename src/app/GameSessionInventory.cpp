@@ -262,7 +262,7 @@ void GameSession::applyLanAction(LanPlayerRuntime& guest, const Lan::GameAction&
         if (!entity || action.inventory.revision != snapshot.revision ||
             action.inventory.containerRevision != villagerQuoteRevision(entity->villager) ||
             !runtime.entities.villagerUsable(action.target, guest.player.getEyePosition(), guest.player.getForward(), 3.0f)) return;
-        (void)runtime.entities.tradeWith(action.target, static_cast<uint8_t>(action.inventory.argument), guest.player.inventory());
+        (void)runtime.entities.tradeWith(action.target, static_cast<uint8_t>(action.inventory.argument), guest.player.inventory(), &guest.player);
         guest.lastEntitiesSent = -1;
     } else if (action.kind == Lan::ActionKind::Respawn) {
         if (guest.dead) travelLanPlayer(guest, deathDimension(guest.profile.dimension), true);

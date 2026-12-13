@@ -11,6 +11,8 @@ struct ModelBenchmarkOptions {
     int instances = 128;
     int parts = 1;
     bool batching = true;
+    bool mixed = false;
+    bool clipsOnly = false;
     bool only = false;
 };
 

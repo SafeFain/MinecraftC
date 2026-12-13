@@ -39,6 +39,7 @@ void GameSession::closeReplica() {
     lanClient.close(); lanJoining = false; replicaWorldInfo = replicaOwnerState = false;
     replicaLodSubscriptions.clear();
     for (auto& runtime : simulations) if (runtime) runtime->world.clearReplicaLod();
+    lastEntityEpoch=lastEntityTick=0;
     replicaEpoch = 0; replicaInput = {}; replicaLastInputSent = -1;
     replicaBlockAssembler.clear();
     replicaChunks.clear(); replicaChunkBytes = 0; replicaRevisions.clear(); replicaRecovery.clear();
@@ -150,8 +151,14 @@ void GameSession::pollReplica(double now) {
             else if (message.type == Lan::MessageType::EntityState) {
                 const auto batch = Lan::decodeEntityBatch(message.payload);
                 if (!lanWorldReady()) throw Lan::ProtocolError("Entity state before bootstrap");
-                if (batch.epoch == replicaEpoch && batch.dimension == dimension)
+                // Ordered updates can share a tick (e.g. spawn then trade).
+                // Action sequences independently suppress duplicate playback.
+                if (batch.epoch == replicaEpoch && batch.dimension == dimension &&
+                    (lastEntityEpoch!=batch.epoch || batch.tick>=lastEntityTick)) {
+                    lastEntityEpoch=batch.epoch;
+                    lastEntityTick=batch.tick;
                     entities().applyReplicaSnapshots(batch.entities, batch.deaths);
+                }
             } else throw Lan::ProtocolError("Unexpected host control message");
         }
         if (lanClient.state() == Lan::Client::State::Failed) { lanFailure = lanClient.error(); return; }

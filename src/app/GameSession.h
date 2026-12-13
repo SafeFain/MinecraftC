@@ -321,6 +321,7 @@ private:
     bool replicaDeathNotified = false, replicaSleepStarted = false, replicaSleepEnded = false;
     bool hostWantsMorning = false;
     bool lanJoining = false, replicaWorldInfo = false, replicaOwnerState = false;
+    uint64_t lastEntityEpoch=0, lastEntityTick=0;
     uint64_t replicaEpoch = 0;
     Lan::PlayerInput replicaInput;
     double replicaLastInputSent = -1;

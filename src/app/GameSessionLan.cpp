@@ -606,7 +606,7 @@ void GameSession::sendLanEntities() {
         // deaths/headers and retain nearest entities when plugin JSON is large.
         size_t entityBytes=Lan::MAX_PAYLOAD-64*1024;
         for (const auto* entity : visible) {
-            const size_t cost=512+Plugins::entityKey(static_cast<uint16_t>(entity->type)).size()+entity->pluginState.size();
+            const size_t cost=524+Plugins::entityKey(static_cast<uint16_t>(entity->type)).size()+entity->pluginState.size();
             if(cost>entityBytes)break;
             entityBytes-=cost;
             EntitySnapshot snapshot;
@@ -617,10 +617,11 @@ void GameSession::sendLanEntities() {
             snapshot.item = entity->item; snapshot.seed = entity->behaviorSeed; snapshot.inGround = entity->inGround;
             snapshot.playerOwned = entity->playerOwned; snapshot.sleeping = entity->sleeping; snapshot.attacking = entity->attackPending;
             snapshot.nether=entity->nether;snapshot.effects=entity->effects.active();snapshot.riderId=entity->riderId;snapshot.experienceOrb=entity->experienceOrb;
+            snapshot.visual=entity->visual;
             snapshot.villager = entity->villager; batch.entities.push_back(std::move(snapshot));
         }
         for (const auto& dead : runtime.entities.deadEntityRenders()) if (inRange(dead.position) && batch.deaths.size() < Lan::MAX_VISIBLE_DEATHS)
-            batch.deaths.push_back({dead.id, dead.type, dead.position, dead.velocity, dead.facing, dead.behaviorSeed, dead.elapsed});
+            batch.deaths.push_back({dead.id, dead.type, dead.position, dead.velocity, dead.facing, dead.behaviorSeed, dead.elapsed, dead.scale});
         if (lanHost.send(entry.first, {Lan::MessageType::EntityState, 0, Lan::encodeEntityBatch(batch)})) guest.lastEntitiesSent = lanNow;
     }
 }

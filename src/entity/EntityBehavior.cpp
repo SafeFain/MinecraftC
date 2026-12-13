@@ -295,6 +295,7 @@ void EntityManager::beginAttack(Entity& entity) {
     entity.attackTiming=timing;
     entity.attackElapsed=0.0f;
     entity.attackImpactResolved=false;
+    entity.visual.trigger();
     entity.attackPending=true;
     // Visual action only: the returned status must not gate authoritative combat.
     presentation().play(entity.type,entity.id,"attack");
@@ -572,7 +573,8 @@ bool EntityManager::updateNativeMob(Entity& entity,Player& player,float dt,bool 
                 entity.nether.attackTicks=++entity.nether.burstRemaining<3?6:80;
                 if(entity.nether.burstRemaining>=3)entity.nether.burstRemaining=0;
             } else entity.nether.attackTicks=60;
-            entity.attackPending=presentation().play(entity.type,entity.id,"attack");
+            entity.visual.trigger();
+            presentation().play(entity.type,entity.id,"attack");
         }
     } else {
         const float phase=float(m_aiTime)+entity.behaviorSeed*.01f;

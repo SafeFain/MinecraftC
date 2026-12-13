@@ -1,5 +1,12 @@
 {
   "actions": {
+    "airborne": {
+      "clip": "airborne",
+      "fade_in": 0.12,
+      "fade_out": 0.05,
+      "layer": "base",
+      "loop": true
+    },
     "attack": {
       "clip": "attack",
       "layer": "action",
@@ -36,6 +43,34 @@
       "layer": "base",
       "loop": true
     },
+    "idle_variant": {
+      "clip": "idle_variant",
+      "fade_in": 0.12,
+      "fade_out": 0.05,
+      "layer": "base",
+      "loop": true
+    },
+    "jump": {
+      "clip": "jump",
+      "fade_in": 0.035,
+      "fade_out": 0.05,
+      "layer": "base",
+      "loop": true
+    },
+    "land": {
+      "clip": "land",
+      "fade_in": 0.035,
+      "fade_out": 0.05,
+      "layer": "base",
+      "loop": false
+    },
+    "sleep": {
+      "clip": "sleep",
+      "fade_in": 0.12,
+      "fade_out": 0.05,
+      "layer": "base",
+      "loop": true
+    },
     "walk": {
       "clip": "walk",
       "fade_in": 0.15,
@@ -45,10 +80,15 @@
     }
   },
   "bindings": {
+    "airborne": "airborne",
     "attack": "attack",
     "death": "death",
     "hurt": "hurt",
     "idle": "idle",
+    "idle_variant": "idle_variant",
+    "jump": "jump",
+    "land": "land",
+    "sleep": "sleep",
     "walk": "walk"
   },
   "layers": [
@@ -58,16 +98,7 @@
       "order": 0
     },
     {
-      "blend": "override",
-      "mask": {
-        "include_descendants": true,
-        "nodes": {
-          "arm_l": 1,
-          "arm_r": 1,
-          "body": 1,
-          "head": 1
-        }
-      },
+      "blend": "additive",
       "name": "action",
       "order": 100
     },

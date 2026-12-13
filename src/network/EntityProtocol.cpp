@@ -66,6 +66,14 @@ void entity(Writer& writer, const EntitySnapshot& value) {
     writeStatusEffects(writer,value.effects);writer.u64(value.riderId);
     if(!value.experienceOrb.valid(value.type==EntityType::ExperienceOrb))throw ProtocolError("Invalid experience orb");
     writer.u32(value.experienceOrb.value);writer.u32(value.experienceOrb.count);
+    const auto& v=value.visual;
+    if (!(std::abs(v.yaw)<=3.1416f && std::abs(v.pitch)<=1.5708f &&
+          (!v.action || (v.actionTime>=0 && v.actionTime<=2)))) throw ProtocolError("Invalid pose");
+    writer.u8(uint8_t(int(v.looking) | (v.grounded<<1) | (v.action<<2)));
+    writer.u16(uint16_t(32768+std::lround(v.yaw*10000)));
+    writer.u16(uint16_t(32768+std::lround(v.pitch*10000)));
+    writer.u16(v.actionSequence);
+    writer.u16(v.action ? uint16_t(std::lround(v.actionTime*1000)) : 0);
 }
 EntitySnapshot entity(Reader& reader) {
     EntitySnapshot result; result.id = reader.u64(); result.type = static_cast<EntityType>(entityType(reader.text())); result.position = position(reader);
@@ -82,6 +90,15 @@ EntitySnapshot entity(Reader& reader) {
 #undef NETHER_WIRE_uint32_t
     result.effects=readStatusEffects(reader);result.riderId=reader.u64();
     result.experienceOrb={reader.u32(),reader.u32()};
+    auto& v=result.visual;
+    const auto flags=reader.u8();
+    if (flags>7) throw ProtocolError("Invalid pose flags");
+    v.looking=flags&1; v.grounded=flags&2; v.action=flags&4;
+    v.yaw=(int(reader.u16())-32768)/10000.f;
+    v.pitch=(int(reader.u16())-32768)/10000.f;
+    v.actionSequence=reader.u16();
+    v.actionTime=reader.u16()/1000.f;
+    if (!v.action && v.actionTime!=0) throw ProtocolError("Invalid pose time");
     const auto* definition=Plugins::entityContent(static_cast<uint16_t>(result.type));
     if(definition&&definition->stateVersion!=result.pluginStateVersion)throw ProtocolError("Entity state revision mismatch");
     Writer check; entity(check, result); return result;
@@ -90,17 +107,20 @@ void death(Writer& writer, const EntityDeathSnapshot& value) {
     if (!value.id || !Plugins::validEntity(static_cast<uint16_t>(value.type)) || !deathPresentationVisible(value.elapsed)) throw ProtocolError("Invalid entity death snapshot");
     writer.u64(value.id); writer.text(Plugins::entityKey(static_cast<uint16_t>(value.type))); position(writer, value.position);
     vector(writer, value.velocity); vector(writer, value.facing); writer.u32(value.seed); writer.f32(value.elapsed);
+    if (value.scale!=.5f && value.scale!=1 && value.scale!=2 && value.scale!=4)
+        throw ProtocolError("Invalid death scale");
+    writer.u8(uint8_t(value.scale*2));
 }
 EntityDeathSnapshot death(Reader& reader) {
     EntityDeathSnapshot result; result.id = reader.u64(); result.type = static_cast<EntityType>(entityType(reader.text())); result.position = position(reader);
-    result.velocity = vector(reader); result.facing = vector(reader); result.seed = reader.u32(); result.elapsed = reader.f32();
+    result.velocity = vector(reader); result.facing = vector(reader); result.seed = reader.u32(); result.elapsed = reader.f32(); result.scale=reader.u8()*.5f;
     Writer check; death(check, result); return result;
 }
 }
 Bytes encodeEntityBatch(const EntityBatch& batch) {
     if (!Plugins::validDimension(batch.dimension) || !batch.epoch || batch.entities.size() > MAX_VISIBLE_ENTITIES || batch.deaths.size() > MAX_VISIBLE_DEATHS)
         throw ProtocolError("Invalid entity batch");
-    Writer writer; writer.u8(1); writeDimension(writer,batch.dimension); writer.u64(batch.epoch); writer.u64(batch.tick);
+    Writer writer; writer.u8(2); writeDimension(writer,batch.dimension); writer.u64(batch.epoch); writer.u64(batch.tick);
     std::set<uint64_t> ids; writer.u16(static_cast<uint16_t>(batch.entities.size()));
     for (const auto& value : batch.entities) { if (!ids.insert(value.id).second) throw ProtocolError("Duplicate entity ID"); entity(writer, value); }
     writer.u16(static_cast<uint16_t>(batch.deaths.size()));
@@ -109,7 +129,7 @@ Bytes encodeEntityBatch(const EntityBatch& batch) {
 }
 EntityBatch decodeEntityBatch(const Bytes& bytes) {
     Reader reader(bytes); EntityBatch result;
-    if (reader.u8() != 1) throw ProtocolError("Unknown entity schema");
+    if (reader.u8() != 2) throw ProtocolError("Unknown entity schema");
     result.dimension = readDimension(reader); result.epoch = reader.u64(); result.tick = reader.u64();
     const auto count = reader.u16(); if (count > MAX_VISIBLE_ENTITIES) throw ProtocolError("Too many entities");
     for (uint16_t i = 0; i < count; ++i) result.entities.push_back(entity(reader));

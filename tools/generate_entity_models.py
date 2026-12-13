@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Deterministically generate MinecraftC's original block-style entity GLBs."""
-import argparse, json, pathlib, struct, zlib
+import math, argparse, json, pathlib, struct, zlib
 import texture_generator
 
-VERSION = 5
+VERSION = 5  # Frozen player, fixture and projectile output.
+MOB_VERSION = 6
 SEED = 0x4D43474C
 
 # Quaternion components are frozen as decimal constants instead of calling
@@ -171,7 +172,110 @@ def joint_pivot(name, part, center, dims):
         return (x, y - dy, z)
     return center
 
-def build_v2(name,size,color):
+def motion_clips(species, nodes, joints, animation, native):
+    # Round trig results before packing for identical keyframes across libm implementations.
+    def wave(a):
+        return round(math.sin(a), 9)
+
+    def rotate(part, angles, axis=0):
+        def quaternion(a):
+            q = [0, 0, 0, round(math.cos(a/2), 9)]
+            q[axis] = wave(a/2)
+            return q
+        return (0 if part=="root" else joints[part]), "rotation", [quaternion(a) for a in angles]
+
+    def move(part, offsets):
+        index = joints[part]
+        origin = nodes[index]["translation"]
+        return index, "translation", [tuple(x+y for x,y in zip(origin,d)) for d in offsets]
+
+    def squash(values):
+        return 0, "scale", [(1-(v-1)*.45, v, 1-(v-1)*.45) for v in values]
+
+    for part in ("snout","ear_l","ear_r","tusk_l","tusk_r"):
+        if part in joints:
+            child = joints[part]
+            head = nodes[joints["head"]]
+            nodes[0]["children"].remove(child)
+            head.setdefault("children", []).append(child)
+            nodes[child]["translation"] = [a-b for a,b in zip(nodes[child]["translation"],head["translation"])]
+
+    cube = species in ("slime","magma_cube")
+    flying = species in ("ghast","blaze")
+    flat = cube or flying or species=="strider"
+    period = 2.5 + (sum(map(ord,species))%20)*.1
+    breath = [(0,y,0) for y in (0,.012,0)]
+    idle = [squash((1,1.012,1))] if flat else [move("body",breath),move("head",breath)]
+    animation("idle",period,idle)
+    dip = {"cow":.34,"sheep":.42,"pig":.23,"chicken":.5,"villager":.16,
+           "piglin":.35,"hoglin":.29,"zoglin":.18,"enderman":.035}.get(species,.09)
+    variant = [rotate("head",[0,-dip,0,-dip*.7,0] if species=="chicken" else [0,-dip,0])]
+    if species in ("piglin","piglin_brute","zombified_piglin"):
+        variant += [rotate("ear_l",[0,.14,0],2),rotate("ear_r",[0,-.14,0],2)]
+    if species in ("zombie","zombie_villager","zombified_piglin"):
+        variant = [rotate("head",[0,.11,0],2)]
+    animation("idle_variant",1.4,idle if flat else variant)
+    animation("sleep",4,idle if flat else [rotate("head",[-.08,-.11,-.08])])
+    if cube:
+        amount = .15 if species=="slime" else .12
+        animation("crouch",.15,[squash([1,1-amount,1-amount])])
+        animation("jump",.36,[squash([1+amount*.8,1.06,1+amount*.8])])
+        animation("airborne",.45,[squash([1,1.035,1])])
+        animation("land",.18,[squash([1,1-amount,1.025,1])])
+        animation("walk",.7,[squash([1,1.04,1])])
+    elif flying:
+        for clip,amount in (("hover",.05),("fly",.09),("walk",.07)):
+            frames = [i*math.pi/4 for i in range(9)]
+            channels = [(0,"translation",[(0,amount*wave(a),0) for a in frames])]
+            if clip=="fly":
+                channels.append(rotate("root",[-.06]*9))
+            for j,part in enumerate(k for k in joints if k.startswith("leg_")):
+                if species=="blaze":
+                    x,y,z = nodes[joints[part]]["translation"]
+                    channels.append(move(part,[(x*(wave(a+math.pi/2)-1)-z*wave(a),
+                        .04*wave(a+j),z*(wave(a+math.pi/2)-1)+x*wave(a)) for a in frames]))
+                else:
+                    channels.append(rotate(part,[.14*wave(a+j*.8) for a in frames]))
+            animation(clip,3.6 if species=="ghast" else 2.4,channels)
+    else:
+        jump = [rotate("body",[0,-.08,0])]
+        fall = [rotate("body",[0,.055,0])]
+        if species=="chicken":
+            fall = [rotate("wing_l",[.2,1.1,.2],2),rotate("wing_r",[-.2,-1.1,-.2],2)]
+        animation("jump",.5,jump)
+        animation("airborne",.24 if species=="chicken" else .7,fall)
+        animation("land",.18,[squash([1,.97,1])])
+        amplitude = {"iron_golem":.32,"enderman":.31,"piglin_brute":.36,
+                     "strider":.55,"wither_skeleton":.52,"chicken":.56}.get(species,.42)
+        walk = []
+        for j,part in enumerate(k for k in joints if k.startswith(("leg_","arm_"))):
+            phase = (1,-1,-1,1)[j%4]
+            if species=="spider":
+                walk.append(rotate(part,[.28*wave(i*math.pi/4+j*1.57) for i in range(9)],1))
+                walk.append(move(part,[(0,.065*max(0,wave(i*math.pi/4+j*1.57)),0) for i in range(9)]))
+                continue
+            arm = part.startswith("arm")
+            reach = -.72 if arm and species in ("zombie","zombie_villager") else 0
+            swing = amplitude*phase*(.25 if arm and reach else .65 if arm else 1)
+            if species in ("zombie","zoglin","zombified_piglin","zombie_villager") and j%2:
+                swing *= .68
+            walk.append(rotate(part,[reach+swing,reach-swing,reach+swing]))
+        if species in ("iron_golem","strider","hoglin","zoglin"):
+            walk.append(rotate("root",[.035,-.035,.035],2))
+        duration = {"chicken":.57,"pig":.81,"iron_golem":1.35,"zombie":1.18,
+                    "zoglin":.83,"enderman":1.23,"piglin_brute":1.13}.get(species,1.)
+        animation("walk",duration,walk)
+    if native:
+        if cube or flying:
+            action = [squash([1,1.07,1])]
+        elif "arm_r" in joints:
+            action = [rotate("arm_r",[0,-.95,.1]),rotate("arm_l",[0,-.35,0])]
+        else:
+            action = [rotate("head",[-.12,.29,0])]
+        animation("attack",.55,action)
+
+
+def build_v2(name,size,color,species=None):
     del size
     parts=parts_for(name);buf=Buffer();vertices=bytearray();indices=[]
     normals=((0,0,-1),(0,0,1),(-1,0,0),(1,0,0),(0,1,0),(0,-1,0))
@@ -206,7 +310,9 @@ def build_v2(name,size,color):
     attrs={"POSITION":buf.accessor(vv,5126,count,"VEC3",0,minimum,maximum),"NORMAL":buf.accessor(vv,5126,count,"VEC3",12),
            "TEXCOORD_0":buf.accessor(vv,5126,count,"VEC2",24),"JOINTS_0":buf.accessor(vv,5123,count,"VEC4",32),"WEIGHTS_0":buf.accessor(vv,5126,count,"VEC4",48)}
     inds=buf.accessor(iv,5123,len(indices),"SCALAR")
-    pivots=[(0,0,0)]+[joint_pivot(name,part,center,dims)
+    # Floating rods pivot about their centers. Tentacles hang from their top.
+    pivots=[(0,0,0)]+[center if species=="blaze" and part.startswith("leg_")
+                       else joint_pivot("ghast" if species=="ghast" else name,part,center,dims)
                        for part,center,dims in parts]
     matrices=[]
     for x,y,z in pivots:
@@ -234,30 +340,33 @@ def build_v2(name,size,color):
     def qz(angle):
         sine,cosine=_QUAT_HALF[angle]; return (0,0,sine,cosine)
     node={part:index for index,(part,_,_) in enumerate(parts,1)}
-    animation("idle",1.6,[(0,"translation",((0,0,0),(0,.025,0),(0,0,0)))])
-    walk=[]
-    if name in {"cow","pig","sheep","blastling"}:
-        for part in ("leg_fl","leg_br"):
-            walk.append((node[part],"rotation",(qx(.38),qx(-.38),qx(.38))))
-        for part in ("leg_fr","leg_bl"):
-            walk.append((node[part],"rotation",(qx(-.38),qx(.38),qx(-.38))))
-        walk.append((0,"translation",((0,0,0),(0,.035,0),(0,0,0))))
-    elif name in {"zombie","skeleton","player","villager","zombie_villager","iron_golem"}:
-        for part,phase in (("leg_l",1),("leg_r",-1),("arm_l",-1),("arm_r",1)):
-            walk.append((node[part],"rotation",(qx(.48*phase),qx(-.48*phase),qx(.48*phase))))
-    elif name=="chicken":
-        walk += [(node["leg_l"],"rotation",(qx(.42),qx(-.42),qx(.42))),
-                 (node["leg_r"],"rotation",(qx(-.42),qx(.42),qx(-.42))),
-                 (node["wing_l"],"rotation",(qz(-.10),qz(-.28),qz(-.10))),
-                 (node["wing_r"],"rotation",(qz(.10),qz(.28),qz(.10))),
-                 (0,"translation",((0,0,0),(0,.045,0),(0,0,0)))]
+    if species:
+        motion_clips(species,nodes,node,animation,species!=name)
     else:
-        for i in range(4):
-            phase=1 if i%2==0 else -1
-            walk += [(node[f"leg_l{i}"],"rotation",(qy(.30*phase),qy(-.30*phase),qy(.30*phase))),
-                     (node[f"leg_r{i}"],"rotation",(qy(-.30*phase),qy(.30*phase),qy(-.30*phase)))]
-        walk.append((0,"translation",((0,0,0),(0,.025,0),(0,0,0))))
-    animation("walk",1.0,walk)
+        animation("idle",1.6,[(0,"translation",((0,0,0),(0,.025,0),(0,0,0)))])
+        walk=[]
+        if name in {"cow","pig","sheep","blastling"}:
+            for part in ("leg_fl","leg_br"):
+                walk.append((node[part],"rotation",(qx(.38),qx(-.38),qx(.38))))
+            for part in ("leg_fr","leg_bl"):
+                walk.append((node[part],"rotation",(qx(-.38),qx(.38),qx(-.38))))
+            walk.append((0,"translation",((0,0,0),(0,.035,0),(0,0,0))))
+        elif name in {"zombie","skeleton","player","villager","zombie_villager","iron_golem"}:
+            for part,phase in (("leg_l",1),("leg_r",-1),("arm_l",-1),("arm_r",1)):
+                walk.append((node[part],"rotation",(qx(.48*phase),qx(-.48*phase),qx(.48*phase))))
+        elif name=="chicken":
+            walk += [(node["leg_l"],"rotation",(qx(.42),qx(-.42),qx(.42))),
+                     (node["leg_r"],"rotation",(qx(-.42),qx(.42),qx(-.42))),
+                     (node["wing_l"],"rotation",(qz(-.10),qz(-.28),qz(-.10))),
+                     (node["wing_r"],"rotation",(qz(.10),qz(.28),qz(.10))),
+                     (0,"translation",((0,0,0),(0,.045,0),(0,0,0)))]
+        else:
+            for i in range(4):
+                phase=1 if i%2==0 else -1
+                walk += [(node[f"leg_l{i}"],"rotation",(qy(.30*phase),qy(-.30*phase),qy(.30*phase))),
+                         (node[f"leg_r{i}"],"rotation",(qy(-.30*phase),qy(.30*phase),qy(-.30*phase)))]
+            walk.append((0,"translation",((0,0,0),(0,.025,0),(0,0,0))))
+        animation("walk",1.0,walk)
     if name=="player":
         run=[]
         for part,phase in (("leg_l",1),("leg_r",-1),("arm_l",-1),("arm_r",1)):
@@ -300,13 +409,13 @@ def build_v2(name,size,color):
         animation("swing",.32,[(node["arm_r"],"rotation",(qx(0),qx(-1.35),qx(0)))])
     animation("hurt",.35,[(0,"translation",((0,0,0),(0,.12,.10),(0,0,0)))])
     animation("death",1.0,[(0,"rotation",(qz(0),qz(_HALF_PI),qz(_HALF_PI)))])
-    if name in {"zombie","zombie_villager","iron_golem"}:
+    if (not species or species==name) and name in {"zombie","zombie_villager","iron_golem"}:
         animation("attack",.55,[(node["arm_l"],"rotation",(qx(-.2),qx(-1.15),qx(.35))),
                                  (node["arm_r"],"rotation",(qx(-.2),qx(-1.15),qx(.35)))])
     elif name=="skeleton":
         animation("attack",.75,[(node["arm_l"],"rotation",(qx(-.25),qx(-1.05),qx(-.15))),
                                  (node["arm_r"],"rotation",(qy(-.20),qy(.55),qy(0)))])
-    elif name=="spider":
+    elif name=="spider" and (not species or species==name):
         animation("attack",.50,[(0,"translation",((0,0,0),(0,.12,-.28),(0,0,0))),
                                  (node["leg_l0"],"rotation",(qy(0),qy(.55),qy(0))),
                                  (node["leg_r0"],"rotation",(qy(0),qy(-.55),qy(0)))])
@@ -316,7 +425,7 @@ def build_v2(name,size,color):
     del color
     skin=texture_generator.generate_entity_skin(name,texture_generator.DEFAULT_SEED)
     image_view=buf.add(texture_generator.png_bytes(64,64,skin,0))
-    doc={"asset":{"version":"2.0","generator":f"MinecraftC entity generator v{VERSION} seed {SEED}"},"scene":0,"scenes":[{"nodes":[0,mesh_node]}],"nodes":nodes,
+    doc={"asset":{"version":"2.0","generator":f"MinecraftC entity generator v{MOB_VERSION if species else VERSION} seed {SEED}"},"scene":0,"scenes":[{"nodes":[0,mesh_node]}],"nodes":nodes,
          "skins":[{"name":name+"_skin","joints":list(range(len(parts)+1)),"skeleton":0,"inverseBindMatrices":iba}],
          "meshes":[{"name":name+"_blocks","primitives":[{"attributes":attrs,"indices":inds,"material":0}]}],
          "materials":[{"name":name+"_pixels","doubleSided":True,"pbrMetallicRoughness":{"baseColorTexture":{"index":0},"metallicFactor":0,"roughnessFactor":1}}],
@@ -325,7 +434,7 @@ def build_v2(name,size,color):
     encoded=json.dumps(doc,sort_keys=True,separators=(",",":")).encode();encoded+=b" "*((-len(encoded))%4);binary=bytes(buf.data)+b"\0"*((-len(buf.data))%4);total=28+len(encoded)+len(binary)
     return struct.pack("<4sII",b"glTF",2,total)+struct.pack("<II",len(encoded),0x4E4F534A)+encoded+struct.pack("<II",len(binary),0x004E4942)+binary
 
-def write_action_graph(path,name):
+def write_action_graph(path,name,species=None):
     action_nodes={
         "zombie":{"body":1,"head":1,"arm_l":1,"arm_r":1},
         "zombie_villager":{"body":1,"head":1,"arm_l":1,"arm_r":1},
@@ -365,6 +474,20 @@ def write_action_graph(path,name):
         actions["attack"]={"clip":"attack","layer":"action","loop":False,
                            "duration":duration,"priority":100,"fade_in":.08,
                            "fade_out":.12,"events":[{"name":event,"time":event_time}]}
+    if species:
+        clips=["idle_variant","sleep"]
+        if species in ("blaze","ghast"):
+            clips += ["hover","fly"]
+        else:
+            clips += ["jump","airborne","land"]
+        if species in ("slime","magma_cube"):
+            clips.append("crouch")
+        for clip in clips:
+            actions[clip]={"clip":clip,"layer":"base","loop":clip not in ("land","crouch"),
+                           "fade_in":.035 if clip in ("jump","land","crouch") else .12,"fade_out":.05}
+        if species!=name:
+            layers[1].pop("mask",None)
+            layers[1]["blend"]="additive"
     graph={"version":1,"bindings":{key:key for key in actions},
            "layers":layers,"actions":actions}
     # Generated assets must retain identical UTF-8/LF bytes on every platform.
@@ -374,8 +497,8 @@ def main():
     parser=argparse.ArgumentParser();parser.add_argument("--output",type=pathlib.Path,required=True);parser.add_argument("--fixtures",type=pathlib.Path);parser.add_argument("--player-output",type=pathlib.Path)
     args=parser.parse_args();args.output.mkdir(parents=True,exist_ok=True)
     for name,(size,color) in MODELS.items():
-        (args.output/(name+".glb")).write_bytes(build_v2(name,size,color))
-        write_action_graph(args.output/(name+".anim.json"),name)
+        (args.output/(name+".glb")).write_bytes(build_v2(name,size,color,name))
+        write_action_graph(args.output/(name+".anim.json"),name,name)
     if args.player_output:
         args.player_output.mkdir(parents=True,exist_ok=True)
         (args.player_output/"player.glb").write_bytes(build_v2("player",(.62,1.8,.42),(61,93,126,255)))

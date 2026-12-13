@@ -94,6 +94,21 @@ bool AnimationMixer::play(const std::string& actionName, PlayPolicy policy,
     return true;
 }
 
+void AnimationMixer::seek(const std::string& name, float seconds) {
+    if (!std::isfinite(seconds) || seconds<0) return;
+    for (auto& [key,layer]:m_layers) {
+        const auto* action=layer.current.action;
+        if (!action || action->name!=name) continue;
+        layer.time=seconds*action->speed;
+        // A phase offset keeps the cross-fade from the preceding locomotion loop.
+        if (!action->loop) {
+            layer.transition=1;
+            layer.previous={};
+        }
+        ++m_revision;
+    }
+}
+
 void AnimationMixer::stop(const std::string& layerName) {
     auto found = m_layers.find(layerName);
     if (found == m_layers.end()) return;
