@@ -1,4 +1,5 @@
 #include "audio/AudioSystem.h"
+#include "game/GameRules.h"
 #include "plugins/ContentQueries.h"
 #include "plugins/Runtime.h"
 
@@ -14,6 +15,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 #include <stdexcept>
 #include <vector>
 
@@ -36,13 +38,23 @@ struct AudioSystem::Impl {
 
         bool available() const { return samples.size() >= 2; }
     };
-    std::array<MusicTrack, 2> menuMusic;
-    std::array<MusicTrack, 4> overworldMusic;
-    struct PluginPlaylist {std::vector<MusicTrack> tracks;bool menu=false,random=false;uint32_t dimension=0;float gap=0;size_t index=0;uint64_t randomState=1;uint32_t gapFrames=0;};
-    std::vector<PluginPlaylist> pluginPlaylists;
-    std::atomic<int> pluginTarget{-1};
-    int observedPlugin=-1;
-    float pluginMusicGain=0;
+    struct Playlist {
+        std::vector<MusicTrack> tracks;
+        bool menu = false;
+        bool random = true;
+        uint32_t dimension = 0;
+        float gap = 0;
+        size_t index = 0;
+        uint64_t randomState = 1;
+        uint32_t gapFrames = 0;
+    };
+    Playlist menuMusic, overworldMusic, netherMusic;
+    std::vector<Playlist> pluginPlaylists;
+    // Playlists are fully loaded before streaming. Only change this binding
+    // while holding the stream lock, which also serializes the mixer callback.
+    Playlist* activeMusic = nullptr;
+    float musicFade = 0.0f;
+    float musicLevel = 0.0f;
     float netherGain=0,netherLow=0,netherPhase=0,netherAir=0;
     std::atomic<AudioMusicMode> musicTarget{AudioMusicMode::Menu};
     std::atomic<uint32_t> musicDimension{0};
@@ -50,13 +62,6 @@ struct AudioSystem::Impl {
     std::atomic<float> musicVolume{1.0f};
     std::atomic<float> weatherVolume{1.0f};
     std::atomic<float> soundEffectsVolume{1.0f};
-    AudioMusicMode observedMusicMode = AudioMusicMode::Menu;
-    uint64_t menuRandomState = 0x8a5cd789635d2dffULL;
-    uint64_t overworldRandomState = 0xd1b54a32d192ed03ULL;
-    size_t menuTrackIndex = 0;
-    size_t overworldTrackIndex = 0;
-    float menuMusicGain = 0.0f;
-    float overworldMusicGain = 0.0f;
     std::atomic<float> rainTarget{0.0f};
     std::atomic<bool> rainReset{false};
     std::atomic<float> thunderPan{0.0f};
@@ -110,17 +115,18 @@ struct AudioSystem::Impl {
             (state * 0x2545f4914f6cdd1dULL) % trackCount);
     }
 
-    template<size_t N>
-    static bool playlistAvailable(const std::array<MusicTrack, N>& playlist) {
-        return std::all_of(playlist.begin(), playlist.end(),
-                           [](const MusicTrack& track) {
-                               return track.available();
-                           });
+    static void loadPlaylist(Playlist& playlist, const AssetStore& assets,
+                             std::initializer_list<const char*> paths, uint64_t seed) {
+        playlist.randomState = seed ? seed : 1;
+        for (const char* path : paths) {
+            try {
+                playlist.tracks.push_back(decodeMusic(assets.readBinary(path)));
+            } catch (const std::exception& error) {
+                LOG_WARN("Skipping music track " << path << ": " << error.what());
+            }
+        }
     }
 
-    static MusicTrack loadMusic(const AssetStore& assets, const char* path) {
-        return decodeMusic(assets.readBinary(path));
-    }
     static MusicTrack decodeMusic(const std::vector<uint8_t>& encoded,bool bounded=false) {
         SDL_IOStream* input = SDL_IOFromConstMem(encoded.data(), encoded.size());
         if (!input) throw std::runtime_error(SDL_GetError());
@@ -148,10 +154,17 @@ struct AudioSystem::Impl {
         return track;
     }
 
-    static bool mixTrack(
-        MusicTrack& track, float gain, float& left, float& right) {
+    static bool mixTrack(MusicTrack& track, float gain, float& left, float& right,
+                         bool softenEnds = false) {
         if (!track.available() || gain <= 0.00001f) return false;
         const size_t sourceFrames = track.samples.size() / CHANNELS;
+        if (softenEnds) {
+            // Each WAV loops seamlessly with itself, but adjacent songs have
+            // unrelated phases. Taper the outer 20 ms without overlapping them.
+            constexpr size_t ramp = SAMPLE_RATE / 50;
+            const size_t edge = std::min(track.outputCursor + 1, sourceFrames * 2 - track.outputCursor);
+            if (edge < ramp) gain *= static_cast<float>(edge) / ramp;
+        }
         const size_t sourceFrame = (track.outputCursor / 2) % sourceFrames;
         const size_t nextFrame = (sourceFrame + 1) % sourceFrames;
         const float blend = (track.outputCursor & 1u) ? 0.5f : 0.0f;
@@ -231,48 +244,30 @@ struct AudioSystem::Impl {
         const float explosionPanValue = std::clamp(explosionPan.load(), -1.0f, 1.0f);
         const float explosionLeft = std::sqrt(0.5f * (1.0f - explosionPanValue));
         const float explosionRight = std::sqrt(0.5f * (1.0f + explosionPanValue));
+        const bool nether = musicTarget.load() == AudioMusicMode::Nether;
+        const bool rotateNether = activeMusic == &netherMusic && netherMusic.tracks.size() > 1;
         for (size_t frame = 0; frame < frameCount; ++frame) {
-            const AudioMusicMode requestedMusic = musicTarget.load();
-            if (requestedMusic != observedMusicMode) {
-                observedMusicMode = requestedMusic;
-                // A dimension-exclusive track must never bleed into another
-                // mode. Reset all gains, then fade only the requested track in.
-                menuMusicGain = 0.0f;
-                overworldMusicGain = 0.0f;
-                if (requestedMusic == AudioMusicMode::Menu) {
-                    menuTrackIndex = randomTrack(menuRandomState, menuMusic.size());
-                    for (MusicTrack& track : menuMusic) track.outputCursor = 0;
-                } else if (requestedMusic == AudioMusicMode::Overworld) {
-                    overworldTrackIndex = randomTrack(
-                        overworldRandomState, overworldMusic.size());
-                    for (MusicTrack& track : overworldMusic) track.outputCursor = 0;
-                }
-            }
-            const int pluginIndex=pluginTarget.load();
-            if(pluginIndex!=observedPlugin){pluginMusicGain=0;observedPlugin=pluginIndex;if(pluginIndex>=0){auto& p=pluginPlaylists[static_cast<size_t>(pluginIndex)];p.index=p.random?randomTrack(p.randomState,p.tracks.size()):0;p.gapFrames=0;for(auto& t:p.tracks)t.outputCursor=0;}}
-            const float menuTarget = requestedMusic == AudioMusicMode::Menu ? 1.0f : 0.0f;
-            const float overworldTarget = requestedMusic == AudioMusicMode::Overworld
-                ? 1.0f : 0.0f;
-            menuMusicGain += (menuTarget - menuMusicGain) * 0.000035f;
-            overworldMusicGain +=
-                (overworldTarget - overworldMusicGain) * 0.000035f;
-            pluginMusicGain+=((pluginIndex>=0?1.f:0.f)-pluginMusicGain)*.000035f;
             float left = 0.0f;
             float right = 0.0f;
-            if(pluginIndex>=0){auto& p=pluginPlaylists[static_cast<size_t>(pluginIndex)];if(p.gapFrames)--p.gapFrames;else if(mixTrack(p.tracks[p.index],.70f*pluginMusicGain*musicGain,left,right)){p.index=p.random?randomTrack(p.randomState,p.tracks.size()):(p.index+1)%p.tracks.size();p.gapFrames=static_cast<uint32_t>(p.gap*SAMPLE_RATE);}}
-            else if (requestedMusic == AudioMusicMode::Menu) {
-                if (mixTrack(menuMusic[menuTrackIndex],
-                             menuMusicGain * 0.72f * musicGain,
-                             left, right))
-                    menuTrackIndex = randomTrack(menuRandomState, menuMusic.size());
-            } else if (requestedMusic == AudioMusicMode::Overworld && musicDimension.load()!=2) {
-                if (mixTrack(overworldMusic[overworldTrackIndex],
-                             overworldMusicGain * 0.68f * musicGain, left, right))
-                    overworldTrackIndex = randomTrack(
-                        overworldRandomState, overworldMusic.size());
+            if (activeMusic) {
+                auto& list = *activeMusic;
+                musicFade += (1.0f - musicFade) * .000035f;
+                if (list.gapFrames) {
+                    --list.gapFrames;
+                } else if (mixTrack(list.tracks[list.index], musicLevel * musicFade * musicGain,
+                                    left, right, rotateNether)) {
+                    const size_t count = list.tracks.size();
+                    if (rotateNether) {
+                        // Choose uniformly from all tracks except the one just heard.
+                        list.index = (list.index + 1 + randomTrack(list.randomState, count - 1)) % count;
+                    } else {
+                        list.index = list.random ? randomTrack(list.randomState, count)
+                                                 : (list.index + 1) % count;
+                    }
+                    list.gapFrames = static_cast<uint32_t>(list.gap * SAMPLE_RATE);
+                }
             }
 
-            const bool nether=requestedMusic==AudioMusicMode::Overworld && musicDimension.load()==2;
             netherGain+=((nether?1.f:0.f)-netherGain)*.00004f;
             netherLow+=(noise()-netherLow)*.0015f;netherAir+=(noise()-netherAir)*.018f;
             netherPhase+=6.283185307f*37.f/SAMPLE_RATE;if(netherPhase>6.283185307f)netherPhase-=6.283185307f;
@@ -394,39 +389,43 @@ bool AudioSystem::initialize(const AssetStore* assets) {
     }
     m_impl->subsystemInitialized = true;
     if (assets) {
+        const uint64_t seed = SDL_GetTicksNS() ^
+            (static_cast<uint64_t>(reinterpret_cast<uintptr_t>(m_impl.get())) << 1);
+        Impl::loadPlaylist(m_impl->menuMusic, *assets, {
+            "audio/menu_whimsy.wav", "audio/menu_spark.wav"
+        }, seed ^ 0x8a5cd789635d2dffULL);
+        Impl::loadPlaylist(m_impl->overworldMusic, *assets, {
+            "audio/gameplay_calm.wav", "audio/overworld_solitude.wav",
+            "audio/overworld_horizon.wav", "audio/overworld_nightfall.wav"
+        }, seed ^ 0xd1b54a32d192ed03ULL);
+        Impl::loadPlaylist(m_impl->netherMusic, *assets, {
+            "audio/nether_magma.wav", "audio/nether_souls.wav", "audio/nether_fortress.wav"
+        }, seed ^ 0x94d049bb133111ebULL);
+    }
+    size_t pluginMusicBytes = 0;
+    for (const auto& [key, registered] : Plugins::content().extensions.playlists) {
         try {
-            m_impl->menuMusic[0] =
-                Impl::loadMusic(*assets, "audio/menu_whimsy.wav");
-            m_impl->menuMusic[1] =
-                Impl::loadMusic(*assets, "audio/menu_spark.wav");
-            m_impl->overworldMusic[0] =
-                Impl::loadMusic(*assets, "audio/gameplay_calm.wav");
-            m_impl->overworldMusic[1] =
-                Impl::loadMusic(*assets, "audio/overworld_solitude.wav");
-            m_impl->overworldMusic[2] =
-                Impl::loadMusic(*assets, "audio/overworld_horizon.wav");
-            m_impl->overworldMusic[3] =
-                Impl::loadMusic(*assets, "audio/overworld_nightfall.wav");
+            Impl::Playlist playlist;
+            playlist.menu = registered.menu;
+            playlist.dimension = registered.dimension;
+            playlist.random = registered.random;
+            playlist.gap = registered.gap;
+            size_t bytes = 0;
+            for (const auto& path : registered.tracks) {
+                auto track = Impl::decodeMusic(AssetStore::readPath(path), true);
+                bytes += track.samples.size() * sizeof(int16_t);
+                if (pluginMusicBytes + bytes > 128 * 1024 * 1024)
+                    throw std::runtime_error("decoded plugin music exceeds global 128 MiB budget");
+                playlist.tracks.push_back(std::move(track));
+            }
+            if (playlist.tracks.empty()) continue;
+            m_impl->pluginPlaylists.push_back(std::move(playlist));
+            pluginMusicBytes += bytes;
         } catch (const std::exception& error) {
-            LOG_WARN("Music assets unavailable; continuing without music: " <<
-                     error.what());
-            m_impl->menuMusic = {};
-            m_impl->overworldMusic = {};
+            LOG_WARN("Plugin playlist unavailable: " << key << ": " << error.what());
         }
     }
-    size_t pluginMusicBytes=0;
-    for(const auto& pair:Plugins::content().extensions.playlists){const auto& registered=pair.second;try{Impl::PluginPlaylist p;p.menu=registered.menu;p.dimension=registered.dimension;p.random=registered.random;p.gap=registered.gap;size_t bytes=0;for(const auto& path:registered.tracks){auto track=Impl::decodeMusic(AssetStore::readPath(path),true);bytes+=track.samples.size()*sizeof(int16_t);if(pluginMusicBytes+bytes>128*1024*1024)throw std::runtime_error("decoded plugin music exceeds global 128 MiB budget");p.tracks.push_back(std::move(track));}m_impl->pluginPlaylists.push_back(std::move(p));pluginMusicBytes+=bytes;}catch(const std::exception& e){LOG_WARN("Plugin playlist unavailable: "<<registered.key<<": "<<e.what());}}
-    const uint64_t randomSeed = static_cast<uint64_t>(SDL_GetTicksNS()) ^
-        (static_cast<uint64_t>(reinterpret_cast<uintptr_t>(m_impl.get())) << 1);
-    m_impl->menuRandomState = randomSeed ^ 0x8a5cd789635d2dffULL;
-    m_impl->overworldRandomState = randomSeed ^ 0xd1b54a32d192ed03ULL;
-    if (m_impl->menuRandomState == 0) m_impl->menuRandomState = 1;
-    if (m_impl->overworldRandomState == 0) m_impl->overworldRandomState = 1;
-    m_impl->menuTrackIndex = Impl::randomTrack(
-        m_impl->menuRandomState, m_impl->menuMusic.size());
-    m_impl->overworldTrackIndex = Impl::randomTrack(
-        m_impl->overworldRandomState, m_impl->overworldMusic.size());
-    setMusicMode(m_impl->musicTarget.load());
+    setMusicMode(m_impl->musicTarget.load(), m_impl->musicDimension.load());
     const SDL_AudioSpec spec{SDL_AUDIO_F32, Impl::CHANNELS, Impl::SAMPLE_RATE};
     m_impl->stream = SDL_OpenAudioDeviceStream(
         SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, Impl::callback, m_impl.get());
@@ -445,10 +444,10 @@ bool AudioSystem::initialize(const AssetStore* assets) {
     }
     m_impl->initialized = true;
     LOG_INFO("SDL game audio initialized at 48 kHz stereo (menu music=" <<
-             (Impl::playlistAvailable(m_impl->menuMusic) ? "2/2" : "unavailable") <<
-             ", overworld music=" <<
-             (Impl::playlistAvailable(m_impl->overworldMusic)
-                  ? "4/4" : "unavailable") << ", plugin playlists=" << m_impl->pluginPlaylists.size() << ")");
+             m_impl->menuMusic.tracks.size() << "/2, overworld music=" <<
+             m_impl->overworldMusic.tracks.size() << "/4, nether music=" <<
+             m_impl->netherMusic.tracks.size() << "/3, plugin playlists=" <<
+             m_impl->pluginPlaylists.size() << ")");
     return true;
 }
 
@@ -475,12 +474,47 @@ bool AudioSystem::paused() const {
     return m_impl->paused;
 }
 
-void AudioSystem::setMusicMode(AudioMusicMode mode,uint32_t dim) {
-    int selected=-1;
-    for(size_t i=0;i<m_impl->pluginPlaylists.size();++i){const auto& p=m_impl->pluginPlaylists[i];if((mode==AudioMusicMode::Menu&&p.menu)||(mode!=AudioMusicMode::Menu&&!p.menu&&p.dimension==dim)){selected=static_cast<int>(i);break;}}
-    m_impl->pluginTarget.store(selected);
-    m_impl->musicDimension.store(dim);
+void AudioSystem::setMusicMode(AudioMusicMode mode, uint32_t dim) {
+    constexpr auto nether = static_cast<uint32_t>(DimensionId::Nether);
+    if (mode == AudioMusicMode::Nether) dim = nether;
+    if (mode != AudioMusicMode::Menu && dim == nether) mode = AudioMusicMode::Nether;
+    auto* stream = m_impl->stream;
+    if (stream && mode == musicMode() && dim == musicDimension()) return;
+
+    auto* playlist = mode == AudioMusicMode::Menu ? &m_impl->menuMusic
+                   : mode == AudioMusicMode::Nether ? &m_impl->netherMusic
+                   : &m_impl->overworldMusic;
+    float level = mode == AudioMusicMode::Menu ? .72f : .68f;
+    for (auto& plugin : m_impl->pluginPlaylists) {
+        if (plugin.menu == (mode == AudioMusicMode::Menu) &&
+            (plugin.menu || plugin.dimension == dim)) {
+            playlist = &plugin;
+            level = .70f;
+            break;
+        }
+    }
+
+    if (stream && !SDL_LockAudioStream(stream)) {
+        LOG_WARN("Could not lock music stream: " << SDL_GetError());
+        return;
+    }
+    // Drop queued audio on Nether transitions, including a switch while paused.
+    // No callback can submit the previous dimension's audio after the clear.
+    if (stream && (mode == AudioMusicMode::Nether || musicMode() == AudioMusicMode::Nether)
+        && !SDL_ClearAudioStream(stream))
+        LOG_WARN("Could not clear old dimension audio: " << SDL_GetError());
+    m_impl->musicDimension = dim;
     m_impl->musicTarget = mode;
+    m_impl->musicLevel = level;
+    m_impl->musicFade = 0;
+    m_impl->activeMusic = playlist->tracks.empty() ? nullptr : playlist;
+    if (m_impl->activeMusic) {
+        playlist->index = playlist->random
+            ? Impl::randomTrack(playlist->randomState, playlist->tracks.size()) : 0;
+        playlist->gapFrames = 0;
+        for (auto& track : playlist->tracks) track.outputCursor = 0;
+    }
+    if (stream) SDL_UnlockAudioStream(stream);
 }
 
 AudioMusicMode AudioSystem::musicMode() const {

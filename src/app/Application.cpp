@@ -648,6 +648,7 @@ private:
     void updateFrameState(float dt, RuntimeClock::Tick now) {
         // ── Update ────────────────────────────────────────────────
         const auto oldEpoch = m_session.lanStreamEpoch();
+        const bool wasReady = m_session.lanWorldReady();
         m_session.pollLan(RuntimeClock::seconds(now));
         if (m_session.hostingLan()) (void)m_lanDiscovery.advertise(m_session.lanAdvertisement());
         else m_lanDiscovery.stopAdvertising();
@@ -662,7 +663,7 @@ private:
         }
         if (m_session.joiningLan() && m_session.lanWorldReady()) {
             m_ui.survivalInventory.setCreativeAccess(m_session.playerState().gameMode() == GameMode::Creative);
-            if (oldEpoch != m_session.lanStreamEpoch() && m_flow.state() != GameState::LoadingWorld) m_flow.beginDimensionLoading();
+            if (!wasReady || oldEpoch != m_session.lanStreamEpoch()) m_flow.onWorldChanged();
         }
         m_session.updateDaylight(dt, m_flow.state() == GameState::Playing || m_session.hostingLan());
         if (m_flow.state() != GameState::Playing || m_ui.inventoryOpen ||
@@ -684,8 +685,12 @@ private:
         } else {
             if (m_session.hostingLan() || (m_session.joiningLan() && m_flow.state() == GameState::Paused))
                 m_session.updatePlaying(dt, m_renderer.get(), m_sessionFeedback, false);
-            if (m_flow.state() == GameState::LoadingWorld && m_session.advanceLoading(m_renderer.get(), now))
-                m_flow.completeLoading();
+            if (m_flow.state() == GameState::LoadingWorld) {
+                const auto before = m_session.activeDimension();
+                const bool ready = m_session.advanceLoading(m_renderer.get(), now);
+                if (before != m_session.activeDimension()) m_flow.onWorldChanged();
+                if (ready) m_flow.completeLoading();
+            }
         }
     }
 

@@ -27,6 +27,10 @@ original procedural ambience distinguish biomes. Lava moves faster; placed water
 evaporates. Soul sand slows movement, soul fire hurts, and fire resistance protects
 against the corresponding heat damage.
 
+Three [original tracks](../assets/audio/README.md) play across all five biomes.
+Entering the Nether stops Overworld music immediately. If the Nether soundtrack
+is unavailable, ambient sounds continue without an Overworld music fallback.
+
 ## Travel and respawn
 
 Ignite an obsidian rectangle using flint and steel. Either axis and omitted corners

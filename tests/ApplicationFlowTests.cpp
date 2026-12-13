@@ -534,6 +534,72 @@ int main(int argc,char** argv) try {
                 "reopening a save starts with the cached chunk loading phase");
         require(loadWorld(harness.session, harness.stub, harness.clock),
                 "existing-world loading retains complete LOD coverage");
+        harness.flow.completeLoading();
+        harness.session.configureLod(
+            {false, 16, LodAggressiveness::PowerSaver, LodPrecision::Low});
+        constexpr auto nether = static_cast<uint32_t>(DimensionId::Nether);
+        {
+            Harness guest(root / "music-guest", *window);
+            guest.session.configureLod(
+                {false, 16, LodAggressiveness::PowerSaver, LodPrecision::Low});
+            require(harness.session.openLanRoom(0, 2, true) &&
+                    guest.flow.joinLanGame("::1", harness.session.lanPort()),
+                    "open loopback room for music transitions");
+            auto awaitDimension = [&](DimensionId target) {
+                for (int i = 0; i < 1000; ++i) {
+                    const double now = RuntimeClock::seconds(harness.clock.now());
+                    harness.session.pollLan(now);
+                    guest.session.pollLan(now);
+                    if (guest.session.lanWorldReady() && guest.session.activeDimension() == target) {
+                        guest.flow.onWorldChanged();
+                        return;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                require(false, "guest receives the requested dimension");
+            };
+            awaitDimension(DimensionId::Overworld);
+            require(guest.audio.musicMode() == AudioMusicMode::Overworld,
+                    "first LAN authority replaces menu music during loading");
+            const auto roster = harness.session.roomRoster();
+            require(roster.size() == 2 && harness.session.pluginTravel(roster.back().id, nether),
+                    "host moves guest into Nether while still loading");
+            awaitDimension(DimensionId::Nether);
+            require(guest.flow.state() == GameState::LoadingWorld &&
+                    guest.audio.musicMode() == AudioMusicMode::Nether &&
+                    guest.audio.musicDimension() == nether &&
+                    harness.audio.musicMode() == AudioMusicMode::Overworld,
+                    "LAN music follows the local player independently of the host");
+            guest.flow.backToMainMenu();
+            harness.session.closeLanRoom();
+        }
+        require(harness.session.switchDimension(DimensionId::Nether, harness.clock.now()),
+                "local player enters Nether");
+        harness.flow.beginDimensionLoading();
+        require(harness.audio.musicMode() == AudioMusicMode::Nether &&
+                harness.audio.musicDimension() == nether, "Nether music starts at the loading gate");
+        require(loadWorld(harness.session, harness.stub, harness.clock), "Nether loads");
+        harness.flow.completeLoading();
+        harness.die();
+        harness.flow.respawnPlayer();
+        require(!harness.session.isPlayerDead(), "Nether respawn finds a valid landing");
+        require(harness.session.activeDimension() == DimensionId::Overworld, "respawn returns to Overworld");
+        require(harness.audio.musicMode() == AudioMusicMode::Overworld &&
+                harness.audio.musicDimension() == 0, "respawn without anchor restores Overworld music");
+        require(loadWorld(harness.session, harness.stub, harness.clock), "respawn finishes loading");
+        harness.flow.completeLoading();
+        require(harness.session.switchDimension(DimensionId::Nether, harness.clock.now()),
+                "return to Nether to save the world");
+        harness.flow.beginDimensionLoading();
+        require(loadWorld(harness.session, harness.stub, harness.clock), "return to Nether completes");
+        harness.flow.completeLoading();
+        harness.flow.backToMainMenu();
+        require(harness.audio.musicMode() == AudioMusicMode::Menu, "leaving Nether restores menu music");
+        harness.flow.startGame(id, false);
+        require(harness.audio.musicMode() == AudioMusicMode::Nether &&
+                harness.audio.musicDimension() == nether, "reopening a Nether save selects Nether directly");
+        require(loadWorld(harness.session, harness.stub, harness.clock), "Nether save loads");
+        harness.flow.completeLoading();
         Config::RENDER_DISTANCE = oldRenderDistance;
     }
 

@@ -7,7 +7,8 @@ class AssetStore;
 
 enum class AudioMusicMode {
     Menu,
-    Overworld
+    Overworld,
+    Nether
 };
 
 enum class FishingSound { Cast, Splash, Bite, Reel };

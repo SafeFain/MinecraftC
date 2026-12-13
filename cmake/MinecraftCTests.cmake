@@ -746,6 +746,16 @@ if(BUILD_TESTING)
     set_tests_properties(client_settings_bindings_and_inventory_gestures PROPERTIES
         ENVIRONMENT "SDL_AUDIODRIVER=dummy")
 
+    if(SDL_DISKAUDIO)
+        add_executable(dimension_music_tests tests/DimensionMusicTests.cpp)
+        target_include_directories(dimension_music_tests PRIVATE src)
+        target_link_libraries(dimension_music_tests PRIVATE
+            minecraftc_platform_sdl minecraftc_assets minecraftc_content_registry
+            minecraftc_sdk minecraftc_log minecraftc_core minecraftc_platform
+            glm::glm ${MINECRAFTC_SDL_TARGET})
+        minecraftc_add_test(NAME dimension_music_isolation COMMAND dimension_music_tests)
+    endif()
+
     add_executable(input_routing_tests tests/InputRoutingTests.cpp)
     target_link_libraries(input_routing_tests PRIVATE
         minecraftc_log minecraftc_core glm::glm ${MINECRAFTC_SDL_TARGET} minecraftc_platform

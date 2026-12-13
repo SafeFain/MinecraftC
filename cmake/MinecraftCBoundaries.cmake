@@ -64,6 +64,7 @@ minecraftc_header_boundary(src/plugins/ContentMutation.h minecraftc_content_regi
     src/plugins/official_heaven/HeavenProvider.h
     tests/BlockShapesIntegration.h
     tests/DimensionIntegration.h
+    tests/DimensionMusicTests.cpp
     tests/EntityModelRegistryTests.cpp
     tests/GenerationPolicyV2Integration.h
     tests/HeavenContentFixture.h

@@ -22,7 +22,11 @@ import minecraftc.core.window;
 #endif
 
 namespace {
-AudioMusicMode musicModeFor(DimensionId) { return AudioMusicMode::Overworld; }
+void selectWorldMusic(AudioSystem& audio, DimensionId dimension) {
+    const auto mode = dimension == DimensionId::Nether
+        ? AudioMusicMode::Nether : AudioMusicMode::Overworld;
+    audio.setMusicMode(mode, static_cast<uint32_t>(dimension));
+}
 }
 
 GameFlowController::GameFlowController(
@@ -40,7 +44,7 @@ void GameFlowController::startGame(const std::string& worldId, bool newWorld) {
     saveCurrentWorld();
     const GameMode mode = m_session.startWorld(
         worldId, newWorld, m_clock.now());
-    m_audio.setMusicMode(musicModeFor(m_session.activeDimension()),static_cast<uint32_t>(m_session.activeDimension()));
+    selectWorldMusic(m_audio, m_session.activeDimension());
 
     m_state = GameState::LoadingWorld;
     m_ui.hotbar.setInventory(mode == GameMode::Spectator
@@ -66,8 +70,16 @@ void GameFlowController::completeLoading() {
     m_window.setCursorLocked(true);
 }
 
+void GameFlowController::onWorldChanged() {
+    // LAN authority and deferred anchor respawns can both arrive mid-load.
+    if (m_state == GameState::LoadingWorld)
+        selectWorldMusic(m_audio, m_session.activeDimension());
+    else
+        beginDimensionLoading();
+}
+
 void GameFlowController::beginDimensionLoading() {
-    m_audio.setMusicMode(musicModeFor(m_session.activeDimension()),static_cast<uint32_t>(m_session.activeDimension()));
+    selectWorldMusic(m_audio, m_session.activeDimension());
     m_state = GameState::LoadingWorld;
     m_session.setLocalControl(false);
     m_window.setCursorLocked(false);

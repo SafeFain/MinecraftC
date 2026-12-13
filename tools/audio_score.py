@@ -69,6 +69,33 @@ SANCTUM_CHORDS = (
 
 SANCTUM_CHIMES = (84, 79, 88, 83, 86, 81, 91, 86)
 
+# Eight-beat spans. Each melody entry pairs a call with its answer (-1 rests).
+MAGMA_CHORDS = (
+    (31, 38, 43), (31, 39, 44), (31, 38, 46), (32, 39, 48),
+    (31, 38, 46), (29, 36, 44), (28, 35, 41), (30, 37, 45),
+    (31, 38, 43), (32, 39, 46), (26, 38, 45), (31, 38, 44),
+)
+MAGMA_CALLS = ((-1, -1), (51, -1), (55, 56), (51, 48), (55, 56), (53, 48),
+               (52, 47), (49, 54), (58, 56), (55, 51), (50, 45), (43, -1))
+
+SOULS_CHORDS = (
+    (38, 45, 52), (38, 48, 53), (34, 45, 50), (36, 43, 50),
+    (38, 45, 52), (33, 43, 52), (41, 48, 55), (40, 47, 53),
+    (34, 41, 48), (36, 43, 50), (33, 40, 48), (38, 45, 52),
+)
+SOULS_CALLS = ((-1, -1), (76, -1), (81, 77), (74, -1), (76, 69), (-1, 72),
+               (79, 84), (83, 77), (81, 77), (74, 67), (72, -1), (69, -1))
+
+FORTRESS_CHORDS = (
+    (33, 40, 48), (33, 41, 47), (33, 40, 48), (32, 40, 47),
+    (29, 36, 45), (28, 40, 44), (33, 40, 48), (36, 43, 52),
+    (38, 45, 53), (34, 41, 50), (35, 41, 50), (28, 40, 44),
+    (33, 40, 48), (32, 40, 47), (29, 36, 45), (28, 40, 47),
+)
+FORTRESS_CALLS = ((-1, -1), (59, -1), (64, 60), (59, 56), (57, 60), (59, 56),
+                  (64, 69), (67, 64), (65, 62), (58, 62), (65, 71), (68, 64),
+                  (72, 69), (68, 64), (60, 57), (56, -1))
+
 
 @dataclass(frozen=True)
 class Track:
@@ -103,6 +130,12 @@ TRACKS = (
           "bowed", "bowed", .058, .29, 3.1, .07),
     Track("overworld_nightfall", 54, 96, 601, NIGHTFALL_CHORDS, NIGHTFALL_LIGHTS,
           "pad", "bell", .048, .25, 2.9, .055),
+    Track("nether_magma", 48, 96, 907, MAGMA_CHORDS, MAGMA_CALLS,
+          "bowed", "bowed", .064, .19, 2.8, .025),
+    Track("nether_souls", 48, 96, 1009, SOULS_CHORDS, SOULS_CALLS,
+          "pad", "air", .050, .36, 4.2, .105),
+    Track("nether_fortress", 70, 128, 1103, FORTRESS_CHORDS, FORTRESS_CALLS,
+          "organ", "organ", .058, .28, 3.6, .065),
     Track("heaven_ether", 56, 96, 701, HEAVEN_CHORDS, HEAVEN_MELODY,
           "pad", "bell", .059, .31, 3.4, .085),
     Track("heaven_sanctum", 48, 96, 809, SANCTUM_CHORDS, SANCTUM_CHIMES,
@@ -141,6 +174,52 @@ def voice_lead(chord: tuple, previous: tuple) -> tuple:
     return tuple(result)
 
 
+def arrange_nether(track: Track, add):
+    magma = track.name == "nether_magma"
+    souls = track.name == "nether_souls"
+    for i, (chord, (call, answer)) in enumerate(zip(track.chords, track.melody, strict=True)):
+        beat = i * 8
+        intro = beat < 16
+        ending = beat >= track.beats - 16
+        bridge = track.beats // 2 <= beat < track.beats // 2 + 16
+        returning = beat >= track.beats // 2 + 16
+        strength = .65 if intro else .72 if ending else 1.0
+        side = .46 if i % 2 else -.46
+        bass, fifth, top = chord
+        add(beat - .5, 9.5, bass, track.bed, .042 * strength)
+        add(beat, 8.8, fifth, track.bed, .023 * strength, -side)
+        if not intro or i:
+            add(beat + .75, 7.8, top, "air" if souls else track.bed, .025 * strength, side)
+        if magma:
+            # Paired low pulses fall away under the two rising bridge chords.
+            for offset in ((0, 4) if intro or ending else (0, 1.5, 4, 5.5)):
+                if not bridge:
+                    add(beat + offset, 1.8, bass + 12, "piano",
+                        (.081 if offset in (0, 4) else .036) * strength)
+            add(beat + .5, 4.7, call, track.lead, .046 * strength, side)
+            add(beat + 4, 4.3, answer, track.lead, .037 * strength, -side)
+            if returning:
+                add(beat + 2.5, 5, top + 12, "pad", .018 * strength, -side)
+        elif souls:
+            add(beat + 1, 7.5, call, track.lead, .043 * strength, side)
+            add(beat + (3 if bridge else 5), 4.8, answer, "bell", .032 * strength, -side)
+            if returning or bridge:
+                add(beat + 2, 6.5, top + 12, "air", .021 * strength, -side)
+                if not ending:
+                    add(beat + 1, 4, call, "bell", .019, side)
+        else:
+            order = (top, fifth, bass, fifth) if bridge or returning else (bass, fifth, top, fifth)
+            for j, offset in enumerate((0, 1.5, 2, 5.5)):
+                if (intro or ending) and j % 2:
+                    continue
+                add(beat + offset, 1.7, order[j] + 12, "pluck", .050 * strength,
+                    side if j % 2 else -side)
+            add(beat + 1, 3.5, call, track.lead, .032 * strength, -.22)
+            add(beat + 4, 4, answer, track.lead, .028 * strength, .22)
+            if returning and not ending:
+                add(beat + 6, 3, fifth + 24, "piano", .026, side)
+
+
 def compose(track: Track) -> tuple[Event, ...]:
     """Six/eight four-bar phrases: introduction, theme, contrast, varied return."""
     events = []
@@ -161,6 +240,10 @@ def compose(track: Track) -> tuple[Event, ...]:
         spread = (variation(track.seed, identity * 3 + 2) - .5) * .08
         events.append(Event((beat + jitter) % track.beats, duration, midi, voice,
                             velocity * dynamic, max(-.7, min(.7, pan + spread))))
+
+    if track.name.startswith("nether_"):
+        arrange_nether(track, add)
+        return tuple(sorted(events, key=lambda event: (event.beat, event.midi, event.voice)))
 
     previous = ()
     for phrase in range(phrases):

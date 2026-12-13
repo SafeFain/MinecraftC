@@ -51,6 +51,10 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(len({track.name for track in TRACKS}), len(TRACKS))
         self.assertTrue(any(track.heaven for track in TRACKS))
         self.assertTrue(any(not track.heaven for track in TRACKS))
+        nether = [t for t in TRACKS if t.name.startswith("nether_")]
+        self.assertEqual({t.name for t in nether},
+                         {"nether_magma", "nether_souls", "nether_fortress"})
+        self.assertEqual(len({t.melody for t in nether}), 3)
         for track in TRACKS:
             events = compose(track)
             self.assertEqual(events, compose(track))
@@ -124,7 +128,8 @@ class EngineTests(unittest.TestCase):
 
             with redirect_stdout(io.StringIO()) as output:
                 generator.main(["--list", "--output", str(base)])
-            self.assertEqual(len(output.getvalue().splitlines()), 8)
+            self.assertEqual([line.split(":")[0] for line in output.getvalue().splitlines()],
+                             [t.name for t in TRACKS])
             self.assertFalse(base.exists())
             with patch.object(generator, "write_track", side_effect=short_render), redirect_stdout(io.StringIO()):
                 generator.main(["--track", "menu_spark", "--track", "heaven_ether",
