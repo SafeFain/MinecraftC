@@ -110,6 +110,10 @@ public:
     virtual void tick(float dt) { m_fade.tick(dt,true,0.16f); }
     float opacity() const { return m_fade.value; }
     void resetTransition() { m_fade.value=0; }
+    void resumeFromSubmenu(double x, double y) {
+        resetTransition();
+        if (m_pointerFocus) onMouseMove(x, y);
+    }
 
     virtual void render(UIRenderer& ui, int screenWidth, int screenHeight) = 0;
     virtual void onKeyPress(int key, int mods = 0) = 0;

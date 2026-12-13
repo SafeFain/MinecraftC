@@ -469,14 +469,17 @@ private:
             actions.setPvp = [this](bool enabled) { m_session.setLanPvp(enabled); };
             actions.back = [this, host] {
                 if (!host) m_lanDiscovery.stopBrowsing();
-                if (host) m_ui.activeMenu = std::make_unique<PauseMenu>(m_ui.menuCallbacks, m_ui.localization);
-                else m_flow.showMainMenu();
+                m_flow.closeSubmenu();
             };
-            m_ui.activeMenu = std::make_unique<LanMenu>(std::move(actions), m_ui.localization, &m_clipboard, m_session.lanNickname());
+            m_flow.openSubmenu(std::make_unique<LanMenu>(
+                std::move(actions), m_ui.localization, &m_clipboard, m_session.lanNickname()));
         };
         m_ui.menuCallbacks.onOpenLanJoin = [showLan] { showLan(false); };
         m_ui.menuCallbacks.onOpenLanHost = [showLan] { showLan(true); };
-        m_ui.menuCallbacks.onOpenPlugins=[this]{m_ui.activeMenu=std::make_unique<PluginMenu>(m_plugins,m_ui.localization,[this]{m_flow.showMainMenu();});};
+        m_ui.menuCallbacks.onOpenPlugins = [this] {
+            m_flow.openSubmenu(std::make_unique<PluginMenu>(
+                m_plugins, m_ui.localization, [this] { m_flow.closeSubmenu(); }));
+        };
         m_ui.menuCallbacks.onOpenWorld = [this](const std::string& id) {
             try {m_flow.startGame(id, false);} catch(const std::exception& error){LOG_ERROR(error.what());m_flow.showCommandMessage(error.what());}
         };
@@ -548,22 +551,12 @@ private:
         };
 
         m_ui.menuCallbacks.onOpenSettings = [this]() {
-            // Save current state to restore the correct menu on back
-            GameState prevState = m_flow.state();
-            MenuCallbacks prevCallbacks = m_ui.menuCallbacks;
-            m_ui.activeMenu = std::make_unique<SettingsMenu>(m_clientSettings,
+            const auto backdrop = m_flow.state() == GameState::Paused
+                ? MenuBackdrop::World : MenuBackdrop::Blocks;
+            m_flow.openSubmenu(std::make_unique<SettingsMenu>(m_clientSettings,
                 [this]() { applyClientSettings(); },
-                [this, prevState, prevCallbacks]() {
-                m_flow.restoreState(prevState);
-                if (prevState == GameState::Paused) {
-                    m_ui.activeMenu = std::make_unique<PauseMenu>(
-                        prevCallbacks, m_ui.localization);
-                } else {
-                    m_flow.showMainMenu();
-                }
-            }, m_ui.localization, [this]() {
-                return m_renderer->voxelGiStatus();
-            }, prevState == GameState::Paused ? MenuBackdrop::World : MenuBackdrop::Blocks);
+                [this]() { m_flow.closeSubmenu(); }, m_ui.localization,
+                [this]() { return m_renderer->voxelGiStatus(); }, backdrop));
         };
 
         // ── Show main menu ────────────────────────────────────────────

@@ -31,6 +31,7 @@
 #include "ui/Menu.h"
 #include "ui/SettingsMenu.h"
 #include "ui/LanMenu.h"
+#include "ui/PluginMenu.h"
 #include "game/SaveStore.h"
 #include "ui/UIRenderer.h"
 #include "ui/UIStyle.h"
@@ -459,6 +460,44 @@ int main(int argc,char** argv) try {
         }
     }
 
+    {
+        Plugins::PluginManager plugins(RuntimePaths{});
+        Harness harness(root / "menu-return", *window);
+        auto& ui = harness.ui;
+        auto& flow = harness.flow;
+        const auto back = [&] { flow.closeSubmenu(); };
+        int refreshes = 0;
+        std::string opened;
+        ui.menuCallbacks.onOpenWorld = [&](const std::string& id) { opened = id; };
+        ui.menuCallbacks.onRefreshWorlds = [&] {
+            ++refreshes;
+            return harness.session.listWorlds();
+        };
+        flow.showMainMenu();
+        Menu* home = ui.activeMenu.get();
+        // A new save should only appear after an explicit refresh.
+        const auto id = harness.session.createWorld(
+            "New save", 42, GameMode::Survival, Difficulty::Normal, false);
+        const auto roundTrip = [&](std::unique_ptr<Menu> submenu) {
+            ui.tick(.5f);
+            flow.openSubmenu(std::move(submenu));
+            ui.activeMenu->onKeyPress(Key::Escape);
+            require(ui.activeMenu.get() == home && flow.state() == GameState::MainMenu &&
+                    ui.activeMenu->opacity() == 0 && refreshes == 0,
+                    "submenu back restores the existing home without refreshing saves");
+        };
+        roundTrip(std::make_unique<SettingsMenu>(harness.settings, [] {}, back, ui.localization));
+        roundTrip(std::make_unique<PluginMenu>(plugins, ui.localization, back));
+        LanMenuActions actions;
+        actions.back = back;
+        roundTrip(std::make_unique<LanMenu>(actions, ui.localization, &harness.clipboard, "Player"));
+        home->onKeyPress(Key::Enter); // Singleplayer
+        home->onKeyPress(Key::Enter); // Empty list focuses Refresh
+        home->onKeyPress(Key::Enter); // Select the new save
+        home->onKeyPress(Key::Enter); // Open it
+        require(refreshes == 1 && opened == id,
+                "explicit world refresh discovers new saves after submenu returns");
+    }
     {
         Harness harness(root / "lan-cancellation", *window);
         require(harness.flow.joinLanGame("127.0.0.1", 9), "direct join enters pending network loading");
@@ -1059,6 +1098,12 @@ int main(int argc,char** argv) try {
                 "pause enters the paused state");
         require(harness.ui.activeMenu != nullptr,
                 "pause opens the pause menu");
+        Menu* paused = harness.ui.activeMenu.get();
+        harness.flow.openSubmenu(std::make_unique<SettingsMenu>(
+            harness.settings, [] {}, [&] { harness.flow.closeSubmenu(); }, harness.ui.localization));
+        harness.ui.activeMenu->onKeyPress(Key::Escape);
+        require(harness.flow.state() == GameState::Paused && harness.ui.activeMenu.get() == paused,
+                "settings opened while paused restores the pause menu");
         harness.flow.resume();
         require(harness.flow.state() == GameState::Playing &&
                     !harness.ui.activeMenu,

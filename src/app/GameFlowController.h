@@ -4,6 +4,7 @@
 #include "ui/Menu.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 
 class AudioSystem;
@@ -21,8 +22,8 @@ struct ItemStack;
 // game states plus the UI/session actions those transitions perform: starting
 // and leaving worlds, pause/resume, respawn, inventory and command console,
 // creative item grants and item dropping. All collaborators are injected as
-// references (app-layer component pattern); the controller owns no other
-// state, so it is directly testable without a renderer.
+// references (app-layer component pattern), so it is directly testable
+// without a renderer.
 
 class GameFlowController {
 public:
@@ -32,9 +33,6 @@ public:
                        ClientSettings& settings, platform::Clipboard& clipboard);
 
     GameState state() const { return m_state; }
-    // Used only by the settings-menu back path, which restores the menu and
-    // state that were active before settings were opened.
-    void restoreState(GameState state) { m_state = state; }
 
     // State transitions
     void startGame(const std::string& worldId, bool newWorld);
@@ -49,6 +47,8 @@ public:
     void respawnPlayer();
 
     // UI transitions
+    void openSubmenu(std::unique_ptr<Menu> submenu);
+    void closeSubmenu();
     void openInventory();
     void closeInventory();
     void openCommandInput(const std::string& initialText = {});
@@ -73,6 +73,7 @@ public:
 
 private:
     GameState m_state = GameState::MainMenu;
+    std::unique_ptr<Menu> m_parentMenu;
     GameSession& m_session;
     GameUiController& m_ui;
     GameScenePresenter& m_scene;

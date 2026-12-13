@@ -16,6 +16,7 @@
 #include "Config.h"
 
 #include <glm/glm.hpp>
+#include <utility>
 
 #if defined(MINECRAFTC_USE_NAMED_MODULES)
 import minecraftc.core.window;
@@ -263,7 +264,21 @@ void GameFlowController::saveCurrentWorld() {
     });
 }
 
+void GameFlowController::openSubmenu(std::unique_ptr<Menu> submenu) {
+    // Keep the parent and its inspected world list alive across menu-only trips.
+    m_ui.activeMenu->onPointerCancel();
+    m_parentMenu = std::move(m_ui.activeMenu);
+    m_ui.activeMenu = std::move(submenu);
+}
+
+void GameFlowController::closeSubmenu() {
+    if (!m_parentMenu) return;
+    m_ui.activeMenu = std::move(m_parentMenu);
+    m_ui.activeMenu->resumeFromSubmenu(m_ui.mouseScreenX, m_ui.mouseScreenY);
+}
+
 void GameFlowController::showMainMenu() {
+    m_parentMenu.reset();
     m_audio.setMusicDimension(std::nullopt);
     m_ui.activeMenu = std::make_unique<MainMenu>(
         m_ui.menuCallbacks, m_session.listWorlds(), m_settings,
@@ -272,6 +287,7 @@ void GameFlowController::showMainMenu() {
 
 bool GameFlowController::joinLanGame(const std::string& address, uint16_t port) {
     if (!m_session.joinLanRoom(address, port, RuntimeClock::seconds(m_clock.now()))) return false;
+    m_parentMenu.reset();
     m_state = GameState::LoadingWorld; m_ui.activeMenu.reset();
     m_ui.inventoryOpen = m_ui.tradeOpen = m_ui.containerOpen = false;
     m_ui.commandOpen = false; m_ui.hotbar.setInventory(&m_session.inventory());
