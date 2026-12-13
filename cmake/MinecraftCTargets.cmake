@@ -431,12 +431,20 @@ set(MINECRAFTC_SESSION_SOURCES
     src/app/GameScenePresenter.cpp
     src/app/GameSession.cpp
     src/app/GameSessionClient.cpp
+    src/app/GameSessionCommands.cpp
+    src/app/GameSessionDimension.cpp
     src/app/GameSessionInventory.cpp
     src/app/GameSessionLan.cpp
     src/app/GameSessionLanEvents.cpp
     src/app/GameSessionLanLod.cpp
     src/app/GameSessionLanSleep.cpp
+    src/app/GameSessionLoading.cpp
     src/app/GameSessionNether.cpp
+    src/app/GameSessionPersistence.cpp
+    src/app/GameSessionPlayer.cpp
+    src/app/GameSessionPlugins.cpp
+    src/app/GameSessionSurvival.cpp
+    src/app/GameSessionUpdate.cpp
     src/app/GameUiController.cpp)
 function(minecraftc_add_session target scene)
     minecraftc_add_engine_library(${target} ${MINECRAFTC_SESSION_SOURCES})

@@ -14,10 +14,62 @@ inline void frame(World& world,glm::ivec3 origin,bool alongZ=false,int width=2,i
     }
     check(NetherPortal::ignite(world,origin),"session gate ignition");
 }
+
+inline void checkFrameOrder(const std::filesystem::path& saves) {
+    ScenarioSession session(saves);
+    SessionScenario::ensureWorld(session, 7, GameMode::Creative);
+    frame(SessionScenario::netherFlat(session, DimensionId::Overworld), {-8,65,-8});
+    frame(SessionScenario::netherFlat(session, DimensionId::Nether), {-1,65,-1}, true);
+    auto& player = SessionScenario::player(session);
+    player.setPosition({.5,65.01,.5});
+
+    struct RestorePluginState {
+        Plugins::Dispatcher dispatcher = Plugins::dispatcher();
+        std::string fault = Plugins::runtimeFault();
+        ~RestorePluginState() {
+            Plugins::dispatcher() = std::move(dispatcher);
+            Plugins::setRuntimeFault(std::move(fault));
+        }
+    } restore;
+    std::vector<std::string> events;
+    bool failPre = false;
+    Plugins::dispatcher() = [&](MC_Event& event) {
+        if (event.kind == MC_UPDATE_PRE) {
+            events.emplace_back("pre");
+            if (failPre) Plugins::setRuntimeFault("frame test");
+        } else if (event.kind == MC_UPDATE_POST) {
+            events.emplace_back("post");
+        }
+    };
+    GameSession::Feedback feedback;
+    feedback.setRainVolume = [&](float) { events.emplace_back("rain"); };
+    feedback.dimensionLoading = [&] { events.emplace_back("loading"); };
+
+    session.updatePlaying(.05f, nullptr, feedback);
+    check(events == std::vector<std::string>{"pre", "rain", "post"},
+          "plugin callbacks must bracket the frame");
+
+    events.clear();
+    failPre = true;
+    session.updatePlaying(.05f, nullptr, feedback);
+    check(events == std::vector<std::string>{"pre"}, "plugin fault must stop the frame");
+    Plugins::setRuntimeFault({});
+
+    events.clear();
+    failPre = false;
+    player.setPosition({-7.5,65.01,-7.5});
+    session.updatePlaying(.05f, nullptr, feedback);
+    check(session.activeDimension() == DimensionId::Nether && session.worldLoadingPending() &&
+          events == std::vector<std::string>{"pre", "rain", "loading"},
+          "portal transfer must stop the frame before the post callback");
+    session.leaveWorld();
+}
+
 inline int run() {
     Plugins::mutableContentState()=Plugins::ContentState{};
     const auto root=std::filesystem::temp_directory_path()/"minecraftc-nether-session";
     std::filesystem::remove_all(root);Config::RENDER_DISTANCE=0;
+    checkFrameOrder(root/"frame-saves");
     {
         ScenarioSession session(root/"saves");
         const auto id=session.createWorld("Native session",7,GameMode::Survival,Difficulty::Normal,true,WorldType::Superflat);

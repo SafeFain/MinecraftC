@@ -371,6 +371,15 @@ private:
     bool pendingRespawn = false;
     struct PortalState {double inside=0;float cooldown=0,retry=0;};
     std::map<uint64_t,PortalState> portalStates;
+
+    void updateSleepState(float dt, const Feedback& feedback);
+    void updateRainExposure(const Feedback& feedback);
+    void processFishingFeedback(const Feedback& feedback);
+    void updateDimensions(float dt, const Feedback& feedback);
+    void processGuestDeaths();
+    void processWorldEvents(const Feedback& feedback);
+    void processPlayerDeath(const Feedback& feedback);
+    void updateAutosave(float dt, const Feedback& feedback);
     void simulateDimension(DimensionId id, const std::vector<EntityPlayerView>& views,
                            float dt, const Feedback& feedback, size_t& fluidRemaining,
                            std::chrono::steady_clock::time_point fluidDeadline);
