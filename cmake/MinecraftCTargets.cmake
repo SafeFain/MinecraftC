@@ -51,6 +51,13 @@ set(MINECRAFTC_VULKAN_BACKEND_SOURCES
     src/renderer/backend/vulkan/VulkanPipelineFactory.cpp
     src/renderer/backend/vulkan/VulkanPluginBackend.cpp
     src/renderer/backend/vulkan/VulkanRenderer.cpp
+    src/renderer/backend/vulkan/VulkanDevice.cpp
+    src/renderer/backend/vulkan/VulkanFrame.cpp
+    src/renderer/backend/vulkan/VulkanFramePreparation.cpp
+    src/renderer/backend/vulkan/VulkanGpuResources.cpp
+    src/renderer/backend/vulkan/VulkanPostProcess.cpp
+    src/renderer/backend/vulkan/VulkanScenePass.cpp
+    src/renderer/backend/vulkan/VulkanVoxelGI.cpp
     src/renderer/backend/vulkan/VulkanResources.cpp
     src/renderer/backend/vulkan/VulkanUIRenderer.cpp
     src/renderer/backend/vulkan/VulkanUIRenderer.h

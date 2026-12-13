@@ -39,8 +39,10 @@
 #include <unordered_map>
 #include <vector>
 
-
-
+using vkhelp::require;
+using vkhelp::loadRgbaTexture;
+using vkp::ChunkEnvironmentUniforms;
+using vkp::SkyUniforms;
 
 VulkanRenderer::VulkanRenderer() = default;
 
