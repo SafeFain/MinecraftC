@@ -40,9 +40,8 @@ struct AudioSystem::Impl {
     };
     struct Playlist {
         std::vector<MusicTrack> tracks;
-        bool menu = false;
+        std::optional<DimensionId> dimension;
         bool random = true;
-        uint32_t dimension = 0;
         float gap = 0;
         size_t index = 0;
         uint64_t randomState = 1;
@@ -56,8 +55,7 @@ struct AudioSystem::Impl {
     float musicFade = 0.0f;
     float musicLevel = 0.0f;
     float netherGain=0,netherLow=0,netherPhase=0,netherAir=0;
-    std::atomic<AudioMusicMode> musicTarget{AudioMusicMode::Menu};
-    std::atomic<uint32_t> musicDimension{0};
+    std::optional<DimensionId> musicDimension;
     std::atomic<float> masterVolume{1.0f};
     std::atomic<float> musicVolume{1.0f};
     std::atomic<float> weatherVolume{1.0f};
@@ -244,7 +242,7 @@ struct AudioSystem::Impl {
         const float explosionPanValue = std::clamp(explosionPan.load(), -1.0f, 1.0f);
         const float explosionLeft = std::sqrt(0.5f * (1.0f - explosionPanValue));
         const float explosionRight = std::sqrt(0.5f * (1.0f + explosionPanValue));
-        const bool nether = musicTarget.load() == AudioMusicMode::Nether;
+        const bool nether = musicDimension == DimensionId::Nether;
         const bool rotateNether = activeMusic == &netherMusic && netherMusic.tracks.size() > 1;
         for (size_t frame = 0; frame < frameCount; ++frame) {
             float left = 0.0f;
@@ -406,8 +404,8 @@ bool AudioSystem::initialize(const AssetStore* assets) {
     for (const auto& [key, registered] : Plugins::content().extensions.playlists) {
         try {
             Impl::Playlist playlist;
-            playlist.menu = registered.menu;
-            playlist.dimension = registered.dimension;
+            if (!registered.menu)
+                playlist.dimension = static_cast<DimensionId>(registered.dimension);
             playlist.random = registered.random;
             playlist.gap = registered.gap;
             size_t bytes = 0;
@@ -425,7 +423,7 @@ bool AudioSystem::initialize(const AssetStore* assets) {
             LOG_WARN("Plugin playlist unavailable: " << key << ": " << error.what());
         }
     }
-    setMusicMode(m_impl->musicTarget.load(), m_impl->musicDimension.load());
+    setMusicDimension(m_impl->musicDimension);
     const SDL_AudioSpec spec{SDL_AUDIO_F32, Impl::CHANNELS, Impl::SAMPLE_RATE};
     m_impl->stream = SDL_OpenAudioDeviceStream(
         SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, Impl::callback, m_impl.get());
@@ -474,20 +472,18 @@ bool AudioSystem::paused() const {
     return m_impl->paused;
 }
 
-void AudioSystem::setMusicMode(AudioMusicMode mode, uint32_t dim) {
-    constexpr auto nether = static_cast<uint32_t>(DimensionId::Nether);
-    if (mode == AudioMusicMode::Nether) dim = nether;
-    if (mode != AudioMusicMode::Menu && dim == nether) mode = AudioMusicMode::Nether;
+void AudioSystem::setMusicDimension(std::optional<DimensionId> dimension) {
     auto* stream = m_impl->stream;
-    if (stream && mode == musicMode() && dim == musicDimension()) return;
+    if (stream && dimension == musicDimension()) return;
 
-    auto* playlist = mode == AudioMusicMode::Menu ? &m_impl->menuMusic
-                   : mode == AudioMusicMode::Nether ? &m_impl->netherMusic
-                   : &m_impl->overworldMusic;
-    float level = mode == AudioMusicMode::Menu ? .72f : .68f;
+    // A missing plugin can only fall back to music for this exact destination.
+    Impl::Playlist* playlist = nullptr;
+    if (!dimension) playlist = &m_impl->menuMusic;
+    else if (dimension == DimensionId::Overworld) playlist = &m_impl->overworldMusic;
+    else if (dimension == DimensionId::Nether) playlist = &m_impl->netherMusic;
+    float level = dimension ? .68f : .72f;
     for (auto& plugin : m_impl->pluginPlaylists) {
-        if (plugin.menu == (mode == AudioMusicMode::Menu) &&
-            (plugin.menu || plugin.dimension == dim)) {
+        if (plugin.dimension == dimension) {
             playlist = &plugin;
             level = .70f;
             break;
@@ -498,16 +494,13 @@ void AudioSystem::setMusicMode(AudioMusicMode mode, uint32_t dim) {
         LOG_WARN("Could not lock music stream: " << SDL_GetError());
         return;
     }
-    // Drop queued audio on Nether transitions, including a switch while paused.
-    // No callback can submit the previous dimension's audio after the clear.
-    if (stream && (mode == AudioMusicMode::Nether || musicMode() == AudioMusicMode::Nether)
-        && !SDL_ClearAudioStream(stream))
+    // Clear every change under the callback lock, even when paused or entering silence.
+    if (stream && !SDL_ClearAudioStream(stream))
         LOG_WARN("Could not clear old dimension audio: " << SDL_GetError());
-    m_impl->musicDimension = dim;
-    m_impl->musicTarget = mode;
+    m_impl->musicDimension = dimension;
     m_impl->musicLevel = level;
     m_impl->musicFade = 0;
-    m_impl->activeMusic = playlist->tracks.empty() ? nullptr : playlist;
+    m_impl->activeMusic = playlist && !playlist->tracks.empty() ? playlist : nullptr;
     if (m_impl->activeMusic) {
         playlist->index = playlist->random
             ? Impl::randomTrack(playlist->randomState, playlist->tracks.size()) : 0;
@@ -517,10 +510,9 @@ void AudioSystem::setMusicMode(AudioMusicMode mode, uint32_t dim) {
     if (stream) SDL_UnlockAudioStream(stream);
 }
 
-AudioMusicMode AudioSystem::musicMode() const {
-    return m_impl->musicTarget.load();
+std::optional<DimensionId> AudioSystem::musicDimension() const {
+    return m_impl->musicDimension;
 }
-uint32_t AudioSystem::musicDimension() const {return m_impl->musicDimension.load();}
 
 void AudioSystem::setVolumes(float master, float music, float weather,
                              float soundEffects) {

@@ -1,5 +1,6 @@
 #include "TestSupport.h"
 #include "game/ClientSettings.h"
+#include "game/GameRules.h"
 #include "game/InventoryInteraction.h"
 #include "audio/AudioSystem.h"
 #include "ui/TouchControls.h"
@@ -51,13 +52,14 @@ int main()try {
         AudioSystem audio;
         require(audio.initialize(),"SDL dummy audio device initializes");
         require(!audio.paused(),"audio starts resumed");
-        require(audio.musicMode()==AudioMusicMode::Menu,
+        require(!audio.musicDimension(),
                 "main-menu music is the default audio mode");
-        audio.setMusicMode(AudioMusicMode::Overworld);
-        require(audio.musicMode()==AudioMusicMode::Overworld,
+        audio.setMusicDimension(DimensionId::Overworld);
+        require(audio.musicDimension()==DimensionId::Overworld,
                 "overworld music mode can be selected");
-        audio.setMusicMode(AudioMusicMode::Overworld,42);
-        require(audio.musicMode()==AudioMusicMode::Overworld&&audio.musicDimension()==42,
+        constexpr auto pluginDimension = static_cast<DimensionId>(42);
+        audio.setMusicDimension(pluginDimension);
+        require(audio.musicDimension()==pluginDimension,
                 "registered dimension music selection retains the explicit target");
         audio.setVolumes(.75f,.5f,.25f,1.5f);
         require(audio.masterVolume()==.75f&&audio.musicVolume()==.5f&&

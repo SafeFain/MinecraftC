@@ -2,14 +2,10 @@
 
 #include <memory>
 #include <cstdint>
+#include <optional>
 
 class AssetStore;
-
-enum class AudioMusicMode {
-    Menu,
-    Overworld,
-    Nether
-};
+enum class DimensionId : uint32_t;
 
 enum class FishingSound { Cast, Splash, Bite, Reel };
 
@@ -28,9 +24,9 @@ public:
     bool initialize(const AssetStore* assets = nullptr);
     void setPaused(bool paused);
     bool paused() const;
-    void setMusicMode(AudioMusicMode mode,uint32_t dimension=0);
-    AudioMusicMode musicMode() const;
-    uint32_t musicDimension() const;
+    // nullopt selects the menu. Every dimension, including plugin IDs, has its own binding.
+    void setMusicDimension(std::optional<DimensionId> dimension);
+    std::optional<DimensionId> musicDimension() const;
     void setVolumes(float master, float music, float weather, float soundEffects);
     float masterVolume() const;
     float musicVolume() const;

@@ -559,16 +559,15 @@ int main(int argc,char** argv) try {
                 require(false, "guest receives the requested dimension");
             };
             awaitDimension(DimensionId::Overworld);
-            require(guest.audio.musicMode() == AudioMusicMode::Overworld,
+            require(guest.audio.musicDimension() == DimensionId::Overworld,
                     "first LAN authority replaces menu music during loading");
             const auto roster = harness.session.roomRoster();
             require(roster.size() == 2 && harness.session.pluginTravel(roster.back().id, nether),
                     "host moves guest into Nether while still loading");
             awaitDimension(DimensionId::Nether);
             require(guest.flow.state() == GameState::LoadingWorld &&
-                    guest.audio.musicMode() == AudioMusicMode::Nether &&
-                    guest.audio.musicDimension() == nether &&
-                    harness.audio.musicMode() == AudioMusicMode::Overworld,
+                    guest.audio.musicDimension() == DimensionId::Nether &&
+                    harness.audio.musicDimension() == DimensionId::Overworld,
                     "LAN music follows the local player independently of the host");
             guest.flow.backToMainMenu();
             harness.session.closeLanRoom();
@@ -576,16 +575,15 @@ int main(int argc,char** argv) try {
         require(harness.session.switchDimension(DimensionId::Nether, harness.clock.now()),
                 "local player enters Nether");
         harness.flow.beginDimensionLoading();
-        require(harness.audio.musicMode() == AudioMusicMode::Nether &&
-                harness.audio.musicDimension() == nether, "Nether music starts at the loading gate");
+        require(harness.audio.musicDimension() == DimensionId::Nether, "Nether music starts at the loading gate");
         require(loadWorld(harness.session, harness.stub, harness.clock), "Nether loads");
         harness.flow.completeLoading();
         harness.die();
         harness.flow.respawnPlayer();
         require(!harness.session.isPlayerDead(), "Nether respawn finds a valid landing");
         require(harness.session.activeDimension() == DimensionId::Overworld, "respawn returns to Overworld");
-        require(harness.audio.musicMode() == AudioMusicMode::Overworld &&
-                harness.audio.musicDimension() == 0, "respawn without anchor restores Overworld music");
+        require(harness.audio.musicDimension() == DimensionId::Overworld,
+                "respawn without anchor restores Overworld music");
         require(loadWorld(harness.session, harness.stub, harness.clock), "respawn finishes loading");
         harness.flow.completeLoading();
         require(harness.session.switchDimension(DimensionId::Nether, harness.clock.now()),
@@ -594,10 +592,10 @@ int main(int argc,char** argv) try {
         require(loadWorld(harness.session, harness.stub, harness.clock), "return to Nether completes");
         harness.flow.completeLoading();
         harness.flow.backToMainMenu();
-        require(harness.audio.musicMode() == AudioMusicMode::Menu, "leaving Nether restores menu music");
+        require(!harness.audio.musicDimension(), "leaving Nether restores menu music");
         harness.flow.startGame(id, false);
-        require(harness.audio.musicMode() == AudioMusicMode::Nether &&
-                harness.audio.musicDimension() == nether, "reopening a Nether save selects Nether directly");
+        require(harness.audio.musicDimension() == DimensionId::Nether,
+                "reopening a Nether save selects Nether directly");
         require(loadWorld(harness.session, harness.stub, harness.clock), "Nether save loads");
         harness.flow.completeLoading();
         Config::RENDER_DISTANCE = oldRenderDistance;
@@ -1015,7 +1013,7 @@ int main(int argc,char** argv) try {
         harness.flow.startGame(id, true);
         require(harness.flow.state() == GameState::LoadingWorld,
                 "startGame enters the loading state");
-        require(harness.audio.musicMode() == AudioMusicMode::Overworld,
+        require(harness.audio.musicDimension() == DimensionId::Overworld,
                 "new Overworld loading selects only Overworld music");
         require(harness.ui.hotbar.inventory() == &harness.session.playerState().inventory(),
                 "hotbar is bound to the player inventory");
@@ -1032,12 +1030,11 @@ int main(int argc,char** argv) try {
         // every unprocessed completion queued until all Heaven chunks can be
         // meshed instead of stalling partway through preparation.
         Config::RENDER_DISTANCE = 4;
-        require(harness.session.switchDimension(
-                    DimensionId::Heaven, harness.clock.now()),
-                "playing world switches into heaven");
-        harness.flow.beginDimensionLoading();
-        require(harness.audio.musicMode() == AudioMusicMode::Overworld&&
-                harness.audio.musicDimension()==static_cast<uint32_t>(DimensionId::Heaven),
+        harness.command("/dimension minecraftc:heaven");
+        require(harness.flow.state() == GameState::LoadingWorld &&
+                harness.session.activeDimension() == DimensionId::Heaven,
+                "dimension command switches the playing world into Heaven");
+        require(harness.audio.musicDimension() == DimensionId::Heaven,
                 "Heaven loading selects its registered dimension playlist");
         require(harness.session.playerState().getPosition() ==
                     harness.session.worldState().findSafeSpawn(),
@@ -1050,7 +1047,7 @@ int main(int argc,char** argv) try {
                     DimensionId::Overworld, harness.clock.now()),
                 "heaven switches back to overworld");
         harness.flow.beginDimensionLoading();
-        require(harness.audio.musicMode() == AudioMusicMode::Overworld,
+        require(harness.audio.musicDimension() == DimensionId::Overworld,
                 "returning from Heaven restores Overworld-only music");
         require(loadWorld(harness.session, harness.stub, harness.clock),
                 "heaven-to-overworld loading gate completes");

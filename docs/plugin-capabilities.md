@@ -223,6 +223,14 @@ and destroyed on the render thread. Animated custom grips are outside this inter
 Playlists bind either the menu or one dimension; conflicting bindings are rejected.
 They contain 1–32 package-contained WAV files, at most 64 MiB each, random/sequential ordering
 and a 0–600 second gap. Decoded plugin audio is bounded to 64 MiB per track and 128 MiB total. Decode happens before audio streaming; existing music/master volume
-and pause controls apply. Unavailable audio or invalid WAV decoding keeps the builtin fallback.
+and pause controls apply.
+
+The mixer matches the exact dimension ID. Register a playlist for each dimension
+that should have music. This rule applies automatically to new plugin dimensions.
+If a playlist is absent or fails to decode, only built-in tracks for the same
+destination can play. The menu, Overworld and Nether have built-in tracks.
+Heaven and other plugin dimensions have no background music without a valid
+playlist. Weather and sound effects remain independent.
+
 Visual-only packages may register profiles, particles and playlists; held models attach to
 owned gameplay items. No resource reload after registry freeze is supported.

@@ -21,14 +21,6 @@
 import minecraftc.core.window;
 #endif
 
-namespace {
-void selectWorldMusic(AudioSystem& audio, DimensionId dimension) {
-    const auto mode = dimension == DimensionId::Nether
-        ? AudioMusicMode::Nether : AudioMusicMode::Overworld;
-    audio.setMusicMode(mode, static_cast<uint32_t>(dimension));
-}
-}
-
 GameFlowController::GameFlowController(
     GameSession& session, GameUiController& ui, GameScenePresenter& scene,
     AudioSystem& audio, Window& window, RuntimeClock& clock,
@@ -44,7 +36,7 @@ void GameFlowController::startGame(const std::string& worldId, bool newWorld) {
     saveCurrentWorld();
     const GameMode mode = m_session.startWorld(
         worldId, newWorld, m_clock.now());
-    selectWorldMusic(m_audio, m_session.activeDimension());
+    m_audio.setMusicDimension(m_session.activeDimension());
 
     m_state = GameState::LoadingWorld;
     m_ui.hotbar.setInventory(mode == GameMode::Spectator
@@ -73,13 +65,13 @@ void GameFlowController::completeLoading() {
 void GameFlowController::onWorldChanged() {
     // LAN authority and deferred anchor respawns can both arrive mid-load.
     if (m_state == GameState::LoadingWorld)
-        selectWorldMusic(m_audio, m_session.activeDimension());
+        m_audio.setMusicDimension(m_session.activeDimension());
     else
         beginDimensionLoading();
 }
 
 void GameFlowController::beginDimensionLoading() {
-    selectWorldMusic(m_audio, m_session.activeDimension());
+    m_audio.setMusicDimension(m_session.activeDimension());
     m_state = GameState::LoadingWorld;
     m_session.setLocalControl(false);
     m_window.setCursorLocked(false);
@@ -205,9 +197,10 @@ void GameFlowController::executeCommand() {
     for (const std::string& message : execution.messages)
         showCommandMessage(message);
     if (execution.teleported) {
+        m_audio.setMusicDimension(m_session.activeDimension());
         m_state = GameState::LoadingWorld;
         m_session.setLocalControl(false);
-    m_window.setCursorLocked(false);
+        m_window.setCursorLocked(false);
         m_scene.resetForWorld(m_session.playerState().getPosition());
     }
 }
@@ -271,7 +264,7 @@ void GameFlowController::saveCurrentWorld() {
 }
 
 void GameFlowController::showMainMenu() {
-    m_audio.setMusicMode(AudioMusicMode::Menu);
+    m_audio.setMusicDimension(std::nullopt);
     m_ui.activeMenu = std::make_unique<MainMenu>(
         m_ui.menuCallbacks, m_session.listWorlds(), m_settings,
         m_ui.localization, &m_clipboard);

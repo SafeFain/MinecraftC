@@ -24,11 +24,15 @@ returns instead of lengthening them by repeating an unchanged loop.
 The menu draws from two tracks, the Overworld from four, the Nether from three
 and the official Heaven plugin from two. The built-in Nether playlist chooses a
 random track on entry and a different track at each ending when possible.
-All three play throughout the dimension. Crossing the Nether boundary clears
-queued audio and fades in the new music. A valid playlist registered for the
-Nether takes priority. If it cannot load, the mixer uses the available built-in
-Nether tracks. If none load, only the music falls silent. Nether ambience uses
-the sound effects volume independently.
+All three play throughout the Nether. Nether ambience uses the sound effects
+volume independently.
+
+Every dimension, including those added by plugins, has a separate music binding.
+The menu has its own binding. Changing destinations clears queued audio even
+while paused and fades in the selected playlist. Selecting the same destination
+again keeps the current song playing. A valid plugin playlist takes priority
+over built-in tracks for the same destination. Without either source, music
+stays silent. This also applies when the Heaven plugin's playlist fails to load.
 
 ## Rendering
 

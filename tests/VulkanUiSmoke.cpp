@@ -229,8 +229,9 @@ int main(int argc,char** argv) try {
             if(environment.skyStyle!=RenderSkyStyle::Layered||(!heavenModel&&clouds)||
                (heavenModel&&!(environment.skyFlags&SkyNoVoxelClouds)))throw std::runtime_error("Capability sky profile missing");
             AssetStore store(assets);AudioSystem audio;audio.initialize(&store);
-            Plugins::contextProvider()=[dimension]{return Plugins::ActorContext{0,dimension,MC_LOCAL};};audio.setMusicMode(AudioMusicMode::Overworld,dimension);
-            if(audio.musicMode()!=AudioMusicMode::Overworld || audio.musicDimension()!=dimension)
+            Plugins::contextProvider()=[dimension]{return Plugins::ActorContext{0,dimension,MC_LOCAL};};
+            audio.setMusicDimension(static_cast<DimensionId>(dimension));
+            if(audio.musicDimension()!=static_cast<DimensionId>(dimension))
                 throw std::runtime_error("Plugin dimension did not select its optional audio mode");
             if(heavenModel){renderer.setVisualQuality(VisualQuality::Medium);renderer.setEnhancedVisuals(true);}
             HeldItemRenderer held;held.initialize(renderer,assets);
