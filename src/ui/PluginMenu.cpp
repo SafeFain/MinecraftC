@@ -55,7 +55,8 @@ void PluginMenu::render(UIRenderer& ui,int width,int height) {
     const float rowHeight=buttonHeight+static_cast<float>(maxLines)*lineHeight+8;
     const int visible=std::clamp(static_cast<int>((top-footer.contentBottom)/rowHeight),1,8);
     if(visible!=m_visible){m_visible=visible;rebuild();}
-    UiTheme::menuBackground(ui,w,h);UiTheme::panel(ui,x,16,panelW,h-32);
+    const auto glass = drawBackdrop(ui,w,h,MenuBackdrop::Blocks);
+    UiTheme::panel(ui,x,16,panelW,h-32);
     const auto title=m_localization.text("plugins.title");
     const auto hint=m_localization.text(m_importFailed?"plugins.invalid":"plugins.hint");
     UiTheme::textWithShadow(ui,title,x+16,h-(compact?36:54),UiTheme::fittedScale(ui,title,compact?1.3f:2.0f,panelW-32),UiTheme::TEXT);

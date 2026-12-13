@@ -277,14 +277,14 @@ public:
 
     // Render passes plus every pipeline that references them, in the exact
     // creation order the swapchain rebuild path expects.
-    VkRenderPass createPresentPass(VkFormat format) const;
+    VkRenderPass createPresentPass(VkFormat format, bool sampled = false) const;
     void createSwapchainSet(const SwapchainPipelineInputs& inputs,
                             SwapchainPipelineOutputs& outputs) const;
     void createShadowSet(const ShadowPipelineInputs& inputs,
                          ShadowPipelineOutputs& outputs) const;
 
-private:
     VkShaderModule loadShader(const std::filesystem::path& path) const;
+private:
     void createSecondaryPipelines(const SwapchainPipelineInputs& inputs,
                                   SwapchainPipelineOutputs& outputs) const;
 

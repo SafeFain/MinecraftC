@@ -175,7 +175,8 @@ class SettingsMenu : public Menu {
 public:
     SettingsMenu(ClientSettings& settings, std::function<void()> onChanged,
                  std::function<void()> onBack, const Localization& localization,
-                 std::function<VoxelGiStatus()> giStatus = {});
+                 std::function<VoxelGiStatus()> giStatus = {},
+                 MenuBackdrop backdrop = MenuBackdrop::Blocks);
 
     void render(UIRenderer& ui, int screenWidth, int screenHeight) override;
     void onKeyPress(int key, int mods = 0) override;
@@ -195,6 +196,7 @@ public:
     void onGamepadBinding(GamepadBinding binding);
 
 private:
+    MenuBackdrop m_backdrop;
     std::vector<Button> m_buttons;
     int m_selectedIdx = 0;
     int m_layoutSelection = -1;

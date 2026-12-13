@@ -15,6 +15,7 @@
 #include "renderer/backend/vulkan/VulkanRenderer.h"
 
 #include <algorithm>
+#include <optional>
 #include <regex>
 #include <set>
 #include <stb_image.h>
@@ -43,7 +44,8 @@ class VulkanUIBackend final:public IUIRenderBackend{
     static constexpr float FONT_RENDER_SCALE =
         FONT_LINE_HEIGHT / FONT_RASTER_HEIGHT;
     struct Batch{std::vector<UiMeshVertex> vertices;std::vector<uint32_t> indices;
-        RenderMaterialHandle material{};};
+        RenderMaterialHandle material{};
+        std::optional<UiGlassStyle> glass{};};
     struct Glyph{float u0=0,v0=0,u1=0,v1=0;float width=0,height=0,xoff=0,yoff=0,advance=0;};
 public:
     VulkanUIBackend(VulkanRenderer& renderer,RenderTextureHandle blocks,
@@ -71,6 +73,7 @@ public:
     }
     void beginUIFrame(int width,int height)override{
         m_batches.clear();
+        m_backdropEnd.reset();
         if(!m_retiredFonts.empty()) {
             m_renderer.waitIdle();
             releaseRetiredFonts();
@@ -94,8 +97,27 @@ public:
     }
     void endUIFrame()override{
         uploadFont();
-        for(const Batch& batch:m_batches)
-            m_renderer.queueUiBatch(batch.vertices,batch.indices,batch.material,m_projection);
+        for (size_t i=0; i<m_batches.size(); ++i) {
+            if (m_backdropEnd == i) m_renderer.markMenuBackdrop();
+            const auto& batch = m_batches[i];
+            m_renderer.queueUiBatch(batch.vertices,batch.indices,batch.material,m_projection,
+                                    batch.glass ? &*batch.glass : nullptr);
+        }
+    }
+    bool beginGlass() override {
+        if (m_backdropEnd || !m_renderer.menuGlassAvailable()) return false;
+        m_backdropEnd = m_batches.size();
+        return true;
+    }
+    void drawGlass(const UiGlassStyle& style) override {
+        // Keep a drawable fallback for this frame if lazy GPU allocation fails.
+        auto& b = m_batches.emplace_back();
+        b.material = m_whiteMaterial;
+        b.glass = style;
+        b.glass->opacity *= m_opacity;
+        const auto& r = style.bounds;
+        const auto fallback = uiLinearColor(glm::vec4(glm::vec3(style.tint),1),b.glass->opacity);
+        appendRoundedRect(b.vertices,b.indices,r.x,r.y,r.z,r.w,style.radius,fallback);
     }
     void drawRect(float x,float y,float w,float h,const glm::vec4& color)override{
         quad(x,y,w,h,{0,0,1,1},color,m_whiteMaterial);
@@ -224,6 +246,7 @@ private:
     VulkanRenderer& m_renderer;const Localization* m_localization=nullptr;
     glm::vec2 m_canvasOrigin{0},m_canvasSize{0};glm::mat4 m_projection{1};
     std::vector<Batch> m_batches;
+    std::optional<size_t> m_backdropEnd;
     float m_opacity = 1.0f;
     float m_animationTime = 0;
     glm::vec4 m_iconTint{1};
@@ -243,7 +266,8 @@ private:
         d.pipeline=MaterialPipeline::UiTextured;d.baseColorTexture=texture;
         return m_renderer.createMaterial(d);}
     Batch& batch(RenderMaterialHandle value){
-        if(m_batches.empty()||!(m_batches.back().material==value))m_batches.push_back({{}, {}, value});
+        if(m_batches.empty() || m_backdropEnd == m_batches.size() || m_batches.back().glass ||
+           !(m_batches.back().material==value))m_batches.push_back({{}, {}, value});
         return m_batches.back();
     }
     void quad(float x,float y,float w,float h,const glm::vec4& uv,

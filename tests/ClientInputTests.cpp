@@ -32,6 +32,8 @@ public:
 // TouchControls::render is linked into this logic test, but no graphics-backed
 // renderer is constructed. These three inert definitions keep the test focused
 // on touch capture and input output.
+void UIRenderer::beginMenuGlass(glm::vec2) {}
+void UIRenderer::drawGlass(UiGlassStyle) {}
 void UIRenderer::drawRoundedRect(float,float,float,float,float,const glm::vec4&) {}
 void UIRenderer::renderTextAlpha(const std::string&,float,float,float,const glm::vec3&,float) {}
 void UIRenderer::setOpacity(float) {}

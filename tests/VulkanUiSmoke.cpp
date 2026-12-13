@@ -433,9 +433,9 @@ int main(int argc,char** argv) try {
         Hotbar hotbar;hotbar.setInventory(&items);
         TouchControls touch;touch.configure(width,height,{});
         const auto draw=[&](const std::string& name,const std::function<void()>& render,int frames=12) {
-            const bool menuCapture=name=="home" || name=="home-drift" || name.rfind("nether-",0)==0 || name=="quality-zh_cn" || name=="quality-scrolled" ||
+            const bool menuCapture=name=="home" || name=="home-full" || name=="home-drift" || name.rfind("nether-",0)==0 || name=="quality-zh_cn" || name=="quality-scrolled" ||
                 name=="settings" || name=="settings-audio" || name=="settings-bindings" ||
-                name=="settings-keyboard-scroll" || name=="pause" || name=="about" ||
+                name=="settings-keyboard-scroll" || name=="pause" || name=="pause-settings" || name=="about" ||
                 name=="plugins-en_us" || name=="plugins-zh_cn" || name=="plugins-scrolled-zh_cn" ||
                 name=="language-menu-back" || name=="create" || name=="lan" ||
                 name=="create-default-zh_cn" || name=="create-advanced-zh_cn";
@@ -531,6 +531,13 @@ int main(int argc,char** argv) try {
         click(lan,width*.5f,footer.y+footer.height*.5f);
         if(lanBacks!=1)throw std::runtime_error("LAN footer is not at screen bottom");
         draw("home",[&]{main.render(ui,width,height);});
+        // Exercise the production row count alongside the minimal callbacks
+        // used by the keyboard navigation cases below.
+        MenuCallbacks fullCallbacks=callbacks;
+        fullCallbacks.onOpenLanJoin=[]{};
+        fullCallbacks.onOpenPlugins=[]{};
+        MainMenu fullHome(fullCallbacks,worlds,settings,localization,nullptr);
+        draw("home-full",[&]{fullHome.render(ui,width,height);});
         for(const auto language:languagesByEnglishName()) {
             int pluginBacks=0;
             localization.setLanguage(language);PluginMenu pluginMenu(plugins,localization,[&]{++pluginBacks;});
@@ -577,6 +584,51 @@ int main(int argc,char** argv) try {
             if(pixels.size()!=static_cast<size_t>(width*height*4))throw std::runtime_error("Shape icon capture unavailable");
             return pixels;
         };
+        // A narrow stripe just inside the left bevel must bend toward the
+        // outside. A second one across the flat center must lose contrast.
+        const auto lens = [&](bool glass, bool stripe, float light, float opacity=1.f) {
+            return iconImage([&] {
+                ui.drawRect(0,0,200,160,{.12f,.15f,.18f,1});
+                if (stripe) {
+                    ui.drawRect(51,0,5,160,{.1f,1,.2f,1});
+                    ui.drawRect(100,0,2,160,{1,1,1,1});
+                }
+                if (glass) {
+                    ui.beginMenuGlass({light,80});
+                    if (!ui.menuGlass()) throw std::runtime_error("Menu glass not active");
+                    UiGlassStyle style;
+                    style.bounds={40,32,128,96};
+                    style.panel=true;
+                    style.tint={.06f,.12f,.15f,.36f};
+                    style.radius=20;
+                    style.hover=1;
+                    style.opacity=opacity;
+                    ui.drawGlass(style);
+                    ui.endMenuGlass();
+                }
+                ui.drawRect(72,70,1,20,{1,1,1,1});
+            });
+        };
+        const auto plain=lens(false,true,60), clear=lens(true,false,60);
+        const auto left=lens(true,true,60), repeat=lens(true,true,60);
+        const auto right=lens(true,true,150);
+        const auto region=PixelReadback::uiRegion(39,31,130,98,height);
+        PixelReadback::requireEffect(left,repeat,right,width,height,region,"glass light tracking");
+        PixelReadback::requireEffect(plain,lens(true,true,60,0),left,width,height,region,"glass mask and fade");
+        const auto green=[&](const auto& image,int x) {
+            return int(image[(size_t(height-81)*width+x)*4+1]);
+        };
+        if (green(left,43)-green(clear,43)<12 || green(left,100)>=green(plain,100)-40 ||
+            green(left,72)<250 || green(left,71)>210)
+            throw std::runtime_error("Glass bevel, blur or sharp foreground failed");
+        if (width>=360 && height>=280) {
+            ui.setCanvas(4,3,width*.5f,height*.5f);
+            const auto scaled=lens(false,true,60), scaledRepeat=lens(false,true,60);
+            PixelReadback::requireEffect(scaled,scaledRepeat,lens(true,true,60),width,height,
+                PixelReadback::uiRegion(86,68,260,196,height),"scaled glass and safe area");
+            ui.setCanvas(0,0,0,0);
+        }
+        std::cout<<"Menu glass refraction, blur, fade, foreground and pointer passed\n";
         auto shapeImage=[&](BlockId block){return iconImage([&]{ui.drawBlockIcon(16,16,64,64,block);});};
         const auto blankIcon=iconImage([]{}), repeatedBlankIcon=iconImage([]{});
         const auto background=[&]{UiTheme::menuBackground(ui,float(width),float(height));};
@@ -848,7 +900,31 @@ int main(int argc,char** argv) try {
         draw("settings-controller",[&]{options.render(ui,width,height);});
         options.onKeyPress(Key::Escape);choose(2);
         draw("settings-touch",[&]{options.render(ui,width,height);});
-        draw("pause",[&]{pause.render(ui,width,height);});
+        // Exercise the same scene -> post -> menu boundary used when pausing.
+        const auto pausedScene=[&] {
+            const glm::vec3 eye(0,1.6f,4);
+            const auto vp=glm::perspective(glm::radians(58.f),window.aspectRatio(),.05f,100.f) *
+                glm::lookAt(eye,glm::vec3(0,1,0),glm::vec3(0,1,0));
+            const auto env=DayNightCycle{}.evaluate();
+            renderer.setEnvironment(env,eye);
+            renderer.setViewProjection(vp);
+            renderer.renderSky(env,glm::inverse(vp),eye,true);
+            for(int x=-6;x<=6;++x) {
+                const int rows=2+(x+6)%3;
+                for(int y=0;y<rows;++y)
+                    renderer.renderCompatibilityEntityCube({float(x),float(y)-1,0},{1,1,1},
+                        {1,1,1},getFaceTextureIndex(y==rows-1 ? BlockId::GRASS : BlockId::DIRT,
+                        FaceDir::FRONT),0,vp,{1,0});
+            }
+            PostProcessState post;
+            post.environment=env;
+            post.inverseViewProjection=glm::inverse(vp);
+            post.cameraPosition=eye;
+            renderer.finishScene(post);
+        };
+        draw("pause",[&]{pausedScene();pause.render(ui,width,height);});
+        SettingsMenu pausedSettings(settings,[]{},[]{},localization,{},MenuBackdrop::World);
+        draw("pause-settings",[&]{pausedScene();pausedSettings.render(ui,width,height);},3);
         draw("sleep",[&]{sleep.render(ui,width,height);});
         draw("creative",[&]{creative.render(ui,width,height,width-16,height-16);});
         draw("survival",[&]{survival.render(ui,width,height,0,0);});

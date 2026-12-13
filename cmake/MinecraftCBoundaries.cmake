@@ -95,6 +95,8 @@ minecraftc_header_boundary(src/renderer/StartupAnimation.h minecraftc_render_vul
 minecraftc_header_boundary(src/renderer/backend/vulkan/VulkanStartup.h minecraftc_render_vulkan
     src/renderer/backend/vulkan/VulkanRendererInternal.h
     tests/StartupTests.cpp)
+minecraftc_header_boundary(src/renderer/backend/vulkan/VulkanGlass.h minecraftc_render_vulkan
+    src/renderer/backend/vulkan/)
 minecraftc_header_boundary(src/renderer/backend/vulkan/VulkanRendererInternal.h minecraftc_render_vulkan
     src/renderer/backend/vulkan/)
 minecraftc_header_boundary(src/renderer/GameRenderer.h minecraftc_render_data

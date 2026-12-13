@@ -29,6 +29,8 @@
 #include "platform/sdl/SdlClipboard.h"
 #include "renderer/GameRenderer.h"
 #include "ui/Menu.h"
+#include "ui/SettingsMenu.h"
+#include "ui/LanMenu.h"
 #include "game/SaveStore.h"
 #include "ui/UIRenderer.h"
 #include "ui/UIStyle.h"
@@ -57,6 +59,9 @@ namespace {
 glm::vec2 drawnShortcutSlot{-1,-1};
 struct DrawnRounded { float x,y,w,h; glm::vec4 color; };
 bool recordUi=false;
+bool simulateGlass=false;
+int backdropRects=0, glassStart=-1;
+std::vector<UiGlassStyle> glassDraws;
 std::vector<DrawnRounded> drawnRounded;
 std::unordered_map<std::string,glm::vec2> drawnLabels;
 }
@@ -65,6 +70,11 @@ UIRenderer::~UIRenderer() = default;
 void UIRenderer::beginUIFrame(int, int) {}
 void UIRenderer::setCanvas(float, float, float, float) {}
 void UIRenderer::endUIFrame() {}
+void UIRenderer::beginMenuGlass(glm::vec2) {
+    m_glass=simulateGlass;
+    glassStart=backdropRects;
+}
+void UIRenderer::drawGlass(UiGlassStyle style) { glassDraws.push_back(style); }
 void UIRenderer::drawRoundedRect(float x,float y,float w,float h,float,const glm::vec4& color) {
     if (recordUi) drawnRounded.push_back({x,y,w,h,color});
 }
@@ -72,7 +82,7 @@ void UIRenderer::renderTextAlpha(const std::string& label,float x,float y,float,
     if (recordUi) drawnLabels[label]={x,y};
 }
 void UIRenderer::setOpacity(float) {}
-void UIRenderer::drawRect(float, float, float, float, const glm::vec4&) {}
+void UIRenderer::drawRect(float, float, float, float, const glm::vec4&) { ++backdropRects; }
 void UIRenderer::drawBlockIcon(float, float, float, float, BlockId) {}
 void UIRenderer::drawItemIcon(float x,float y,float w,float h,const ItemStack& stack) {
     if (stack.id==ItemId::DIRT && stack.count==8) drawnShortcutSlot={x+w*.5f,y+h*.5f};
@@ -559,6 +569,38 @@ int main(int argc,char** argv) try {
         require(drawnBorder(options)==UiTheme::ACCENT&&drawnBorder(quit)==UiTheme::BORDER,
                 "keyboard/controller navigation clears the stationary pointer highlight");
         recordUi=false;
+
+        simulateGlass=true;
+        const auto verifyBackdrop = [&](Menu& target, bool world) {
+            glassDraws.clear();
+            backdropRects=0;
+            glassStart=-1;
+            ui.advanceTime(.5f);
+            target.render(ui,640,480);
+            require(world ? glassStart==0 : glassStart>1,
+                    "menu captures the entry background before drawing controls");
+            require(glassDraws.size()>1 && glassDraws.front().panel && !glassDraws.back().panel &&
+                    !ui.menuGlass(),"glass includes panel and footer and ends at menu exit");
+        };
+        verifyBackdrop(menu,true);
+        ClientSettings preferences;
+        SettingsMenu fromPause(preferences,[]{},[]{},localization,{},MenuBackdrop::World);
+        SettingsMenu fromHome(preferences,[]{},[]{},localization);
+        verifyBackdrop(fromPause,true);
+        verifyBackdrop(fromHome,false);
+        LanMenuActions actions;
+        LanMenu join(actions,localization,nullptr,"Player");
+        actions.host=true;
+        LanMenu host(actions,localization,nullptr,"Player");
+        verifyBackdrop(join,false);
+        verifyBackdrop(host,true);
+        MainMenu home(callbacks,{},preferences,localization,nullptr);
+        verifyBackdrop(home,false);
+        glassDraws.clear();
+        SleepMenu sleep(callbacks,localization,DimensionId::Overworld);
+        sleep.render(ui,640,480);
+        require(glassDraws.empty(),"shared action layout keeps sleep controls unchanged");
+        simulateGlass=false;
     }
 
     {

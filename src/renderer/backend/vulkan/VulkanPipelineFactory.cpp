@@ -278,7 +278,7 @@ void VulkanPipelineFactory::createShadowSet(
     guard.active = false;
 }
 
-VkRenderPass VulkanPipelineFactory::createPresentPass(VkFormat format) const {
+VkRenderPass VulkanPipelineFactory::createPresentPass(VkFormat format, bool sampled) const {
     VkRenderPass pass{};
     // ── Present render pass (swapchain color) ───────────────────────────
     VkAttachmentDescription presentAttachment{};
@@ -289,7 +289,8 @@ VkRenderPass VulkanPipelineFactory::createPresentPass(VkFormat format) const {
     presentAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     presentAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     presentAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    presentAttachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    presentAttachment.finalLayout = sampled ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                                             : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     const VkAttachmentReference presentColor{
         0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
     VkSubpassDescription presentSubpass{};
@@ -299,7 +300,10 @@ VkRenderPass VulkanPipelineFactory::createPresentPass(VkFormat format) const {
     std::array<VkSubpassDependency, 2> presentDependencies{};
     presentDependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
     presentDependencies[0].dstSubpass = 0;
-    presentDependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    // Chain the initial layout transition to the acquire semaphore wait.
+    // Sampled menu targets also need to finish their previous shader reads.
+    presentDependencies[0].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     presentDependencies[0].dstStageMask =
         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     presentDependencies[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;

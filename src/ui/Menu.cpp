@@ -85,7 +85,7 @@ void Button::render(UIRenderer& ui) const {
     UiTheme::textWithShadow(ui, m_label, m_x + 10.0f, m_y + m_h * 0.5f + 1.0f,
                             labelScale,color,alpha);
     UiTheme::textWithShadow(ui, m_detail, m_x + 10.0f, m_y + padding,
-                            detailScale,UiTheme::TEXT_DIM,alpha);
+                            detailScale,ui.menuGlass() ? glm::vec3(.84f,.91f,.94f) : UiTheme::TEXT_DIM,alpha);
 }
 
 void Button::activate() {
@@ -97,6 +97,24 @@ void Button::activate() {
 }
 
 // ── Menu base ─────────────────────────────────────────────────────────────
+
+Menu::GlassScope::~GlassScope() { ui.endMenuGlass(); }
+
+Menu::GlassScope Menu::drawBackdrop(UIRenderer& ui, float width, float height, MenuBackdrop source) {
+    if (source == MenuBackdrop::Blocks) UiTheme::menuBackground(ui,width,height,true);
+    if (!m_pointerFocus) m_light = glm::vec2(-1);
+    else if (m_light.x < 0) m_light = glm::vec2(m_pointer);
+    else if (m_lightFrame != ui.frameSerial()) {
+        const float follow = 1.f-std::exp(-ui.frameDelta()*24.f);
+        m_light = glm::mix(m_light,glm::vec2(m_pointer),follow);
+    }
+    m_lightFrame = ui.frameSerial();
+    ui.beginMenuGlass(m_light);
+    // Dim the surrounding world after capture so the lens retains its colors.
+    if (source == MenuBackdrop::World)
+        ui.drawRect(0,0,width,height,ui.menuGlass() ? glm::vec4(.02f,.06f,.09f,.42f) : UiTheme::OVERLAY);
+    return {ui};
+}
 
 void Menu::prepareButton(Button& button) {
     button.setFocusVisible(!m_pointerFocus);
@@ -562,7 +580,7 @@ void MainMenu::render(UIRenderer& ui,int screenWidth,int screenHeight) {
             m_buttons[static_cast<size_t>(m_selectedIdx)].setSelected(true);
         }
     }
-    UiTheme::menuBackground(ui,w,h);
+    const auto glass = drawBackdrop(ui,w,h,MenuBackdrop::Blocks);
     if (m_page==Page::About) { renderAbout(ui,screenWidth,screenHeight);return; }
     if (m_page==Page::PluginWarning || m_page==Page::PluginRecovery || m_page==Page::PluginResult) {renderPluginWarning(ui,screenWidth,screenHeight);return;}
     const bool home=m_page==Page::Home;
@@ -972,7 +990,7 @@ PauseMenu::PauseMenu(
 }
 
 void PauseMenu::render(UIRenderer& ui,int screenWidth,int screenHeight) {
-    ui.drawRect(0,0,screenWidth,screenHeight,UiTheme::OVERLAY);
+    const auto glass = drawBackdrop(ui,float(screenWidth),float(screenHeight),MenuBackdrop::World);
     for (auto& button : m_buttons) prepareButton(button);
     renderActionMenu(ui,screenWidth,screenHeight,
                      ui.localization().text("menu.pause.title"),m_buttons,0,static_cast<int>(m_buttons.size())-2);

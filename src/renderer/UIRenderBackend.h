@@ -9,6 +9,16 @@ enum class BlockId : uint16_t;
 struct ItemStack;
 class Localization;
 
+struct UiGlassStyle {
+    glm::vec4 bounds{}; // Bottom-left origin, logical pixels
+    glm::vec4 tint{};   // sRGB, alpha controls tint strength
+    glm::vec2 light{0.5f}; // Relative to the surface
+    float radius = 0;
+    float opacity = 1;
+    float hover = 0, focus = 0, press = 0;
+    bool panel = false;
+};
+
 struct UiFrameStats {
     std::size_t batches = 0;
     std::size_t vertices = 0;
@@ -26,6 +36,9 @@ public:
                           const glm::vec4& color) = 0;
     virtual void drawRoundedRect(float x, float y, float width, float height,
                                  float radius, const glm::vec4& color) = 0;
+    // Backends without backdrop sampling keep the ordinary rounded theme.
+    virtual bool beginGlass() { return false; }
+    virtual void drawGlass(const UiGlassStyle&) {}
     virtual void setOpacity(float opacity) = 0;
     virtual void renderTextAlpha(const std::string& text, float x, float y,
                                  float scale, const glm::vec3& color, float alpha) = 0;

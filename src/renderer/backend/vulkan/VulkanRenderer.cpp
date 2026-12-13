@@ -206,6 +206,7 @@ void VulkanRenderer::beginFrame(const FrameData& frame) {
     m_impl->submittedChunkEnvironment.shadowOptions = {
         0.0f, 0.0f, 0.0f, m_leafTransparency ? 1.0f : 0.0f};
     m_impl->submittedUi.clear();
+    m_impl->glassBoundary.reset();
     m_impl->submittedParticles.clear();
     m_impl->submittedModelOpaque.clear();
     m_impl->submittedModelBlend.clear();
@@ -873,10 +874,18 @@ void VulkanRenderer::renderClouds(const glm::dvec3& playerPosition,
     m_impl->drawQueued = true;
 }
 
+bool VulkanRenderer::menuGlassAvailable() const {
+    return m_impl && !m_impl->glassFailed && !m_impl->glassBoundary;
+}
+
+void VulkanRenderer::markMenuBackdrop() {
+    m_impl->glassBoundary = m_impl->submittedUi.size();
+}
+
 void VulkanRenderer::queueUiBatch(const std::vector<UiMeshVertex>& vertices,
                                   const std::vector<uint32_t>& indices,
                                   RenderMaterialHandle material,
-                                  const glm::mat4& projection) {
+                                  const glm::mat4& projection, const UiGlassStyle* glass) {
     if (!m_impl || !m_impl->frameBegun || vertices.empty() || indices.empty() ||
         m_impl->materials.find(material.value) == m_impl->materials.end())
         return;
@@ -885,6 +894,7 @@ void VulkanRenderer::queueUiBatch(const std::vector<UiMeshVertex>& vertices,
     batch.indices = indices;
     batch.material = material;
     batch.projection = projection;
+    if (glass) batch.glass = *glass;
     m_impl->submittedUi.push_back(std::move(batch));
     m_impl->drawQueued = true;
 }

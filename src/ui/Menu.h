@@ -102,6 +102,8 @@ private:
 
 // ── Menu base class ───────────────────────────────────────────────────────
 
+enum class MenuBackdrop { Blocks, World };
+
 class Menu {
 public:
     virtual ~Menu() = default;
@@ -123,6 +125,13 @@ private:
     UiTransition m_fade;
 
 protected:
+    struct GlassScope {
+        UIRenderer& ui;
+        ~GlassScope();
+    };
+    [[nodiscard]] GlassScope drawBackdrop(UIRenderer&, float width, float height, MenuBackdrop);
+    glm::vec2 m_light{-1};
+    uint64_t m_lightFrame = UINT64_MAX;
     void renderFooter(UIRenderer& ui, Button& button, int width, int height);
     void navigationFocus() { m_pointerFocus = false; }
     void pointerFocus(double x, double y) { m_pointerFocus = true; m_pointer = {x,y}; }

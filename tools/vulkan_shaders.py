@@ -15,7 +15,7 @@ import tempfile
 
 SHADERS = ("basic_cube.vert", "basic_cube.frag", "chunk.vert", "chunk.frag",
            "shadow.vert", "shadow.frag", "actor_shadow.vert", "actor_shadow.frag",
-           "ui.vert", "ui.frag", "weather.vert", "weather.frag",
+           "ui.vert", "ui.frag", "menu_glass.frag", "weather.vert", "weather.frag",
            "sky.vert", "sky.frag", "cloud.vert", "cloud.frag",
            "wireframe.vert", "wireframe.frag", "model.vert", "model.frag",
            "post.vert", "post.frag", "bloom.frag", "screen_effect.frag",

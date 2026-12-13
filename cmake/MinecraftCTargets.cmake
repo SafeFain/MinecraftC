@@ -46,6 +46,8 @@ set(MINECRAFTC_VULKAN_BACKEND_SOURCES
     src/renderer/backend/vulkan/VulkanDiagnostics.cpp
     src/renderer/backend/vulkan/VulkanHelpers.cpp
     src/renderer/backend/vulkan/VulkanModelBackend.cpp
+    src/renderer/backend/vulkan/VulkanGlass.cpp
+    src/renderer/backend/vulkan/VulkanGlass.h
     src/renderer/backend/vulkan/VulkanPipelineFactory.cpp
     src/renderer/backend/vulkan/VulkanPluginBackend.cpp
     src/renderer/backend/vulkan/VulkanRenderer.cpp

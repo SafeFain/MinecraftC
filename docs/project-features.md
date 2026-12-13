@@ -140,6 +140,13 @@ are save **v22/v23/v24/v25**, global generation **v23**, native Nether **v1**, o
 - Survival hunger uses hidden saturation and exhaustion, saturation-funded fast
   regeneration, ordinary regeneration, starvation floors, and activity-based
   exhaustion measured from actual movement.
+- The home, world, settings, LAN, plugin and pause menus use a refractive glass
+  theme inspired by [Liquid Glass Studio](https://github.com/iyinchao/liquid-glass-studio).
+  The Vulkan shader is independently authored. Panels and buttons share one
+  text-free backdrop and a separable blur at half resolution (quarter on mobile
+  and Low). Opening settings or hosting a LAN room from pause keeps the world
+  visible. Unsupported formats or allocation failure restore rounded controls.
+  Gameplay without a glass menu skips the backdrop and blur passes.
 - Modern block UI uses charcoal rounded surfaces, green action/focus accents,
   smooth baseline-aligned Noto text and short interaction/opening transitions.
   Menus, inventories, containers, trades, chat, HUD and touch share one theme;

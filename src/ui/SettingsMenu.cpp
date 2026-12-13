@@ -11,8 +11,8 @@ SettingsMenu::SettingsMenu(ClientSettings& settings,
                            std::function<void()> onChanged,
                            std::function<void()> onBack,
                            const Localization& localization,
-                           std::function<VoxelGiStatus()> giStatus)
-    : m_onBack(std::move(onBack)), m_onChanged(std::move(onChanged)),
+                           std::function<VoxelGiStatus()> giStatus, MenuBackdrop backdrop)
+    : m_backdrop(backdrop), m_onBack(std::move(onBack)), m_onChanged(std::move(onChanged)),
       m_settings(settings), m_localization(localization),
       m_giStatus(std::move(giStatus)) { refreshButtons(); }
 
@@ -492,8 +492,7 @@ void SettingsMenu::render(UIRenderer& ui, int width, int height) {
             status.active != m_displayedGiStatus.active)
             refreshButtons();
     }
-    UiTheme::dirtBackground(ui, static_cast<float>(width),
-                            static_cast<float>(height));
+    const auto glass = drawBackdrop(ui,float(width),float(height),m_backdrop);
     const std::string title = m_page == SettingsPage::Quality && m_settings.graphicsPreset == GraphicsPreset::Custom
         ? m_localization.format("settings.visual_quality", {m_localization.text("settings.visual_custom")})
         : m_localization.text(
@@ -681,7 +680,8 @@ void SettingsMenu::renderQualityTable(UIRenderer& ui, int width, int height, flo
     for (int r = 0; r < m_visibleRows; ++r) {
         const auto& row = rows[static_cast<size_t>(r + m_rowOffset)];
         const float y = top - (r + 1) * rowH;
-        if (r % 2 == 0) UiTheme::rect(ui, x, y, tableW, rowH, UiTheme::PANEL);
+        if (r % 2 == 0) UiTheme::rect(ui, x, y, tableW, rowH, ui.menuGlass() ?
+            UiTheme::withAlpha(UiTheme::PANEL,.34f) : UiTheme::PANEL);
         UiTheme::textWithShadow(ui, row.label, x + 4, y + 4,
             UiTheme::fittedScale(ui, row.label, .9f, labelW - 8), UiTheme::TEXT_DIM);
         for (size_t c = 0; c < VISUAL_QUALITY_ORDER.size(); ++c) {
@@ -689,7 +689,8 @@ void SettingsMenu::renderQualityTable(UIRenderer& ui, int width, int height, flo
             const float scale = UiTheme::fittedScale(ui, value, .9f, cellW - 8);
             const float cx = x + labelW + c * cellW;
             if (m_settings.graphicsPreset == presetForVisualQuality(VISUAL_QUALITY_ORDER[c]))
-                UiTheme::rect(ui, cx, y, cellW, rowH, UiTheme::ACCENT_DIM);
+                UiTheme::rect(ui, cx, y, cellW, rowH, ui.menuGlass() ?
+                    UiTheme::withAlpha(UiTheme::ACCENT_DIM,.65f) : UiTheme::ACCENT_DIM);
             UiTheme::textWithShadow(ui, value, cx + (cellW - ui.measureText(value, scale).x) * .5f,
                 y + 4, scale, UiTheme::TEXT);
         }

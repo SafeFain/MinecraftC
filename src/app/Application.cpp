@@ -563,7 +563,7 @@ private:
                 }
             }, m_ui.localization, [this]() {
                 return m_renderer->voxelGiStatus();
-            });
+            }, prevState == GameState::Paused ? MenuBackdrop::World : MenuBackdrop::Blocks);
         };
 
         // ── Show main menu ────────────────────────────────────────────

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "renderer/backend/vulkan/VulkanStartup.h"
+#include "renderer/backend/vulkan/VulkanGlass.h"
 #include <future>
 
 #include "plugins/Runtime.h"
@@ -164,6 +165,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         std::vector<uint32_t> indices;
         RenderMaterialHandle material{};
         glm::mat4 projection{1.0f};
+        std::optional<UiGlassStyle> glass;
     };
     struct UiFrameBuffers {
         Buffer vertex;
@@ -380,6 +382,9 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
     std::vector<DrawCommand> submittedViewModels;
     bool queueViewModel = false;
     std::vector<UiSubmission> submittedUi;
+    std::unique_ptr<vkp::VulkanGlass> menuGlass;
+    std::optional<size_t> glassBoundary;
+    bool glassFailed = false;
     std::array<UiFrameBuffers, FRAMES_IN_FLIGHT> uiBuffers{};
     std::array<ParticleFrameBuffer, FRAMES_IN_FLIGHT> particleBuffers{};
     std::array<SkyFrameBuffer, FRAMES_IN_FLIGHT> skyBuffers{};
@@ -713,6 +718,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         const EnhancedVisualConfig previous = enhancedVisualConfig(
             visualQuality, enhancedVisualSettings);
         const VoxelGiConfig previousGi = effectiveVoxelGiConfig();
+        const bool glassResize = menuGlass && ((visualQuality == VisualQuality::Low) != (quality == VisualQuality::Low));
         visualQuality = quality;
         const int samples = visualQualityConfig(quality).sceneSamples;
         requestedSampleCount = samples >= 4 ? VK_SAMPLE_COUNT_4_BIT :
@@ -729,7 +735,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
             previousGi.enabled != currentGi.enabled ||
             previousGi.clipmapResolution != currentGi.clipmapResolution ||
             previousGi.clipmapLevels != currentGi.clipmapLevels;
-        if (effective == swapchain.sampleCount && !resourcesChanged) return;
+        if (effective == swapchain.sampleCount && !resourcesChanged && !glassResize) return;
         swapchain.sampleCount = effective;
         swapchainDirty = true;
         LOG_INFO("Vulkan visual quality selected " << samples
@@ -2293,12 +2299,11 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         recordScreenEffectPass(command, imageIndex);
         timestamp(command, 4);
         recordBloomPasses(command, imageIndex);
-        // The post and UI draws share one present render pass; the pass
-        // bracket spans recordPostPass and recordUiPass.
+        // Only glass frames split the ordinary post/UI pass at the backdrop boundary.
         timestamp(command, 5);
         recordPostPass(command, imageIndex);
         timestamp(command, 6);
-        recordUiPass(command);
+        recordUiPass(command,imageIndex);
         timestamp(command, 7);
         recordDiagnosticCapture(command, imageIndex);
         require(vkEndCommandBuffer(command), "vkEndCommandBuffer");
@@ -3112,7 +3117,25 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         ++performance.pipelineBinds;
     }
 
-    void recordPostPass(VkCommandBuffer command, uint32_t imageIndex) {
+    void prepareMenuGlass() {
+        if (!glassBoundary || menuGlass || glassFailed) return;
+        try {
+            auto resources = std::make_unique<vkp::VulkanGlass>();
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+            constexpr uint32_t divisor = 4;
+#else
+            const uint32_t divisor = visualQuality == VisualQuality::Low ? 4 : 2;
+#endif
+            resources->initialize(*this,swapchain,assetRoot / "shaders" / "vulkan",
+                                  FRAMES_IN_FLIGHT,divisor);
+            menuGlass = std::move(resources);
+        } catch (const std::exception& error) {
+            glassFailed = true;
+            LOG_WARN("Menu glass unavailable, using rounded controls: " << error.what());
+        }
+    }
+
+    void beginPresent(VkCommandBuffer command, uint32_t imageIndex) {
         VkClearValue presentClear{};
         presentClear.color.float32[3] = 1.0f;
         VkRenderPassBeginInfo present{};
@@ -3129,6 +3152,11 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         const VkRect2D scissor{{0, 0}, swapchain.swapchainExtent};
         vkCmdSetViewport(command, 0, 1, &viewport);
         vkCmdSetScissor(command, 0, 1, &scissor);
+    }
+
+    void recordPostPass(VkCommandBuffer command, uint32_t imageIndex) {
+        if (glassBoundary && menuGlass) menuGlass->beginBackdrop(command,currentFrame);
+        else beginPresent(command,imageIndex);
         vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, swapchain.postPipeline);
         vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS,
             swapchain.postPipelineLayout, 0, 1, &swapchain.postDescriptorSets[imageIndex], 0, nullptr);
@@ -3144,7 +3172,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         ++performance.descriptorBinds;
     }
 
-    void recordUiPass(VkCommandBuffer command) {
+    void recordUiPass(VkCommandBuffer command, uint32_t imageIndex) {
         if (!submittedUi.empty()) {
             vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_GRAPHICS,swapchain.uiPipeline);
             const UiFrameBuffers& buffers=uiBuffers[currentFrame];
@@ -3152,7 +3180,25 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
             vkCmdBindVertexBuffers(command,0,1,&buffers.vertex.handle,&uiOffset);
             vkCmdBindIndexBuffer(command,buffers.index.handle,0,VK_INDEX_TYPE_UINT32);
             uint32_t firstIndex=0;
-            for(const UiSubmission& batch:submittedUi){
+            for (size_t i=0; i<submittedUi.size(); ++i) {
+                if (menuGlass && glassBoundary == i) {
+                    menuGlass->composite(command,currentFrame,swapchain.presentRenderPass,
+                                         swapchain.presentFramebuffers[imageIndex]);
+                    performance.drawCalls += 3;
+                    performance.pipelineBinds += 3;
+                    performance.descriptorBinds += 3;
+                    vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_GRAPHICS,swapchain.uiPipeline);
+                }
+                const UiSubmission& batch = submittedUi[i];
+                if (menuGlass && batch.glass) {
+                    menuGlass->draw(command,currentFrame,*batch.glass,batch.projection);
+                    ++performance.drawCalls;
+                    ++performance.pipelineBinds;
+                    ++performance.descriptorBinds;
+                    vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_GRAPHICS,swapchain.uiPipeline);
+                    firstIndex += static_cast<uint32_t>(batch.indices.size());
+                    continue;
+                }
                 const auto material=materials.find(batch.material.value);
                 if(material==materials.end())continue;
                 vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -3252,6 +3298,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
             prepareChunkBuffer();
             prepareCloudBuffer();
             prepareParticleBuffer();
+            prepareMenuGlass();
             prepareUiBuffers();
             const auto giPackStart = clock.now();
             prepareVoxelGiUploads();
@@ -3321,6 +3368,8 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         if (swapchain.handle) {
             require(vkDeviceWaitIdle(device), "vkDeviceWaitIdle");
             if (pluginBackend) pluginBackend->invalidate();
+            menuGlass.reset();
+            glassFailed = false;
             // Some drivers reject a second live swapchain on the same surface.
             swapchain = vkp::VulkanSwapchainBundle{};
         }
@@ -3331,6 +3380,8 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         if (presentationSuspended) return;
         if (device) require(vkDeviceWaitIdle(device), "vkDeviceWaitIdle");
         if(pluginBackend)pluginBackend->invalidate();
+        menuGlass.reset();
+        glassFailed = false;
         swapchain = vkp::VulkanSwapchainBundle{};
         if (surface && instance) vkDestroySurfaceKHR(instance, surface, nullptr);
         surface = VK_NULL_HANDLE;

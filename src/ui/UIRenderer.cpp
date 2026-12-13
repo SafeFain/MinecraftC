@@ -29,6 +29,19 @@ void UIRenderer::renderText(const std::string& s,float x,float y,float z,const g
 glm::vec2 UIRenderer::measureText(const std::string& s,float z){return m_backend->measureText(s,z);}
 
 void UIRenderer::drawRoundedRect(float x,float y,float w,float h,float r,const glm::vec4& c){m_backend->drawRoundedRect(x,y,w,h,r,c);}
+void UIRenderer::beginMenuGlass(glm::vec2 light) {
+    m_glass = m_backend->beginGlass();
+    m_light = light;
+}
+
+void UIRenderer::drawGlass(UiGlassStyle style) {
+    const auto& b = style.bounds;
+    if (b.z <= 0 || b.w <= 0) return;
+    if (m_light.x >= 0 && m_light.y >= 0)
+        style.light = glm::clamp((m_light-glm::vec2(b))/glm::vec2(b.z,b.w),0.f,1.f);
+    m_backend->drawGlass(style);
+}
+
 void UIRenderer::setOpacity(float a){m_backend->setOpacity(a);}
 void UIRenderer::renderTextAlpha(const std::string& s,float x,float y,float z,const glm::vec3& c,float a){m_backend->renderTextAlpha(s,x,y,z,c,a);}
 

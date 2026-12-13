@@ -7,6 +7,7 @@
 #include <memory>
 
 class Window;
+struct UiGlassStyle;
 struct BlockAtlasData;
 namespace model { class VulkanModelBackend; class ModelAssetCache; }
 
@@ -100,10 +101,12 @@ public:
     const Frustum& getFrustum() const override { return m_frustum; }
     RenderTextureHandle getBlockAtlasTexture() const override { return m_blockAtlas; }
     uint32_t blockAtlasTilesPerSide() const override { return m_blockAtlasTilesPerSide; }
+    bool menuGlassAvailable() const;
+    void markMenuBackdrop();
     void queueUiBatch(const std::vector<UiMeshVertex>& vertices,
                       const std::vector<uint32_t>& indices,
                       RenderMaterialHandle material,
-                      const glm::mat4& projection);
+                      const glm::mat4& projection, const UiGlassStyle* glass = nullptr);
 
 private:
     friend class model::VulkanModelBackend;

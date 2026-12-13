@@ -116,7 +116,8 @@ void LanMenu::connect() {
 }
 void LanMenu::render(UIRenderer& ui, int width, int height) {
     updateLabels();
-    UiTheme::menuBackground(ui, static_cast<float>(width), static_cast<float>(height));
+    const auto glass = drawBackdrop(ui,float(width),float(height),
+        m_actions.host ? MenuBackdrop::World : MenuBackdrop::Blocks);
     const float panelHeight = m_browsing ? 650.0f : 490.0f;
     const UiMenuFooter footer(width,height);
     const UiCanvasFit fit(static_cast<float>(width), height-footer.contentBottom, 520, panelHeight);

@@ -24,6 +24,7 @@
 #include "game/Localization.h"
 #include "game/TextWrap.h"
 #include "ui/UILayout.h"
+#include "renderer/UIRenderBackend.h"
 
 namespace UiTheme {
 
@@ -129,12 +130,38 @@ inline void beveledBody(T& ui,float x,float y,float w,float h,
             withAlpha(pressed?ACCENT_DIM:BORDER,alpha));
 }
 
+// The generic theme is also used by inventory canvases without backdrop access.
+template <class T>
+inline bool glassEnabled(T& ui) {
+    if constexpr (requires { ui.menuGlass(); }) return ui.menuGlass();
+    else return false;
+}
+
+template <class T>
+inline bool glassSurface(T& ui, const UiGlassStyle& style) {
+    if constexpr (requires { ui.menuGlass(); ui.drawGlass(style); }) {
+        if (ui.menuGlass()) {
+            ui.drawGlass(style);
+            return true;
+        }
+    }
+    return false;
+}
+
 template <class T>
 inline void panel(T& ui,float x,float y,float w,float h,
                   const glm::vec4& fill=PANEL,const std::string& title={},
                   float titleScale=1.6f,float alpha=1) {
-    rounded(ui,x,y-3,w,h,PANEL_RADIUS+1,glm::vec4(0,0,0,.16f*alpha));
-    outline(ui,x,y,w,h,PANEL_RADIUS,withAlpha(fill,alpha),withAlpha(BORDER,alpha*.7f));
+    UiGlassStyle glass;
+    glass.panel = true;
+    glass.bounds = {x,y,w,h};
+    glass.radius = std::min(24.f,.25f*std::min(w,h));
+    glass.tint = {.068f,.14f,.18f,.52f};
+    glass.opacity = alpha;
+    const bool transparent = glassEnabled(ui);
+    rounded(ui,x,y-3,w,h,transparent ? glass.radius : PANEL_RADIUS+1,glm::vec4(0,0,0,.16f*alpha));
+    if (!glassSurface(ui,glass))
+        outline(ui,x,y,w,h,PANEL_RADIUS,withAlpha(fill,alpha),withAlpha(BORDER,alpha*.7f));
     if (title.empty() || h<34) return;
     const float headH=std::min(38.0f,h*.28f);
     titleScale=fittedScale(ui,title,titleScale,w-32);
@@ -164,13 +191,26 @@ inline void button(T& ui,float x,float y,float w,float h,
     const auto border=glm::mix(BORDER,light,std::max({hover*.85f,focus,press}));
     // Only the drawn body contracts; its hit rectangle stays fixed.
     const float inset=std::min(1.0f,std::min(w,h)*.04f)*press;
-    rounded(ui,x,y-2+press,w,h,BUTTON_RADIUS,glm::vec4(0,0,0,.15f*alpha*(1-.7f*press)));
-    outline(ui,x+inset,y+inset,w-2*inset,h-2*inset,BUTTON_RADIUS,
-            withAlpha(fill,alpha),withAlpha(border,alpha),1+std::max(hover,focus));
+    UiGlassStyle glass;
+    const float lift = hover*(1-press);
+    glass.bounds = {x+inset,y+inset+lift,w-2*inset,h-2*inset};
+    glass.radius = std::min(16.f,h*.42f);
+    glass.tint = danger ? glm::vec4(.59f,.14f,.16f,.54f) :
+        primary ? glm::vec4(.08f,.51f,.36f,.52f) : glm::vec4(.13f,.24f,.29f,.24f);
+    glass.opacity = alpha;
+    glass.hover = hover;
+    glass.focus = focus;
+    glass.press = press;
+    const bool transparent = glassEnabled(ui);
+    rounded(ui,x,y-2+press,w,h,transparent ? glass.radius : BUTTON_RADIUS,
+            glm::vec4(0,0,0,.15f*alpha*(1-.7f*press)));
+    if (!glassSurface(ui,glass))
+        outline(ui,x+inset,y+inset,w-2*inset,h-2*inset,BUTTON_RADIUS,
+                withAlpha(fill,alpha),withAlpha(border,alpha),1+std::max(hover,focus));
     if (textScale<=0) textScale=std::clamp((h-bottomInset-12)/14,0.85f,1.35f);
     textScale=fittedScale(ui,label,textScale,w-2*std::min(12.0f,w*.08f));
     const auto size=ui.measureText(label,textScale);
-    textWithShadow(ui,label,x+(w-size.x)*.5f,y+(h-size.y+bottomInset)*.5f-press,
+    textWithShadow(ui,label,x+(w-size.x)*.5f,y+(h-size.y+bottomInset)*.5f-press+(transparent ? lift : 0),
                    textScale,glm::mix(TEXT,TEXT_HOVER,hover),alpha);
 }
 
@@ -448,7 +488,7 @@ inline constexpr const char* DISC_16[] = {
 // Fixed-count voxel-inspired geometry; time is shared across menu transitions.
 // Sine paths never wrap at an edge or depend on frame rate or draw count.
 template <class T>
-inline void menuBackground(T& ui,float w,float h) {
+inline void menuBackground(T& ui,float w,float h,bool glass = false) {
     if (w<=0 || h<=0) return;
     const double time=ui.animationTime();
     constexpr int bands=48;
@@ -470,10 +510,10 @@ inline void menuBackground(T& ui,float w,float h) {
             static_cast<float>(std::cos(time*tau/(40+i%4*6)+phase))-side*.5f;
         const float light=.5f+.5f*static_cast<float>(std::sin(time*tau/(12+i%7*2)+phase));
         const glm::vec3 color=colors[static_cast<size_t>(i)%colors.size()]*(.80f+.20f*light);
-        rect(ui,x,y,side,side,glm::vec4(color,.22f+.14f*light));
+        rect(ui,x,y,side,side,glm::vec4(color,glass ? .32f+.22f*light : .22f+.14f*light));
         const float edge=side*.10f;
-        rect(ui,x,y+side-edge,side,edge,glm::vec4(.68f,.91f,.87f,.10f));
-        rect(ui,x+side-edge,y,edge,side-edge,glm::vec4(.06f,.19f,.26f,.13f));
+        rect(ui,x,y+side-edge,side,edge,glm::vec4(.68f,.91f,.87f,glass ? .17f : .10f));
+        rect(ui,x+side-edge,y,edge,side-edge,glm::vec4(.06f,.19f,.26f,glass ? .21f : .13f));
     }
     // Exposed titles sit on the left on wide screens; footers sit at the bottom.
     // Quiet these regions without dimming the entire geometric background.
