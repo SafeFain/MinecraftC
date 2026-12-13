@@ -24,7 +24,12 @@ struct Timeline {
 };
 
 inline float progress(double seconds, int layer) {
-    return static_cast<float>(std::clamp(seconds * 5 - layer, 0.0, 1.0));
+    // Subtract the stage boundary first. Fusing seconds * 5 - layer can
+    // reveal the next layer at its exact start (e.g. 0.2 seconds).
+    constexpr double boundaries[] = {0.0, 0.2, 0.4, 0.6, 0.8};
+    if (seconds <= boundaries[layer]) return 0;
+    if (seconds >= boundaries[layer + 1]) return 1;
+    return static_cast<float>((seconds - boundaries[layer]) * 5);
 }
 
 inline int displacement(double seconds, int layer, int x, int y) {
