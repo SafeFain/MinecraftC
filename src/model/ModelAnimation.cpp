@@ -31,8 +31,13 @@ glm::mat4 localTransform(const ModelAsset& asset, const Pose& pose,
         ? pose.scale[nodeIndex] : node.scale;
     const glm::quat rotation = nodeIndex < pose.rotation.size()
         ? pose.rotation[nodeIndex] : node.rotation;
-    return glm::translate(glm::mat4(1.0f), translation) *
-           glm::mat4_cast(rotation) * glm::scale(glm::mat4(1.0f), scale);
+    // TRS has no shear. Build its columns directly, including hidden attachments.
+    auto local=glm::mat4_cast(rotation);
+    local[0]*=scale.x;
+    local[1]*=scale.y;
+    local[2]*=scale.z;
+    local[3]=glm::vec4(translation,1);
+    return local;
 }
 
 glm::vec4 channelValue(const Channel& channel, std::size_t index) {
@@ -71,7 +76,7 @@ glm::vec4 sampleChannel(const Channel& channel, float time, bool loop) {
     const float firstTime = channel.times.front();
     const float lastTime = channel.times.back();
     const float duration = lastTime - firstTime;
-    if (loop && duration > 0.0f) {
+    if (loop && duration > 0.0f && (time<firstTime || time>=lastTime)) {
         time = std::fmod(time - firstTime, duration);
         if (time < 0.0f) time += duration;
         time += firstTime;
@@ -176,6 +181,14 @@ void composeGlobals(const ModelAsset& asset, Pose& pose) {
         for (int i : asset.topology) {
             const auto node = static_cast<std::size_t>(i);
             const auto parent = asset.nodes[node].parent;
+            // Static socket anchors inherit the basis of the animated joint.
+            if(parent>=0 && !asset.nodes[node].usesMatrix && node<pose.rotation.size() &&
+               node<pose.scale.size() && node<pose.translation.size() &&
+               pose.rotation[node]==glm::quat(1,0,0,0) && pose.scale[node]==glm::vec3(1)) {
+                const auto& basis=pose.global[static_cast<std::size_t>(parent)];
+                pose.global[node]=glm::translate(basis,pose.translation[node]);
+                continue;
+            }
             const auto local = localTransform(asset,pose,node);
             pose.global[node] = parent < 0 ? local : pose.global[static_cast<std::size_t>(parent)] * local;
         }
@@ -251,6 +264,12 @@ bool prepareAsset(ModelAsset& asset, std::string& error) {
     }
     for(const auto& material:asset.materials) {
         for(int c=0;c<4;++c) if(!std::isfinite(material.baseColor[c])) {error="nonfinite material factor";return false;}
+        for(int c=0;c<3;++c) {
+            const auto factor=material.emissiveFactor[c];
+            if(!std::isfinite(factor) || factor<0 || factor>1) {error="invalid emission";return false;}
+        }
+        if(material.emissiveTexture < -1 || (material.emissiveTexture>=0 &&
+           size_t(material.emissiveTexture)>=asset.textures.size())) {error="invalid emission texture";return false;}
         if(!std::isfinite(material.alphaCutoff)) {error="nonfinite alpha cutoff";return false;}
     }
     for (std::size_t i=0;i<count;++i) {

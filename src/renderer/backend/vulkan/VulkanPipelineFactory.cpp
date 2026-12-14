@@ -1587,8 +1587,8 @@ void VulkanPipelineFactory::createSecondaryPipelines(
                 VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
             dynamic.dynamicStateCount = states.size();
             dynamic.pDynamicStates = states.data();
-            const std::array<VkDescriptorSetLayout, 3> layouts{
-                inputs.chunkSetLayout, inputs.modelLayout, inputs.chunkFrameLayout};
+            const std::array<VkDescriptorSetLayout, 4> layouts{
+                inputs.chunkSetLayout, inputs.modelLayout, inputs.chunkFrameLayout, inputs.chunkSetLayout};
             VkPipelineLayoutCreateInfo layout{};
             layout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
             layout.setLayoutCount = layouts.size();

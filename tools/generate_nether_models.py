@@ -95,7 +95,7 @@ def slime_gel(data):
         triangle = indices[i:i+3]
         (shell if joints[triangle[0]][0]==body_joint else core).extend(triangle)
     material = copy.deepcopy(document['materials'][0])
-    material['name']='slime_gel';material['alphaMode']='BLEND'
+    material['name']='mc_v7_slime_gel';material['alphaMode']='BLEND'
     material['pbrMetallicRoughness']['baseColorFactor']=[1,1,1,.45]
     document['materials'].append(material)
     primitives=[]

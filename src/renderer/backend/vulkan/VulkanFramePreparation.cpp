@@ -143,6 +143,15 @@ void VulkanRenderer::Impl::forEachModelPrimitive(const std::vector<ModelPassSubm
             const model::Material fallback;
             const auto& material=primitive.material>=0 ? resource.asset->materials[primitive.material] : fallback;
             if ((material.alphaMode==model::AlphaMode::Blend)!=blended) continue;
+            // A fully collapsed rigid attachment cannot cover any pixels.
+            if(binding.skin<0 && binding.node>=0 && submission.draw.snapshot) {
+                const auto& globals=submission.draw.snapshot->pose.global;
+                if(size_t(binding.node)<globals.size()) {
+                    const auto& matrix=globals[binding.node];
+                    if(matrix[0]==glm::vec4(0) && matrix[1]==glm::vec4(0) && matrix[2]==glm::vec4(0))
+                        continue;
+                }
+            }
             callback(submission,resource,primitive,material,binding);
         }
     }
@@ -161,6 +170,8 @@ void VulkanRenderer::Impl::prepareModelBuffer() {
         bool blend;
     };
     std::vector<Item> opaque,blend;
+    opaque.reserve(submittedModelOpaque.size());
+    blend.reserve(submittedModelBlend.size());
     std::vector<ModelEnvironment> contexts;
     const auto collect=[&](auto& target,bool blended) {
         forEachModelPrimitive(blended?submittedModelBlend:submittedModelOpaque,blended,
@@ -194,6 +205,7 @@ void VulkanRenderer::Impl::prepareModelBuffer() {
     if(limit<std::max(sizeof(ModelEnvironment),model::MAX_JOINTS*sizeof(glm::mat4)))
         throw std::runtime_error("model storage page cannot hold one skin");
     uint32_t activePages=0,currentPalettePage=0;
+    // Single-binding skins never need a lookup for cross-primitive reuse.
     std::map<std::pair<const model::ModelInstance*,int>,std::pair<uint32_t,uint32_t>> paletteLocations;
     std::map<uint32_t,uint32_t> instancePages;
     auto addPage=[&](uint32_t paletteSource) {
@@ -214,7 +226,8 @@ void VulkanRenderer::Impl::prepareModelBuffer() {
         const auto key=std::make_pair(&snapshot,binding.skin);
         uint32_t palettePage=0,paletteOffset=0;
         if(palette && !palette->empty()) {
-            auto found=paletteLocations.find(key);
+            const bool shared=resource.bindings.size()>1 || !draw.snapshot || draw.snapshot==resource.bindInstance;
+            auto found=shared ? paletteLocations.find(key) : paletteLocations.end();
             if(found==paletteLocations.end()) {
                 if((frame.pages[currentPalettePage].palettes.size()+palette->size())*sizeof(glm::mat4)>limit) {
                     currentPalettePage=addPage(activePages);
@@ -223,7 +236,7 @@ void VulkanRenderer::Impl::prepareModelBuffer() {
                 auto& owner=frame.pages[currentPalettePage];
                 palettePage=currentPalettePage;paletteOffset=static_cast<uint32_t>(owner.palettes.size());
                 owner.palettes.insert(owner.palettes.end(),palette->begin(),palette->end());
-                paletteLocations.emplace(key,std::make_pair(palettePage,paletteOffset));
+                if(shared) paletteLocations.emplace(key,std::make_pair(palettePage,paletteOffset));
             } else {palettePage=found->second.first;paletteOffset=found->second.second;}
         }
         uint32_t pageIndex=instancePages.at(palettePage);
@@ -252,6 +265,9 @@ void VulkanRenderer::Impl::prepareModelBuffer() {
         const bool textured=texture>=0 && static_cast<size_t>(texture)<resource.textureMaterials.size();
         instance.indices.w=glm::packUnorm2x16(glm::vec2(draw.light.sky,draw.light.block));
         instance.baseColor=material.baseColor*draw.tint;
+        const float intensity=material.appearanceAtlas && draw.attacking ? 1.15f : 1.f;
+        instance.emission={material.emissiveFactor*intensity,material.emissiveTexture>=0 ? 1.f:0.f};
+        instance.accent={draw.accent,material.appearanceAtlas ? float(draw.variant%3)+1.f:0.f};
         instance.params={material.alphaMode==model::AlphaMode::Mask ? material.alphaCutoff:0,
                          textured?1.0f:0.0f,0,item.blend?1.0f:0.0f};
         const uint32_t first=static_cast<uint32_t>(page.instances.size());

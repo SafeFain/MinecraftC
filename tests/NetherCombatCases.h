@@ -78,12 +78,23 @@ inline void run(const std::filesystem::path& assets) {
     }
     {
         Scene s(assets);const auto id=s.add(EntityType::ZombieVillager,{.5,1,2.5});
-        auto saved=s.mobs.saveEntities();saved[0].effects={{StatusEffectType::Weakness,0,1200}};s.mobs.clear();s.mobs.loadEntities(saved);
+        auto saved=s.mobs.saveEntities();
+        saved[0].effects={{StatusEffectType::Weakness,0,1200}};
+        saved[0].villager.profession=VillagerProfession::Librarian;
+        saved[0].villager.professionLocked=true;
+        saved[0].villager.level=3;
+        const auto seed=saved[0].behaviorSeed;
+        s.mobs.clear();s.mobs.loadEntities(saved);
+        const auto infected=entityAppearance(s.mobs.entities()[0]);
         s.player.inventory().slot(0)={ItemId::GOLDEN_APPLE,1,0};
         check(s.mobs.useNativeMob(s.player,0)&&s.player.inventory().slot(0).empty(),"weakness/golden apple curing transaction");
         saved=s.mobs.saveEntities();check(saved[0].nether.cureTicks==3600,"curing countdown persistence");
         saved[0].nether.cureTicks=1;s.mobs.clear();s.mobs.loadEntities(saved);advance(s,.1);
         check(s.mobs.entities()[0].type==EntityType::Villager,"zombie villager cure completion");(void)id;
+        const auto& cured=s.mobs.entities()[0];
+        check(cured.behaviorSeed==seed && entityAppearance(cured)==infected &&
+              infected.profession==uint8_t(VillagerProfession::Librarian) && infected.level==3,
+              "save, reload and cure preserve the outfit and appearance seed");
     }
 }
 }

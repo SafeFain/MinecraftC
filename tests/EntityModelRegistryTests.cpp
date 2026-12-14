@@ -9,6 +9,18 @@
 #include <map>
 
 namespace {
+struct CaptureBackend final : model::IModelRenderBackend {
+    model::Pose pose;
+    uint8_t variant=0;
+    model::ModelHandle upload(std::shared_ptr<const model::ModelAsset>) override {return {1,1};}
+    void queue(const model::ModelDraw& draw) override {
+        pose=draw.instance->pose;
+        variant=draw.variant;
+    }
+    void flushOpaque(const glm::mat4&,const RenderEnvironment&,const glm::vec3&,float,float) override {}
+    void flushBlend(const glm::mat4&,const RenderEnvironment&,const glm::vec3&,float,float) override {}
+    void clear() override {}
+};
 void require(bool value, const char* message) {
     if (!value) { std::cerr << "FAILED: " << message << '\n'; std::exit(1); }
 }
@@ -66,11 +78,48 @@ int main() try {
             return result;
         }
         auto asset = std::make_shared<model::ModelAsset>();
+        if(path.filename()=="villager.glb") {
+            asset->nodes.resize(6);
+            auto& nodes=asset->nodes;
+            nodes[0].name="head";
+            nodes[0].translation.y=1.35f;
+            nodes[1].name="socket:head";
+            nodes[1].parent=0;
+            nodes[1].translation.y=.4f;
+            nodes[2].name="wear:job:1";
+            nodes[2].parent=1;
+            nodes[3].name="wear:level:3";
+            nodes[3].parent=1;
+            nodes[4].name="wear:always:0"; // intentionally orphaned
+            nodes[5].name="leg_l";
+            nodes[5].translation.y=.76f;
+        }
         asset->animations.push_back({"idle", 1.0f, {}});
         result.asset = std::move(asset);
         return result;
     });
     registry.loadAll("fixtures");
+    auto backend=std::make_unique<CaptureBackend>();
+    auto& capture=*backend;
+    model::ModelRenderer renderer(std::move(backend));
+    registry.uploadAll(renderer);
+    auto dress=[&](EntityAppearanceState state) {
+        registry.queue(EntityType::Villager,78,{},glm::vec3(0,0,-1),314,{}, {},renderer,
+                       glm::vec3(1),{},false,state.juvenile?.5f:1.f,state);
+    };
+    dress({1,3});
+    const auto variant=capture.variant;
+    require(capture.pose.scale[2].x==1 && capture.pose.scale[3].x==1 &&
+            capture.pose.scale[4].x==0,"profession, badge and orphan fallback");
+    dress({2,1});
+    require(capture.pose.scale[2].x==0 && capture.pose.scale[3].x==0,"same-tick outfit invalidation");
+    dress({1,3,true});
+    require(capture.pose.scale[2].x==0 && capture.pose.scale[0].x>1 &&
+            std::abs(capture.pose.global[1][3].y-1.75f)<.0001f &&
+            std::abs(capture.pose.global[5][3].y-.76f*capture.pose.scale[5].y)<.0001f,
+            "juvenile proportions preserve crown and feet");
+    dress({1,3});
+    require(capture.pose.scale[0].x==1 && capture.variant==variant,"adult proportions and stable seed");
     require(loads["cow.glb"] == 1, "cow model was not loaded exactly once");
     require(registry.definition(EntityType::Cow).graph != nullptr &&
             registry.definition(EntityType::Cow).graph->findAction("idle") != nullptr,

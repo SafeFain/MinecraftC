@@ -48,8 +48,33 @@ inline int run(const std::filesystem::path& assets) {
     badPose.entities.front().visual.pitch=4;
     require(rejected([&]{ Lan::encodeEntityBatch(badPose); }),"invalid pitch rejected");
     auto oldSchema=bytes;
-    oldSchema[0]=1;
+    oldSchema[0]=2;
     require(rejected([&]{ Lan::decodeEntityBatch(oldSchema); }),"legacy entity schema rejected");
+    auto dressed=sample;
+    auto& corpse=dressed.deaths.front();
+    for(auto type:{EntityType::Villager,EntityType::ZombieVillager}) {
+        corpse.type=type;
+        for(uint8_t job=0;job<uint8_t(VillagerProfession::Count);++job)
+            for(uint8_t level=1;level<=5;++level) for(bool young:{false,true}) {
+                corpse.appearance={job,level,young,false};
+                corpse.scale=young?.5f:1.f;
+                const auto late=Lan::decodeEntityBatch(Lan::encodeEntityBatch(dressed));
+                require(late.deaths.front().appearance==corpse.appearance,"late death appearance");
+            }
+    }
+    corpse.appearance.level=6;
+    require(rejected([&]{Lan::encodeEntityBatch(dressed);}),"invalid level");
+    corpse.type=EntityType::Strider;
+    corpse.scale=1;
+    corpse.appearance={0,1,false,true};
+    auto saddle=Lan::encodeEntityBatch(dressed);
+    require(Lan::decodeEntityBatch(saddle).deaths.front().appearance.saddled,"death saddle");
+    saddle.back()=4;
+    require(rejected([&]{Lan::decodeEntityBatch(saddle);}),"invalid appearance flags");
+    saddle.pop_back();
+    require(rejected([&]{Lan::decodeEntityBatch(saddle);}),"truncated appearance");
+    corpse.type=EntityType::Cow;
+    require(rejected([&]{Lan::encodeEntityBatch(dressed);}),"invalid saddle");
     auto badScale=sample;
     badScale.deaths.front().scale=3;
     require(rejected([&]{ Lan::encodeEntityBatch(badScale); }),"invalid death scale rejected");

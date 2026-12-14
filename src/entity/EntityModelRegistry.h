@@ -16,6 +16,22 @@
 
 namespace model { class ModelRenderer; }
 
+struct ModelSocket {
+    int node;
+    std::string semantic;
+};
+struct ModelAttachment {
+    enum class Condition { Always, Profession, Level, Saddle, Variant, Attack, Missing };
+    int node;
+    Condition condition;
+    int value;
+};
+struct EntityAppearanceProfile {
+    std::vector<ModelSocket> sockets;
+    std::vector<ModelAttachment> attachments;
+    std::vector<int> juvenileBones;
+};
+
 struct EntityModelDefinition {
     EntityType type = EntityType::Cow;
     std::filesystem::path filename;
@@ -23,6 +39,7 @@ struct EntityModelDefinition {
     std::shared_ptr<const model::AnimationGraphAsset> graph;
     model::ModelHandle handle{};
     bool usesPlaceholder = false;
+    EntityAppearanceProfile appearance{};
 };
 
 struct Entity;
@@ -69,7 +86,8 @@ public:
                const glm::vec3& facing, uint32_t behaviorSeed,
                const glm::dvec3& renderOrigin, const glm::vec3& cameraPosition,
                model::ModelRenderer& renderer, const glm::vec3& visualTint,
-               SmoothLightSample light = {}, bool sleeping = false, float scale = 1.0f);
+               SmoothLightSample light = {}, bool sleeping = false, float scale = 1.0f,
+               EntityAppearanceState appearance = {});
     void endFrame();
     void retainInstances(const std::vector<uint64_t>& live);
     void measurePerformance(bool enabled) { m_measure=enabled; }
@@ -84,6 +102,9 @@ private:
     struct InstanceEntry {
         model::ModelInstance instance;
         EntityMotionState motion;
+        EntityAppearanceState appearance{};
+        int variant=-1;
+        bool attacking=false;
         EntityVisualProfile profile;
         model::AnimationMixer mixer;
         EntityType type = EntityType::Cow;

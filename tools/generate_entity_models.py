@@ -2,9 +2,10 @@
 """Deterministically generate MinecraftC's original block-style entity GLBs."""
 import math, argparse, json, pathlib, struct, zlib
 import texture_generator
+import entity_appearance
 
 VERSION = 5  # Frozen player, fixture and projectile output.
-MOB_VERSION = 6
+MOB_VERSION = 7
 SEED = 0x4D43474C
 
 # Quaternion components are frozen as decimal constants instead of calling
@@ -277,7 +278,7 @@ def motion_clips(species, nodes, joints, animation, native):
 
 def build_v2(name,size,color,species=None):
     del size
-    parts=parts_for(name);buf=Buffer();vertices=bytearray();indices=[]
+    parts=parts_for(name);buf=Buffer()
     normals=((0,0,-1),(0,0,1),(-1,0,0),(1,0,0),(0,1,0),(0,-1,0))
     face_names=("front","back","left","right","top","bottom")
     def semantic(part,face):
@@ -292,32 +293,72 @@ def build_v2(name,size,color,species=None):
         v0=(ty*16+.5)/64;v1=(ty*16+15.5)/64
         # PNG row zero is the visual top; bottom vertices therefore use v1.
         return ((u0,v1),(u1,v1),(u1,v0),(u0,v0))
-    for joint,(part,center,dims) in enumerate(parts,1):
-        cx,cy,cz=center;dx,dy,dz=(v/2 for v in dims)
-        corners=[(cx-dx,cy-dy,cz-dz),(cx+dx,cy-dy,cz-dz),(cx+dx,cy+dy,cz-dz),(cx-dx,cy+dy,cz-dz),
-                 (cx-dx,cy-dy,cz+dz),(cx+dx,cy-dy,cz+dz),(cx+dx,cy+dy,cz+dz),(cx-dx,cy+dy,cz+dz)]
-        faces=((0,1,2,3),(5,4,7,6),(4,0,3,7),(1,5,6,2),(3,2,6,7),(4,5,1,0))
-        for normal,face,face_name in zip(normals,faces,face_names):
-            base=len(vertices)//64
-            for corner,tex in zip(face,tile_uv(semantic(part,face_name))):vertices.extend(struct.pack("<3f3f2f4H8x4f",*corners[corner],*normal,*tex,joint,0,0,0,1,0,0,0))
-            # glTF uses counter-clockwise front faces. The cuboid corner
-            # lists above are clockwise when viewed from the outward normal.
-            indices += [base,base+2,base+1,base,base+3,base+2]
-    vv=buf.add(vertices,34962);buf.views[vv]["byteStride"]=64
-    iv=buf.add(struct.pack("<%dH"%len(indices),*indices),34963);count=len(vertices)//64
-    all_points=[(c[0]+sx*d[0]/2,c[1]+sy*d[1]/2,c[2]+sz*d[2]/2) for _,c,d in parts for sx in (-1,1) for sy in (-1,1) for sz in (-1,1)]
-    minimum=[min(p[i] for p in all_points) for i in range(3)];maximum=[max(p[i] for p in all_points) for i in range(3)]
-    attrs={"POSITION":buf.accessor(vv,5126,count,"VEC3",0,minimum,maximum),"NORMAL":buf.accessor(vv,5126,count,"VEC3",12),
-           "TEXCOORD_0":buf.accessor(vv,5126,count,"VEC2",24),"JOINTS_0":buf.accessor(vv,5123,count,"VEC4",32),"WEIGHTS_0":buf.accessor(vv,5126,count,"VEC4",48)}
-    inds=buf.accessor(iv,5123,len(indices),"SCALAR")
+    boxes,sockets=entity_appearance.details(species,parts) if species else ([],{})
+    swatches=[]
+    attachments={}
+    bones={part:i for i,(part,_,_) in enumerate(parts,1)}
+    geometry=[(i,part,center,dims,None) for i,(part,center,dims) in enumerate(parts,1)]
+    for parent,center,dims,color,rule in boxes:
+        if rule:
+            joint=attachments.setdefault((parent,rule),len(parts)+1+len(attachments))
+        else:
+            joint=bones[parent]
+        if color not in swatches: swatches.append(color)
+        slot=swatches.index(color)
+        assert slot<512
+        uv=((32.5+slot%32)/64,(48.5+slot//32)/64)
+        geometry.append((joint,parent,center,dims,[uv]*4))
+    def primitive(group, rigid=False):
+        vertices=bytearray()
+        indices=[]
+        for joint,part,center,dims,detail in group:
+            cx,cy,cz=center;dx,dy,dz=(v/2 for v in dims)
+            corners=[(cx-dx,cy-dy,cz-dz),(cx+dx,cy-dy,cz-dz),(cx+dx,cy+dy,cz-dz),(cx-dx,cy+dy,cz-dz),
+                     (cx-dx,cy-dy,cz+dz),(cx+dx,cy-dy,cz+dz),(cx+dx,cy+dy,cz+dz),(cx-dx,cy+dy,cz+dz)]
+            faces=((0,1,2,3),(5,4,7,6),(4,0,3,7),(1,5,6,2),(3,2,6,7),(4,5,1,0))
+            for normal,face,face_name in zip(normals,faces,face_names):
+                if detail and any(other_joint==joint and
+                        all(abs(corners[k][axis]-c[axis]) < size[axis]*.5-1e-6
+                            for k in face for axis in range(3))
+                        for other_joint,_,c,size,_ in group):
+                    # A face strictly inside a solid on the same bone stays hidden.
+                    continue
+                base=len(vertices)//64
+                for corner,tex in zip(face,detail or tile_uv(semantic(part,face_name))):vertices.extend(struct.pack("<3f3f2f4H8x4f",*corners[corner],*normal,*tex,joint,0,0,0,1,0,0,0))
+                # glTF uses counter-clockwise front faces. The cuboid corner
+                # lists above are clockwise when viewed from the outward normal.
+                indices += [base,base+2,base+1,base,base+3,base+2]
+        vv=buf.add(vertices,34962);buf.views[vv]["byteStride"]=64
+        iv=buf.add(struct.pack("<%dH"%len(indices),*indices),34963);count=len(vertices)//64
+        all_points=[(c[0]+sx*d[0]/2,c[1]+sy*d[1]/2,c[2]+sz*d[2]/2) for _,_,c,d,_ in group for sx in (-1,1) for sy in (-1,1) for sz in (-1,1)]
+        minimum=[min(p[i] for p in all_points) for i in range(3)];maximum=[max(p[i] for p in all_points) for i in range(3)]
+        attrs={"POSITION":buf.accessor(vv,5126,count,"VEC3",0,minimum,maximum),"NORMAL":buf.accessor(vv,5126,count,"VEC3",12),
+               "TEXCOORD_0":buf.accessor(vv,5126,count,"VEC2",24),"JOINTS_0":buf.accessor(vv,5123,count,"VEC4",32),"WEIGHTS_0":buf.accessor(vv,5126,count,"VEC4",48)}
+        inds=buf.accessor(iv,5123,len(indices),"SCALAR")
+        if rigid:
+            del attrs["JOINTS_0"], attrs["WEIGHTS_0"]
+        return {"attributes":attrs,"indices":inds,"material":0}
+
+    # Large wardrobes use independent rigid meshes, so invisible outfits never
+    # reach the vertex shader. Small accessories stay in the main skin.
+    wardrobe=species in ("villager","zombie_villager")
+    base=primitive([g for g in geometry if not wardrobe or g[0]<=len(parts)])
+    meshes=[{"name":name+"_blocks","primitives":[base]}]
     # Floating rods pivot about their centers. Tentacles hang from their top.
     pivots=[(0,0,0)]+[center if species=="blaze" and part.startswith("leg_")
                        else joint_pivot("ghast" if species=="ghast" else name,part,center,dims)
                        for part,center,dims in parts]
     matrices=[]
-    for x,y,z in pivots:
+    anchors={}
+    for key,parent in sockets.items():
+        _,(x,y,z),(w,h,d)=parts[bones[parent]-1]
+        anchors[key]={"head":(x,y+h/2,z), "face":(x,y,z-d/2),
+                      "chest":(x,y,z-d/2), "back":(x,y,z+d/2),
+                      "waist":(x,y-h*.25,z), "saddle":(x,y+h/2,z)}.get(key,(x,y-h/2,z))
+    bind_pivots=pivots if wardrobe else pivots+[anchors[key] for key,_ in attachments]
+    for x,y,z in bind_pivots:
         matrices += [1,0,0,0,0,1,0,0,0,0,1,0,-x,-y,-z,1]
-    ibv=buf.add(struct.pack("<%df"%len(matrices),*matrices));iba=buf.accessor(ibv,5126,len(parts)+1,"MAT4")
+    ibv=buf.add(struct.pack("<%df"%len(matrices),*matrices));iba=buf.accessor(ibv,5126,len(bind_pivots),"MAT4")
     nodes=[{"name":"root","children":list(range(1,len(parts)+1))}]
     nodes += [{"name":part,"translation":list(pivots[index])}
               for index,(part,_,_) in enumerate(parts,1)]
@@ -422,15 +463,34 @@ def build_v2(name,size,color,species=None):
     elif name=="blastling":
         animation("attack",1.20,[(0,"scale",((1,1,1),(1.18,1.18,1.18),(1,1,1))),
                                   (0,"translation",((0,0,0),(0,.08,0),(0,0,0)))])
+    joints=list(range(len(parts)+1))
+    socket_nodes={}
+    for key,parent in sockets.items():
+        socket_nodes[key]=len(nodes)
+        nodes[bones[parent]].setdefault("children",[]).append(len(nodes))
+        offset=[a-b for a,b in zip(anchors[key],pivots[bones[parent]])]
+        nodes.append({"name":"socket:"+key,"translation":offset})
+    for key,rule in attachments:
+        nodes[socket_nodes[key]].setdefault("children",[]).append(len(nodes))
+        attachment={"name":"wear:"+rule}
+        if wardrobe:
+            local=[(0,parent,tuple(a-b for a,b in zip(c,anchors[key])),d,uv)
+                   for joint,parent,c,d,uv in geometry if joint==attachments[key,rule]]
+            attachment["mesh"]=len(meshes)
+            meshes.append({"name":key+"_"+rule,"primitives":[primitive(local,True)]})
+        else:
+            joints.append(len(nodes))
+        nodes.append(attachment)
     del color
     skin=texture_generator.generate_entity_skin(name,texture_generator.DEFAULT_SEED)
     image_view=buf.add(texture_generator.png_bytes(64,64,skin,0))
     doc={"asset":{"version":"2.0","generator":f"MinecraftC entity generator v{MOB_VERSION if species else VERSION} seed {SEED}"},"scene":0,"scenes":[{"nodes":[0,mesh_node]}],"nodes":nodes,
-         "skins":[{"name":name+"_skin","joints":list(range(len(parts)+1)),"skeleton":0,"inverseBindMatrices":iba}],
-         "meshes":[{"name":name+"_blocks","primitives":[{"attributes":attrs,"indices":inds,"material":0}]}],
+         "skins":[{"name":name+"_skin","joints":joints,"skeleton":0,"inverseBindMatrices":iba}],
+         "meshes":meshes,
          "materials":[{"name":name+"_pixels","doubleSided":True,"pbrMetallicRoughness":{"baseColorTexture":{"index":0},"metallicFactor":0,"roughnessFactor":1}}],
          "textures":[{"sampler":0,"source":0}],"samplers":[{"magFilter":9728,"minFilter":9728,"wrapS":33071,"wrapT":33071}],"images":[{"mimeType":"image/png","bufferView":image_view}],
          "animations":animations,"accessors":buf.accessors,"bufferViews":buf.views,"buffers":[{"byteLength":len(buf.data)}]}
+    if species: entity_appearance.atlas(species,skin,swatches,doc,buf)
     encoded=json.dumps(doc,sort_keys=True,separators=(",",":")).encode();encoded+=b" "*((-len(encoded))%4);binary=bytes(buf.data)+b"\0"*((-len(buf.data))%4);total=28+len(encoded)+len(binary)
     return struct.pack("<4sII",b"glTF",2,total)+struct.pack("<II",len(encoded),0x4E4F534A)+encoded+struct.pack("<II",len(binary),0x004E4942)+binary
 

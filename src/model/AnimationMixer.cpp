@@ -16,6 +16,14 @@ void applyOverride(Pose& base, const Pose& layer, const std::vector<float>& mask
                                         mask.size()});
     for (std::size_t node = 0; node < count; ++node) {
         const float amount = std::clamp(mask[node] * weight, 0.0f, 1.0f);
+        if(amount==0.f) continue;
+        if(amount==1.f) {
+            base.translation[node]=layer.translation[node];
+            base.scale[node]=layer.scale[node];
+            const auto& target=layer.rotation[node];
+            base.rotation[node]=safeNormalize(glm::dot(base.rotation[node],target)<0.f ? -target : target);
+            continue;
+        }
         base.translation[node] = glm::mix(base.translation[node], layer.translation[node], amount);
         base.scale[node] = glm::mix(base.scale[node], layer.scale[node], amount);
         glm::quat target = layer.rotation[node];
@@ -30,6 +38,7 @@ void applyAdditive(Pose& base, const Pose& layer, const Pose& bind,
                                         bind.translation.size(), mask.size()});
     for (std::size_t node = 0; node < count; ++node) {
         const float amount = std::clamp(mask[node] * weight, 0.0f, 1.0f);
+        if(amount==0.f) continue;
         base.translation[node] += (layer.translation[node] - bind.translation[node]) * amount;
         const glm::vec3 ratio(
             bind.scale[node].x != 0.0f ? layer.scale[node].x / bind.scale[node].x : 1.0f,
@@ -143,6 +152,7 @@ std::vector<FiredAnimationEvent> AnimationMixer::advance(float dt) {
                     fired.push_back({action->name, event.name});
         };
         if (action->loop && action->duration > 0.0f) {
+            if(action->events.empty()) continue;
             const int firstLoop = static_cast<int>(std::floor(oldTime / action->duration));
             const int lastLoop = static_cast<int>(std::floor(layer.time / action->duration));
             for (int loop = firstLoop; loop <= lastLoop; ++loop) {
@@ -172,14 +182,28 @@ std::vector<FiredAnimationEvent> AnimationMixer::advance(float dt) {
 
 void AnimationMixer::evaluateLocal(Pose& output) const {
     if (!m_asset) { output = {}; return; }
-    if (m_evaluatedRevision==m_revision) { output=m_output; return; }
-    m_output=m_bind;
+    const auto copyLocal=[](Pose& dst,const Pose& src) {
+        dst.translation=src.translation;
+        dst.rotation=src.rotation;
+        dst.scale=src.scale;
+    };
+    if (m_evaluatedRevision==m_revision) { copyLocal(output,m_output); return; }
+    bool initialized=false;
     Pose& result=m_output;
     for (const auto& layer : m_evaluationLayers) {
         const auto& definition=*layer.definition;
         const LayerState& state=*layer.state;
         Pose& sampled=m_sampled;
         if (state.current.action) {
+            // Full-weight locomotion replaces every local transform.
+            if(definition.blend==LayerBlendMode::Override && state.weight==1.f &&
+               state.current.action->loop && (!state.previous.action || state.transition>=1.f) &&
+               definition.nodeMask.size()==m_asset->nodes.size() &&
+               std::all_of(definition.nodeMask.begin(),definition.nodeMask.end(),[](float v){return v==1.f;})) {
+                sampleLocalPose(*m_asset,state.current.clip,state.time,true,result);
+                initialized=true;
+                continue;
+            }
             sampleLocalPose(*m_asset, state.current.clip, state.time,
                          state.current.action->loop, sampled);
             if (state.previous.action && state.transition < 1.0f) {
@@ -202,12 +226,17 @@ void AnimationMixer::evaluateLocal(Pose& output) const {
                 (state.time - state.current.action->duration) /
                     state.current.action->fadeOut, 0.0f, 1.0f);
         }
+        if(!initialized) {
+            copyLocal(result,m_bind);
+            initialized=true;
+        }
         if (definition.blend == LayerBlendMode::Override)
             applyOverride(result, sampled, definition.nodeMask, weight);
         else applyAdditive(result, sampled, m_bind, definition.nodeMask, weight);
     }
+    if(!initialized) copyLocal(result,m_bind);
     m_evaluatedRevision=m_revision;
-    output=m_output;
+    copyLocal(output,m_output);
 }
 
 void AnimationMixer::evaluate(Pose& output) const {

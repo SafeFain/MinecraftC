@@ -7,8 +7,10 @@
   weights, node hierarchy and at most 256 joints per skin (four weights per vertex).
 - Images, textures and samplers remain independent. All core wrap/filter modes are
   supported; requested mips use alpha-weighted linear-light filtering. Unspecified
-  filters retain nearest sampling for existing pixel models. Only base-color
-  TEXCOORD_0 materials are rendered; full PBR, transformed UVs, morph targets and
+  filters retain nearest sampling for existing pixel models. Base color and emissive
+  textures use untransformed TEXCOORD_0. Emission is added in linear space
+  before fog and does not inject light into the world. Emissive factors default
+  to zero and missing maps leave a constant factor. As before, full PBR, transformed UVs, morph targets and
   compressed meshes are outside this subset. Required extensions are rejected.
 - Each selected-scene node/mesh/skin binding draws separately while sharing its
   immutable geometry. Skin matrices are joint-global times inverse-bind; rigid
@@ -22,7 +24,7 @@
   paged within device range limits and rotated with frame fences.
 - Shared per-type assets with per-instance layered animation graphs; missing or
   invalid graphs use the builtin fallback. See [animation behavior](entity-animation-engine.md).
-- Generator v6 supplies 23 original mob GLBs, including villager, zombie
+- Generator v7 supplies 23 original mob GLBs, including villager, zombie
   villager and iron golem. Player and held-item assets have separate ownership.
   Dropped items use their block/tool/icon rendering paths; arrows and primed TNT
   retain their entity rendering paths.
@@ -103,7 +105,10 @@ dated commits, test totals and validation limits.
 
 ## Performance validation
 
-The existing terrain-plus-128-model demo is retained. Model-only measurements
+The benchmark reports GPU timestamp averages in `gpu_ms` with `gpu_samples`
+(-1 ms if unavailable). `vma_bytes` counts all live Vulkan allocations managed
+by VMA at report time, including shared and host-visible buffers. It does not
+measure dedicated VRAM residency. The existing terrain-plus-128-model demo is retained. Model-only measurements
 isolate animation/submission costs from terrain GPU time:
 
 ```sh

@@ -25,6 +25,19 @@ inline float entityVisualScale(EntityType type, uint8_t level, bool juvenile) {
     return juvenile && (type==EntityType::Villager || type==EntityType::ZombieVillager) ? .5f : 1.f;
 }
 
+struct EntityAppearanceState {
+    uint8_t profession=0, level=1;
+    bool juvenile=false, saddled=false;
+    bool operator==(const EntityAppearanceState&) const = default;
+};
+
+inline uint8_t appearanceVariant(uint32_t seed) {
+    uint32_t x=seed^0x41505037u;
+    x=(x^(x>>16))*0x7feb352du;
+    x=(x^(x>>15))*0x846ca68bu;
+    return static_cast<uint8_t>((x^(x>>16))%3);
+}
+
 struct EntityVisualState {
     float yaw=0, pitch=0;
     bool looking=false, grounded=false;

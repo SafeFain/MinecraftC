@@ -1,6 +1,7 @@
 #include "core/Utf8Path.h"
 #include "entity/EntityModelRegistry.h"
 #include <chrono>
+#include <charconv>
 #include "entity/EntityManager.h"
 #include "entity/EntityAttackTiming.h"
 #include "model/AnimationGraph.h"
@@ -13,6 +14,69 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace {
+EntityAppearanceProfile appearanceProfile(const model::ModelAsset& asset,EntityType type) {
+    EntityAppearanceProfile profile;
+    using Rule=ModelAttachment::Condition;
+    for(int i=0;i<int(asset.nodes.size());++i) {
+        const auto& node=asset.nodes[i];
+        std::string_view name=node.name;
+        if(name.starts_with("socket:") && name.size()>7) profile.sockets.push_back({i,node.name.substr(7)});
+        if(type==EntityType::Villager || type==EntityType::ZombieVillager) {
+            if(name=="body" || name=="head" || name.starts_with("arm_") || name.starts_with("leg_"))
+                profile.juvenileBones.push_back(i);
+        }
+        if(!name.starts_with("wear:")) continue;
+        name.remove_prefix(5);
+        const auto colon=name.find(':');
+        const auto key=name.substr(0,colon);
+        int value=0;
+        Rule rule=Rule::Missing;
+        if(colon!=name.npos && node.parent>=0 && size_t(node.parent)<asset.nodes.size() &&
+           asset.nodes[node.parent].name.starts_with("socket:") && asset.nodes[node.parent].name.size()>7) {
+            const auto end=name.data()+name.size();
+            const auto parsed=std::from_chars(name.data()+colon+1,end,value);
+            if(parsed.ec==std::errc{} && parsed.ptr==end) {
+                if(key=="job" && value>0 && value<int(VillagerProfession::Count)) rule=Rule::Profession;
+                if(key=="level" && value>=1 && value<=5) rule=Rule::Level;
+                if(key=="saddle" && value==1) rule=Rule::Saddle;
+                if(key=="variant" && value>=0 && value<3) rule=Rule::Variant;
+                if(key=="attack" && value==1) rule=Rule::Attack;
+                if(key=="always" && value==0) rule=Rule::Always;
+            }
+        }
+        if(rule==Rule::Missing) LOG_WARN("Missing socket or invalid attachment " << node.name);
+        profile.attachments.push_back({i,rule,value});
+    }
+    return profile;
+}
+
+void dressPose(model::Pose& pose,const EntityModelDefinition& def,EntityAppearanceState state,
+               int variant,bool attacking) {
+    using Rule=ModelAttachment::Condition;
+    for(const auto& part:def.appearance.attachments) {
+        bool visible=false;
+        switch(part.condition) {
+        case Rule::Always: visible=true;break;
+        case Rule::Profession: visible=!state.juvenile && state.profession==part.value;break;
+        case Rule::Level: visible=!state.juvenile && state.profession && state.level==part.value;break;
+        case Rule::Saddle: visible=state.saddled;break;
+        case Rule::Variant: visible=variant==part.value;break;
+        case Rule::Attack: visible=attacking;break;
+        case Rule::Missing: break;
+        }
+        if(!visible) pose.scale[part.node]=glm::vec3(0);
+    }
+    // Keep the crown at 1.75 and feet at zero in unscaled bind space.
+    if(state.juvenile) for(int i:def.appearance.juvenileBones) {
+        const auto& name=def.asset->nodes[i].name;
+        auto& offset=pose.translation[i];
+        if(name=="head") {offset.y-=.12f;pose.scale[i]*=1.30f;}
+        else if(name=="body") {offset.y-=.09f;pose.scale[i]*=glm::vec3(.94f,.91f,.94f);}
+        else if(name.starts_with("arm_")) {offset.y-=.12f;offset.x*=.95f;pose.scale[i]*=.84f;}
+        else {offset.y*=.92f;pose.scale[i].y*=.92f;}
+    }
+}
+
 float visualPhase(uint32_t seed) {
     return float((seed*2654435761u)>>8)/16777216.f;
 }
@@ -167,6 +231,7 @@ void EntityModelRegistry::loadAll(const std::filesystem::path& assetRoot, model:
         // Mixers hold pointers into immutable assets/graphs. A genuine asset
         // replacement retires instances; GPU rebuilds reuse the CPU cache.
         if(previousAsset) clearInstances();
+        definition.appearance=appearanceProfile(*definition.asset,definition.type);
         const std::filesystem::path graphPath = path.parent_path() /
             (pathToUtf8(path.stem()) + ".anim.json");
         model::AnimationGraphLoadResult loadedGraph =
@@ -363,16 +428,22 @@ void EntityModelRegistry::queue(
     const glm::vec3& facing, uint32_t behaviorSeed,
     const glm::dvec3& renderOrigin,
     const glm::vec3& cameraPosition, model::ModelRenderer& renderer,
-    const glm::vec3& visualTint, SmoothLightSample light, bool sleeping, float scale) {
+    const glm::vec3& visualTint, SmoothLightSample light, bool sleeping, float scale, EntityAppearanceState appearance) {
     const auto& definition = this->definition(type);
     InstanceEntry& entry = ensure(type, id);
     const auto poseStart=m_measure?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
     auto& m=entry.motion;
-    if (!m.active) entry.mixer.evaluate(entry.instance);
-    else if (m.dirty || entry.instance.revision!=entry.mixer.revision()) {
+    const auto variant=appearanceVariant(behaviorSeed);
+    const bool attacking=type==EntityType::Ghast && entry.mixer.playing(definition.graph->actionFor("attack"));
+    if (m.dirty || entry.instance.revision!=entry.mixer.revision() ||
+        entry.appearance!=appearance || entry.variant!=variant || entry.attacking!=attacking) {
+        entry.appearance=appearance;
+        entry.variant=variant;
+        entry.attacking=attacking;
         auto& pose=entry.instance.pose;
         entry.mixer.evaluateLocal(pose);
-        if (entry.profile.head>=0 && !sleeping) {
+        dressPose(pose,definition,appearance,variant,attacking);
+        if (m.active && entry.profile.head>=0 && !sleeping) {
             auto& head=pose.rotation[size_t(entry.profile.head)];
             head=glm::angleAxis(m.headYaw,glm::vec3(0,1,0))*
                  glm::angleAxis(m.pitch,glm::vec3(1,0,0))*head;
@@ -398,8 +469,9 @@ void EntityModelRegistry::queue(
             glm::mat4(1), glm::vec3(0.0f,.45f,0.0f)) *
             glm::rotate(glm::mat4(1), 1.57079632679f, glm::vec3(0,0,1));
     const glm::vec3 delta = localPosition - cameraPosition;
+    static const glm::vec3 accents[]={{1,.82f,.57f},{.58f,.87f,1},{1,.52f,.36f}};
     renderer.queue({definition.handle, transform, &entry.instance,
-                    glm::vec4(visualTint, 1.0f), glm::dot(delta, delta), light, {}});
+                    glm::vec4(visualTint, 1.0f), glm::dot(delta, delta), light, {},variant,accents[variant],attacking});
     if(m_measure) m_queueCpuMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-queueStart).count();
 }
 

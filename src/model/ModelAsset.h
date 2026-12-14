@@ -42,6 +42,9 @@ struct Material {
     float alphaCutoff = .5f;
     bool doubleSided = false;
     int texture = -1;
+    glm::vec3 emissiveFactor{0};
+    int emissiveTexture=-1;
+    bool appearanceAtlas=false;
 };
 
 struct Primitive {

@@ -14,7 +14,15 @@ void main() {
     mat4 transform=modelPose(data);
     vec4 world=transform*vec4(inPosition,1.0);
     uv=inUv;
-    normal=normalize(mat3(transpose(inverse(transform)))*inNormal);
+    if(data.accent.w>0.5) uv.x=(uv.x+data.accent.w-1.0)/3.0;
+    // Collapsed accessory joints produce no triangles and have no normal matrix.
+    if(all(equal(transform[0].xyz,vec3(0)))) {
+        gl_Position=vec4(0,0,-1,1);
+        worldPosition=vec3(0);
+        normal=inNormal;
+        return;
+    }
+    normal=normalize(transpose(inverse(mat3(transform)))*inNormal);
     worldPosition=world.xyz;
     gl_Position=environment.viewProjection*world;
 }

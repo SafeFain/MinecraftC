@@ -785,6 +785,18 @@ static LoadResult loadSourceGltf(const AssetSource& assetSource, const std::file
         const cgltf_material& source = data->materials[index];
         Material material;
         material.alphaMode = alphaMode(source.alpha_mode);
+        material.emissiveFactor=glm::make_vec3(source.emissive_factor);
+        for(float component:source.emissive_factor)
+            if(!std::isfinite(component) || component<0 || component>1)
+                return failure("invalid emissive factor");
+        const auto& emission=source.emissive_texture;
+        if(emission.texture) {
+            if(emission.texcoord!=0 || emission.has_transform)
+                return failure("only untransformed TEXCOORD_0 emissive textures are supported");
+            material.emissiveTexture=static_cast<int>(emission.texture-data->textures);
+        }
+        material.appearanceAtlas=source.name && std::string_view(source.name).starts_with("mc_v7_")
+            && material.emissiveTexture>=0;
         material.alphaCutoff = source.alpha_cutoff;
         material.doubleSided = source.double_sided != 0;
         if (source.has_pbr_metallic_roughness) {

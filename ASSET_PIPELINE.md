@@ -155,8 +155,8 @@ drawn as explicit overlays. Output remains nearest-filtered pixel art.
 
 ## Entity models and actions
 
-`tools/generate_entity_models.py` version 5 deterministically emits the ten runtime
-GLBs and their versioned `.anim.json` action graphs. GLBs hold geometry,
+The two v7 entity generators share `tools/entity_appearance.py` and emit 23
+native mob GLBs with three appearance lanes each and versioned `.anim.json` graphs. GLBs hold geometry,
 skins, embedded copies of the generated 64x64 entity skins, per-face UVs, and
 keyframes; action graphs hold runtime layers,
 masks, transitions, priorities, queues, and gameplay event times. Regenerate
@@ -186,7 +186,8 @@ Minecraft or another game without a compatible license.
 # Entity model generation
 
 Run `python3 tools/generate_entity_models.py --output assets/models/entities`
-to reproduce all ten runtime GLBs. `python3 tests/test_entity_models.py`
+and `python3 tools/generate_nether_models.py --output assets/models/entities`
+to reproduce all 23 native mob GLBs. `python3 tests/test_entity_models.py`
 performs byte-for-byte regeneration plus the skin, animation, vertex semantic,
 embedded PNG, and nearest-sampler contract checks.
 

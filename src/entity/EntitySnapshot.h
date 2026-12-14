@@ -33,4 +33,5 @@ struct EntityDeathSnapshot {
     uint32_t seed = 0;
     float elapsed = 0;
     float scale = 1;
+    EntityAppearanceState appearance{};
 };

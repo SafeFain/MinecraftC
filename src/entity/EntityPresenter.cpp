@@ -99,13 +99,8 @@ void EntityPresenter::render(IGameRenderer& renderer,
             m_modelRegistry.queue(entity.type, entity.id, entity.position,
                 entity.facing, entity.behaviorSeed,
                 renderOrigin, glm::vec3(0.0f), renderer.modelRenderer(),
-                visualTint * (entity.type == EntityType::Villager ?
-                    glm::mix(glm::vec3(1),
-                        glm::vec3(.65f + .025f * static_cast<int>(
-                            entity.villager.profession), .85f, .72f), .5f) :
-                    glm::vec3(1)),
-                light, entity.sleeping,
-                EntityManager::visualScale(entity));
+                visualTint, light, entity.sleeping,
+                EntityManager::visualScale(entity), entityAppearance(entity));
             continue;
         }
         const float facingLength = std::hypot(entity.facing.x, entity.facing.z);
@@ -123,7 +118,7 @@ void EntityPresenter::render(IGameRenderer& renderer,
             dead.facing, dead.behaviorSeed, renderOrigin,
             glm::vec3(0.0f), renderer.modelRenderer(),
             glm::vec3(1.0f),
-            world.sampleLight(dead.position + glm::dvec3(0.0, 0.8 * dead.scale, 0.0)), false, dead.scale);
+            world.sampleLight(dead.position + glm::dvec3(0.0, 0.8 * dead.scale, 0.0)), false, dead.scale, dead.appearance);
     }
     m_modelRegistry.endFrame();
     std::vector<uint64_t> liveModels;

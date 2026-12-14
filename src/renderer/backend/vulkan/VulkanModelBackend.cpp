@@ -4,6 +4,7 @@
 #include "model/ModelRenderer.h"
 #include "model/ModelRenderLogic.h"
 #include "model/ModelTexture.h"
+#include <algorithm>
 #include <atomic>
 
 #include <stdexcept>
@@ -102,7 +103,11 @@ public:
                 if(candidate.use_count()==1) {snapshot=candidate;break;}
             }
             if(!snapshot) {snapshot=std::make_shared<ModelInstance>();m_snapshots.push_back(snapshot);}
-            snapshot->pose.global=draw.instance->pose.global;
+            // Pure skins consume the palette only. Rigid clothing also needs node globals.
+            const auto& bindings=impl.models[draw.model.value-1].bindings;
+            if(std::any_of(bindings.begin(),bindings.end(),[](const auto& b){return b.skin<0;}))
+                snapshot->pose.global=draw.instance->pose.global;
+            else snapshot->pose.global.clear();
             snapshot->jointPalettes=draw.instance->jointPalettes;
             snapshot->revision=draw.instance->revision;
             owned.snapshot=std::move(snapshot);

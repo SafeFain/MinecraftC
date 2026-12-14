@@ -88,6 +88,7 @@ void VulkanRenderer::Impl::drawModels(VkCommandBuffer command,bool depthOnly,boo
         vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_GRAPHICS,swapchain.modelPipelineLayout,
             2,1,&chunkBuffers[currentFrame].descriptorSet,0,nullptr);
     VkPipeline boundModelPipeline=VK_NULL_HANDLE;
+    VkDescriptorSet boundEmission=VK_NULL_HANDLE;
     VkDescriptorSet boundModelMaterial=VK_NULL_HANDLE, boundModelFrame=VK_NULL_HANDLE;
     VkBuffer boundModelVertex=VK_NULL_HANDLE,boundModelIndex=VK_NULL_HANDLE;
     if(!pluginReplaces(MC_RENDER_ENTITIES)) for(const auto& batch:modelBatches) {
@@ -107,6 +108,19 @@ void VulkanRenderer::Impl::drawModels(VkCommandBuffer command,bool depthOnly,boo
         if(boundModelMaterial!=descriptor->second.descriptorSet) {
             boundModelMaterial=descriptor->second.descriptorSet;
             vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_GRAPHICS,swapchain.modelPipelineLayout,0,1,&boundModelMaterial,0,nullptr);++performance.descriptorBinds;
+        }
+        if(!depthOnly) {
+            const int index=material.emissiveTexture;
+            const auto handle=index>=0 && size_t(index)<resource.textureMaterials.size()
+                ? resource.textureMaterials[index] : modelFallbackMaterial;
+            const auto mask=materials.find(handle.value);
+            if(mask==materials.end()) continue;
+            if(boundEmission!=mask->second.descriptorSet) {
+                boundEmission=mask->second.descriptorSet;
+                vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_GRAPHICS,swapchain.modelPipelineLayout,
+                                        3,1,&boundEmission,0,nullptr);
+                ++performance.descriptorBinds;
+            }
         }
         const auto frameSet=modelBuffers[currentFrame].pages[batch.page].descriptorSet;
         if(boundModelFrame!=frameSet) {

@@ -140,7 +140,7 @@ void nativeMobReadback(VulkanRenderer& renderer,const std::filesystem::path& roo
     registry.loadAll(root);
     registry.uploadAll(renderer.modelRenderer());
     constexpr int columns=6;
-    constexpr int rows=12;
+    constexpr int rows=42;
     std::vector<uint8_t> gallery(width*height*columns*rows*4);
     int index=0;
     for (int value=int(EntityType::Cow);value<=int(EntityType::Slime);++value) {
@@ -158,10 +158,35 @@ void nativeMobReadback(VulkanRenderer& renderer,const std::filesystem::path& roo
         const auto extent=def.asset->boundsMax-def.asset->boundsMin;
         const float radius=std::max({extent.x,extent.y,extent.z});
         const glm::vec3 center(0,extent.y*.5f,0);
-        const auto eye=center+radius*glm::vec3(.82f,.4f,-1.92f);
-        const auto vp=glm::perspective(glm::radians(46.f),1.f,.02f,64.f)*
-            glm::lookAt(eye,center,glm::vec3(0,1,0));
-        for (int frame=0;frame<3;++frame) {
+        const bool resident=type==EntityType::Villager || type==EntityType::ZombieVillager;
+        const int frames=resident ? 24 : 9;
+        for (int frame=0;frame<frames;++frame) {
+            EntityAppearanceState appearance;
+            appearance.saddled=type==EntityType::Strider && frame!=0;
+            if(resident && frame>=9) {
+                appearance.profession=uint8_t((frame-9)%14);
+                appearance.level=uint8_t(frame%5+1);
+                appearance.juvenile=frame==23;
+            }
+            const float scale=appearance.juvenile?.5f:1.f;
+            const int variant=frame<3 ? frame:0;
+            e.behaviorSeed=unsigned(value);
+            while(appearanceVariant(e.behaviorSeed)!=variant) ++e.behaviorSeed;
+            const auto offset=frame==3 ? glm::vec3(0,0,-2) :
+                              frame==4 ? glm::vec3(2,0,0) :
+                              frame==5 ? glm::vec3(0,0,2) : glm::vec3(.82f,.4f,-1.92f);
+            const float farDistance=(Config::RENDER_DISTANCE+.5f)*Config::CHUNK_SIZE_X+20;
+            const float zoom=frame==8 ? farDistance/(radius*glm::length(offset)) : 1.f;
+            const auto eye=center+radius*offset*zoom;
+            const auto vp=glm::perspective(2*std::atan(std::tan(glm::radians(23.f))/zoom),1.f,.02f,farDistance+32)*
+                glm::lookAt(eye,center,glm::vec3(0,1,0));
+            if(frame==3) {
+                e.visual.looking=false;
+                e.locomotionVelocity={};
+                e.visual.grounded=true;
+                e.velocity={};
+            }
+            if(frame==7 && type==EntityType::Ghast) registry.playAction(type,e.id,"attack");
             if (frame==1) {
                 e.visual.looking=true;
                 e.visual.yaw=-.38f;
@@ -175,10 +200,15 @@ void nativeMobReadback(VulkanRenderer& renderer,const std::filesystem::path& roo
                 registry.updateVisual(e,1.f/60);
             }
             renderer.beginFrame();
-            renderer.setEnvironment(RenderEnvironment{},eye);
+            RenderEnvironment environment;
+            if(frame==6 || frame==7) {
+                environment.ambientColor=glm::vec3(frame==6?.19f:0.f);
+                environment.directColor=glm::vec3(0);
+            }
+            renderer.setEnvironment(environment,eye);
             renderer.setViewProjection(vp);
             registry.queue(type,e.id,e.position,e.facing,e.behaviorSeed,glm::dvec3(0),eye,
-                           renderer.modelRenderer(),glm::vec3(1),{1,0});
+                           renderer.modelRenderer(),glm::vec3(1),{frame==7?0.f:1.f,0},false,scale,appearance);
             renderer.flushModels(vp);
             VulkanDiagnostics::requestCapture(renderer);
             renderer.endFrame();
@@ -186,7 +216,16 @@ void nativeMobReadback(VulkanRenderer& renderer,const std::filesystem::path& roo
             if (pixels.size()!=width*height*4) throw std::runtime_error("missing native model capture");
             if (std::equal(pixels.begin(),pixels.end()-4,pixels.begin()+4))
                 throw std::runtime_error("blank native model capture: "+def.filename.string());
-            const int tile=index+frame*24;
+            if(frame==7) {
+                bool luminous=false;
+                for(size_t p=0;p<pixels.size();p+=4)
+                    if(std::max({pixels[p],pixels[p+1],pixels[p+2]})>96) luminous=true;
+                const bool expected=type==EntityType::Blaze || type==EntityType::MagmaCube ||
+                    type==EntityType::Spider || type==EntityType::Enderman || type==EntityType::Ghast;
+                if(expected!=luminous) throw std::runtime_error("dark emission mismatch: "+def.filename.string());
+            }
+            const int tile=frame<9 ? index+frame*24 :
+                216+(type==EntityType::Villager ? 0:18)+frame-9;
             for (int y=0;y<height;++y)
                 std::copy_n(pixels.begin()+y*width*4,width*4,
                     gallery.begin()+((tile/columns*height+y)*columns+tile%columns)*width*4);

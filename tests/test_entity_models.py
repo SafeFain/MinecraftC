@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import json, pathlib, struct, subprocess, sys, tempfile
+import json, pathlib, struct, subprocess, sys, tempfile, zlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODEL_DIR = ROOT / "assets/models/entities"
@@ -54,6 +54,46 @@ def png_dimensions(data):
     assert data.startswith(b"\x89PNG\r\n\x1a\n")
     return struct.unpack_from(">II",data,16)
 
+def verify_appearance(doc,binary,species):
+    material=doc["materials"][0]
+    assert material["name"]=="mc_v7_"+species
+    assert material["emissiveFactor"]==[1,1,1]
+    for index in (material["pbrMetallicRoughness"]["baseColorTexture"]["index"],
+                  material["emissiveTexture"]["index"]):
+        view=doc["bufferViews"][doc["images"][doc["textures"][index]["source"]]["bufferView"]]
+        start=view.get("byteOffset",0)
+        data=binary[start:start+view["byteLength"]]
+        assert png_dimensions(data)==(192,64)
+        # The deterministic writer emits one unfiltered RGBA IDAT.
+        assert data[37:41]==b"IDAT"
+        rows=zlib.decompress(data[41:41+int.from_bytes(data[33:37],"big")])
+        assert len(rows)==769*64
+        lanes=[b"".join(rows[i+1+x:i+257+x] for i in range(0,len(rows),769))
+               for x in (0,256,512)]
+        if index==material["pbrMetallicRoughness"]["baseColorTexture"]["index"]:
+            assert len(set(lanes))==3, species
+        else:
+            for lane in lanes:
+                assert any(lane[3::4]), species
+                lit=any(lane[0::4]) or any(lane[1::4]) or any(lane[2::4])
+                assert lit==(species in {"blaze","magma_cube","enderman","ghast","spider"}),species
+    nodes=doc["nodes"]
+    parents={child:i for i,n in enumerate(nodes) for child in n.get("children",[])}
+    rules=set()
+    for i,n in enumerate(nodes):
+        if n["name"].startswith("wear:"):
+            assert nodes[parents[i]]["name"].startswith("socket:")
+            if "mesh" in n:
+                assert doc["meshes"][n["mesh"]]["primitives"]
+            else:
+                assert i in doc["skins"][0]["joints"]
+            rules.add(n["name"])
+    if species in ("villager","zombie_villager"):
+        assert {"wear:job:"+str(job) for job in range(1,14)}<=rules
+        assert {"wear:level:"+str(level) for level in range(1,6)}<=rules
+    if species=="strider":
+        assert "wear:saddle:1" in rules
+
 def verify_joint_pivots(doc,binary,name):
     attributes=doc["meshes"][0]["primitives"][0]["attributes"]
     positions=vec3_accessor(doc,binary,attributes["POSITION"])
@@ -63,6 +103,11 @@ def verify_joint_pivots(doc,binary,name):
     for joint_index,node_index in enumerate(skin["joints"]):
         part=nodes[node_index]["name"]
         pivot=nodes[node_index].get("translation",[0,0,0])
+        parents={child:i for i,node in enumerate(nodes) for child in node.get("children",[])}
+        current=node_index
+        while current in parents:
+            current=parents[current]
+            pivot=[a+b for a,b in zip(pivot,nodes[current].get("translation",[0,0,0]))]
         inverse_translation=inverse_bind[joint_index*16+12:joint_index*16+15]
         assert all(abs(inverse_translation[axis]+pivot[axis])<1e-6 for axis in range(3)), \
             f"{name} {part} inverse bind matrix does not preserve its joint pivot"
@@ -71,7 +116,9 @@ def verify_joint_pivots(doc,binary,name):
             continue
         part_positions=[position for position,joints in zip(positions,vertex_joints)
                         if joints[0]==joint_index]
-        assert part_positions, f"{name} {part} has no rigidly weighted vertices"
+        # The original cuboid defines the joint, its additional trim can overhang.
+        part_positions=part_positions[:24]
+        assert len(part_positions)==24, f"{name} {part} has an incomplete base cuboid"
         if (name=="spider" and part.startswith("leg_")) or part.startswith("wing_"):
             proximal=max(p[0] for p in part_positions) if "_l" in part else \
                      min(p[0] for p in part_positions)
@@ -101,7 +148,8 @@ def main():
     assert len(mobs)==23
     for path in mobs:
         doc,binary=document(path)
-        assert "generator v6 " in doc["asset"]["generator"]
+        verify_appearance(doc,binary,path.stem)
+        assert "generator v7 " in doc["asset"]["generator"]
         clips={a["name"]:a for a in doc["animations"]}
         graph=json.loads(path.with_suffix(".anim.json").read_text())
         required={"idle","walk","idle_variant","sleep","hurt","death"}

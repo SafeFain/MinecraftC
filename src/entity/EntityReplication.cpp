@@ -43,7 +43,7 @@ void EntityManager::applyReplicaSnapshots(const std::vector<EntitySnapshot>& sna
     m_deadEntityRenders.clear();
     for (const auto& death : deaths) {
         if (!presentation().hasVisual(death.type)) continue;
-        m_deadEntityRenders.push_back({death.id, death.type, death.position, death.velocity, death.facing, death.seed, death.elapsed, death.scale});
+        m_deadEntityRenders.push_back({death.id, death.type, death.position, death.velocity, death.facing, death.seed, death.elapsed, death.scale, death.appearance});
         if (!previousDeaths.count(death.id)) presentation().seekAction(death.type, death.id, "death", death.elapsed);
     }
 }

@@ -148,9 +148,13 @@ struct ModelGpuInstance {
     glm::vec4 baseColor{1.0f};
     glm::vec4 params{0.0f};
     glm::uvec4 indices{0}; // palette offset, joint count, environment index, packed sky/block
+    glm::vec4 emission{0};
+    glm::vec4 accent{1};
 };
 static_assert(sizeof(ModelEnvironment)==160);
-static_assert(sizeof(ModelGpuInstance)==112);
+static_assert(sizeof(ModelGpuInstance)==144);
+static_assert(offsetof(ModelGpuInstance,emission)==112);
+static_assert(offsetof(ModelGpuInstance,accent)==128);
 static_assert(offsetof(ModelGpuInstance,indices)==96);
 
 static_assert(sizeof(SkyUniforms) == 368);

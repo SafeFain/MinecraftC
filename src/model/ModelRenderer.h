@@ -31,6 +31,9 @@ struct ModelDraw {
     float distanceSquared = 0.0f;
     SmoothLightSample light{1.0f,0.0f};
     std::shared_ptr<const ModelInstance> snapshot{};
+    uint8_t variant=0;
+    glm::vec3 accent{1};
+    bool attacking=false;
 };
 
 class IModelRenderBackend {

@@ -12,6 +12,7 @@
 #include "renderer/ChunkRenderScene.h"
 #include "renderer/TexturedCubeScene.h"
 #include "renderer/backend/vulkan/VulkanRenderer.h"
+#include "renderer/backend/vulkan/VulkanDiagnostics.h"
 
 #include <algorithm>
 #include <array>
@@ -102,6 +103,11 @@ public:
                 if (m_renderedFrames > benchmarkWarmupFrames()) {
                     m_frameSamples.push_back(elapsedMs);
                     const RendererPerformanceStats stats = m_renderer->performanceStats();
+                    const auto timing=m_renderer->voxelGiStatus();
+                    if(timing.gpuTimingAvailable) {
+                        m_gpuMs+=timing.gpuFrameMs;
+                        ++m_gpuSamples;
+                    }
                     m_poseTotal+=m_benchmarkModels?m_benchmarkModels->poseCpuMs():0;
                     m_queueTotal+=m_benchmarkModels?m_benchmarkModels->queueCpuMs():0;
                     m_updateTotal+=m_updateMs;
@@ -154,7 +160,9 @@ public:
 private:
     RuntimePaths m_paths;
     Window m_window;
-    std::unique_ptr<IGameRenderer> m_renderer;
+    std::unique_ptr<VulkanRenderer> m_renderer;
+    double m_gpuMs=0;
+    size_t m_gpuSamples=0;
     std::unique_ptr<ChunkRenderScene> m_scene;
     std::unique_ptr<TexturedCubeScene> m_texturedScene;
     std::unique_ptr<EntityModelRegistry> m_benchmarkModels;
@@ -239,6 +247,9 @@ private:
                   << " instances=" << m_modelOptions.instances << " parts=" << m_modelOptions.parts
                   << " model_only=" << m_modelOptions.only << " batching=" << m_modelOptions.batching << " warmup=" << benchmarkWarmupFrames()
                   << " load_ms=" << m_loadMs << " animation_ms=" << (m_updateTotal+m_poseTotal)/divisor
+                  << " gpu_ms=" << (m_gpuSamples ? m_gpuMs/double(m_gpuSamples) : -1.0)
+                  << " gpu_samples=" << m_gpuSamples
+                  << " vma_bytes=" << VulkanDiagnostics::allocationBytes(*m_renderer)
                   << " pose_ms=" << m_poseTotal/divisor << " queue_ms=" << m_queueTotal/divisor
                   << " model_draws=" << m_rendererTotals.modelDrawCalls/m_frameSamples.size()
                   << " palette_bytes=" << m_rendererTotals.modelPaletteBytes/m_frameSamples.size()

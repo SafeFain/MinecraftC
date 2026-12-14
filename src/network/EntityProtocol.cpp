@@ -109,18 +109,34 @@ void death(Writer& writer, const EntityDeathSnapshot& value) {
     vector(writer, value.velocity); vector(writer, value.facing); writer.u32(value.seed); writer.f32(value.elapsed);
     if (value.scale!=.5f && value.scale!=1 && value.scale!=2 && value.scale!=4)
         throw ProtocolError("Invalid death scale");
+    const auto& a=value.appearance;
+    const bool villager=value.type==EntityType::Villager || value.type==EntityType::ZombieVillager;
+    if(a.profession>=uint8_t(VillagerProfession::Count) || a.level<1 || a.level>5 ||
+       (!villager && (a.profession || a.juvenile || a.level!=1)) ||
+       (a.saddled && value.type!=EntityType::Strider) ||
+       (jumpingCube(value.type) ? value.scale<1.f : value.scale!=(a.juvenile?.5f:1.f)))
+        throw ProtocolError("Invalid death appearance");
     writer.u8(uint8_t(value.scale*2));
+    writer.u8(a.profession);
+    writer.u8(a.level);
+    writer.u8(uint8_t(a.juvenile | (a.saddled<<1)));
 }
 EntityDeathSnapshot death(Reader& reader) {
     EntityDeathSnapshot result; result.id = reader.u64(); result.type = static_cast<EntityType>(entityType(reader.text())); result.position = position(reader);
     result.velocity = vector(reader); result.facing = vector(reader); result.seed = reader.u32(); result.elapsed = reader.f32(); result.scale=reader.u8()*.5f;
+    result.appearance.profession=reader.u8();
+    result.appearance.level=reader.u8();
+    const auto flags=reader.u8();
+    if(flags>3) throw ProtocolError("Unknown death appearance flags");
+    result.appearance.juvenile=flags&1;
+    result.appearance.saddled=flags&2;
     Writer check; death(check, result); return result;
 }
 }
 Bytes encodeEntityBatch(const EntityBatch& batch) {
     if (!Plugins::validDimension(batch.dimension) || !batch.epoch || batch.entities.size() > MAX_VISIBLE_ENTITIES || batch.deaths.size() > MAX_VISIBLE_DEATHS)
         throw ProtocolError("Invalid entity batch");
-    Writer writer; writer.u8(2); writeDimension(writer,batch.dimension); writer.u64(batch.epoch); writer.u64(batch.tick);
+    Writer writer; writer.u8(3); writeDimension(writer,batch.dimension); writer.u64(batch.epoch); writer.u64(batch.tick);
     std::set<uint64_t> ids; writer.u16(static_cast<uint16_t>(batch.entities.size()));
     for (const auto& value : batch.entities) { if (!ids.insert(value.id).second) throw ProtocolError("Duplicate entity ID"); entity(writer, value); }
     writer.u16(static_cast<uint16_t>(batch.deaths.size()));
@@ -129,7 +145,7 @@ Bytes encodeEntityBatch(const EntityBatch& batch) {
 }
 EntityBatch decodeEntityBatch(const Bytes& bytes) {
     Reader reader(bytes); EntityBatch result;
-    if (reader.u8() != 2) throw ProtocolError("Unknown entity schema");
+    if (reader.u8() != 3) throw ProtocolError("Unknown entity schema");
     result.dimension = readDimension(reader); result.epoch = reader.u64(); result.tick = reader.u64();
     const auto count = reader.u16(); if (count > MAX_VISIBLE_ENTITIES) throw ProtocolError("Too many entities");
     for (uint16_t i = 0; i < count; ++i) result.entities.push_back(entity(reader));

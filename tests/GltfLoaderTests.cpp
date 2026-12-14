@@ -177,6 +177,15 @@ std::filesystem::path fixture(const char* name) {
     writeGlb(root / "indices_32.glb", modelJson(indices32.size(), false, false, false, false, false, false, true), indices32);
     const std::vector<unsigned char> animated = animatedBuffer();
     writeGlb(root / "animated.glb", modelJson(animated.size(), false, false, false, false, true), animated);
+    auto emission=modelJson(binary.size(),false,false,false,false);
+    replaceOnce(emission,R"("pbrMetallicRoughness")",
+        R"("emissiveFactor":[0.2,0.7,1],"emissiveTexture":{"index":0},"pbrMetallicRoughness")");
+    writeGlb(root/"emission.glb",emission,binary);
+    auto badEmission=emission;
+    replaceOnce(badEmission,"0.2,0.7,1","0.2,0.7,1.1");
+    writeGlb(root/"bad_emission.glb",badEmission,binary);
+    replaceOnce(emission,R"("emissiveTexture":{"index":0})",R"("emissiveTexture":{"index":0,"texCoord":1})");
+    writeGlb(root/"bad_emission_uv.glb",emission,binary);
     std::string unsafeIndex = modelJson(binary.size(), false, false, false, false);
     replaceOnce(unsafeIndex, "\"bufferView\":5,\"componentType\":5123,\"count\":3",
                 "\"bufferView\":5,\"componentType\":5123,\"count\":9223372036854775809");
@@ -213,6 +222,14 @@ int main() try {
     budgetCases();
     const auto valid = model::loadGltf(fixture("skinned.glb"));
     require(valid && valid.asset->skins[0].joints.size() == 2, "valid skin failed");
+    const auto lit=model::loadGltf(fixture("emission.glb"));
+    require(lit && lit.asset->materials[0].emissiveTexture==0 &&
+            lit.asset->materials[0].emissiveFactor==glm::vec3(.2f,.7f,1) &&
+            !lit.asset->materials[0].appearanceAtlas,"standard glTF emission");
+    require(valid.asset->materials[0].emissiveTexture==-1 &&
+            valid.asset->materials[0].emissiveFactor==glm::vec3(0),"legacy emission defaults");
+    require(!model::loadGltf(fixture("bad_emission.glb")) &&
+            !model::loadGltf(fixture("bad_emission_uv.glb")),"invalid emission accepted");
     require(valid.asset->primitives.size() == 1 && valid.asset->primitives[0].indices.size() == 3,
             "indexed triangle was not converted");
     const auto& vertices = valid.asset->primitives[0].vertices;
@@ -288,9 +305,25 @@ int main() try {
                 "generated runtime entity model failed loader validation");
         require(!loaded.asset->primitives.empty()&&!loaded.asset->bindings.empty(),
                 "generated entity lost geometry or GPU bindings");
-        for(const auto& binding:loaded.asset->bindings)
+        size_t bodies=0, garments=0;
+        for(const auto& binding:loaded.asset->bindings) {
+            const auto& node=loaded.asset->nodes.at(binding.node);
+            if(node.name.starts_with("wear:")) {
+                const auto& socket=loaded.asset->nodes.at(node.parent);
+                require(binding.skin==-1 && socket.name.starts_with("socket:") &&
+                        socket.parent>=0,"rigid garment lost its socket");
+                const auto& joints=loaded.asset->skins.at(0).joints;
+                require(std::find(joints.begin(),joints.end(),socket.parent)!=joints.end(),
+                        "garment socket must inherit an animated joint");
+                ++garments;
+                continue;
+            }
             require(binding.skin>=0&&size_t(binding.skin)<loaded.asset->skins.size(),
                 "generated entity primitive lost a valid GPU skin binding");
+            ++bodies;
+        }
+        const bool resident=std::string_view(name)=="villager" || std::string_view(name)=="zombie_villager";
+        require(bodies==1 && (resident ? garments>=18 : garments==0),"missing body or profession bindings");
     }
     const auto player = model::loadGltf(
         std::filesystem::path(MINECRAFTC_SOURCE_DIR) /

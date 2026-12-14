@@ -93,6 +93,13 @@ struct Entity {
     double pluginIntentUntil=0;
 };
 
+inline EntityAppearanceState entityAppearance(const Entity& entity) {
+    if(entity.type==EntityType::Villager || entity.type==EntityType::ZombieVillager)
+        return {static_cast<uint8_t>(entity.villager.profession),entity.villager.level,
+                !entity.villager.adult(),false};
+    return {0,1,false,entity.type==EntityType::Strider && entity.nether.saddled!=0};
+}
+
 struct DeadEntityRender {
     uint64_t id = 0;
     EntityType type = EntityType::Cow;
@@ -102,6 +109,7 @@ struct DeadEntityRender {
     uint32_t behaviorSeed = 0;
     float elapsed = 0.0f;
     float scale = 1;
+    EntityAppearanceState appearance{};
 };
 
 struct EntityPlayerView {

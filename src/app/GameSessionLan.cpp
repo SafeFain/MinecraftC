@@ -621,7 +621,7 @@ void GameSession::sendLanEntities() {
             snapshot.villager = entity->villager; batch.entities.push_back(std::move(snapshot));
         }
         for (const auto& dead : runtime.entities.deadEntityRenders()) if (inRange(dead.position) && batch.deaths.size() < Lan::MAX_VISIBLE_DEATHS)
-            batch.deaths.push_back({dead.id, dead.type, dead.position, dead.velocity, dead.facing, dead.behaviorSeed, dead.elapsed, dead.scale});
+            batch.deaths.push_back({dead.id, dead.type, dead.position, dead.velocity, dead.facing, dead.behaviorSeed, dead.elapsed, dead.scale, dead.appearance});
         if (lanHost.send(entry.first, {Lan::MessageType::EntityState, 0, Lan::encodeEntityBatch(batch)})) guest.lastEntitiesSent = lanNow;
     }
 }

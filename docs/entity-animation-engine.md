@@ -18,7 +18,7 @@ and a general layered animation mixer.
 
 ## Assets and combat
 
-Revision 6 generates 23 native mob rigs. The player and four projectiles
+Appearance revision 7 retains motion revision 6 for all 23 native mob rigs. The player and four projectiles
 retain their earlier generation path. Graph schema 1 still supports older plugin
 assets. New native loops vary in speed and phase by behavior seed. Timed actions
 keep their original simulation clocks. Movement selects ground, rising, falling,
@@ -28,12 +28,17 @@ before composing joint globals. Attached ears, snouts and tusks inherit it.
 
 ## Multiplayer
 
-LAN v11 requires matching peers. Entity batch schema 2 carries look angles
+LAN v12 requires matching peers. Entity batch schema 3 carries look angles
 in units of 0.0001 radians, grounded and gaze flags, and an action sequence
 with elapsed milliseconds. A new sequence starts the current action at its
 reported time without replaying earlier events. Older ticks are ignored. Ordered
 updates can share a tick in the same epoch and dimension. Live scale uses age and cube level.
-Death snapshots retain scale independently, including for late arrivals.
+Death snapshots freeze scale, profession, level, juvenile and saddle flags for
+late arrivals. A separate integer hash of the saved and replicated behavior seed
+selects one of three looks. Changing profession, becoming infected and recovering
+keep the same seed. Juvenile villager rigs shorten limbs and raise the head-to-body
+ratio before global composition. The original half-height root scale remains.
+Only the current LAN protocol and entity schema are accepted.
 All pose interpolation is transient. Save v25 and profile v7 are unchanged.
 
 ## Validation

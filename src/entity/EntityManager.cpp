@@ -1012,7 +1012,7 @@ void EntityManager::update(const std::vector<EntityPlayerView>& players, float d
             presentation().play(entity.type, entity.id, "death");
             m_deadEntityRenders.push_back({entity.id, entity.type,
                 entity.position, entity.velocity, entity.facing,
-                entity.behaviorSeed, 0.0f, visualScale(entity)});
+                entity.behaviorSeed, 0.0f, visualScale(entity), entityAppearance(entity)});
         }
     }
     m_entities.erase(std::remove_if(m_entities.begin(), m_entities.end(),

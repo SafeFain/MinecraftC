@@ -8,6 +8,7 @@ layout(location=0) in vec2 uv;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec3 worldPosition;
 layout(set=0,binding=0) uniform sampler2D baseTexture;
+layout(set=3,binding=0) uniform sampler2D emissionTexture;
 struct ModelEnvironment {
     mat4 viewProjection;
     vec4 cameraFogStart;
@@ -22,6 +23,8 @@ struct ModelInstance {
     vec4 baseColor;
     vec4 params;
     uvec4 indices;
+    vec4 emission;
+    vec4 accent;
 };
 layout(std430,set=1,binding=0) readonly buffer Environments { ModelEnvironment environments[]; };
 layout(std430,set=1,binding=1) readonly buffer Instances { ModelInstance instances[]; };
@@ -41,7 +44,10 @@ vec2 encodeNormal(vec3 n){
 void main() {
     ModelInstance instance=instances[instanceIndex];
     ModelEnvironment data=environments[instance.indices.z];
+    bool atlas=instance.accent.w>0.5;
     vec4 base=(instance.params.y>0.5?texture(baseTexture,uv):vec4(1.0))*instance.baseColor;
+    vec4 mask=instance.emission.w>0.5?texture(emissionTexture,uv):vec4(1.0);
+    if(atlas) base.rgb*=mix(vec3(1),instance.accent.rgb,mask.a);
     if(base.a<instance.params.x)discard;
     vec3 surfaceNormal=normalize(normal);
     vec3 light=normalize(data.lightDirection.xyz);
@@ -54,6 +60,7 @@ void main() {
     vec3 halfDir=normalize(light+viewDirection);
     float sheen=pow(max(dot(surfaceNormal,halfDir),0.0),12.0)*0.028;
     color+=data.directColor.rgb*sheen*max(dot(surfaceNormal,light),0.0)*visible*local.x;
+    color+=instance.emission.rgb*mask.rgb;
     color=airPerspective(color,data.fogColorEnd.rgb,length(worldPosition-data.cameraFogStart.xyz),
         data.fogColorEnd.w,max(data.fogColorEnd.w,data.options.z),data.options.x,local.x,environment.cameraPosition.w);
     if(instance.params.z>0.5)color=pow(max(color,vec3(0.0)),vec3(1.0/2.2));
