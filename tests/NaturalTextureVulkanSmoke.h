@@ -1,4 +1,5 @@
 #pragma once
+#include "player/PlayerRenderer.h"
 #include <chrono>
 #include <cstdlib>
 #include "renderer/backend/vulkan/VulkanUIRenderer.h"
@@ -12,6 +13,8 @@ inline int naturalTextureVulkanSmoke(Window& window,VulkanRenderer& renderer,
     const int width=window.width(),height=window.height();
     UIRenderer ui;
     ui.initialize(createVulkanUIBackend(renderer, renderer.getBlockAtlasTexture(), assets));
+    EntityModelRegistry registry;registry.loadPlayer(assets,renderer.modelRenderer());
+    PlayerRenderer player;player.bind(registry);
     HeldItemRenderer held;held.initialize(renderer,assets);
     std::vector<uint16_t> blocks(Config::CHUNK_VOLUME,0);
     int maxima[16][16]{};
@@ -45,7 +48,7 @@ inline int naturalTextureVulkanSmoke(Window& window,VulkanRenderer& renderer,
             if(flags&16){renderer.beginTranslucent();renderer.renderChunk(mesh,glm::mat4(1),vp,true);renderer.endTranslucent();}
             if(flags&2)for(size_t i=0;i<items.size();++i)
                 held.renderDropped({items[i],1,0},vp,{2+float(i%6)*2.1f,3.0f,2+float(i/6)*3},.2f,uint32_t(i),{1,0});
-            if(flags&4)held.renderFirstPerson({ItemId::DIAMOND_SWORD,1,0},{},0,1,window.aspectRatio(),glm::mat4(1));
+            if(flags&4)held.renderFirstPerson(player,{ItemId::DIAMOND_SWORD,1,0},{},0,1,window.aspectRatio(),glm::mat4(1));
             PostProcessState post;post.environment=env;post.inverseViewProjection=glm::inverse(vp);post.cameraPosition=camera;renderer.finishScene(post);
             if(flags&8){ui.beginUIFrame(width,height);ui.drawRect(16,16,float(width-32),110,{.08f,.09f,.10f,.94f});
                 for(size_t i=0;i<items.size();++i)ui.drawItemIcon(24+float(i%18)*49,36,42,42,{items[i],1,0});ui.endUIFrame();}

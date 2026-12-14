@@ -12,30 +12,39 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
-void PlayerRenderer::initialize(const std::filesystem::path& root,
-                                IGameRenderer& renderer) {
-    const auto& loaded = renderer.modelRenderer().assets().load(root / "models/player/player.glb");
-    if (!loaded) throw std::runtime_error("Player model: " + loaded.error);
-    m_asset = loaded.asset;
-    auto graph = model::loadAnimationGraph(
-        root / "models/player/player.anim.json", *m_asset);
-    if (!graph) throw std::runtime_error("Player animation graph: " + graph.error);
-    m_graph = std::move(graph.graph);
-    m_handle = renderer.modelRenderer().upload(m_asset);
-    m_mixer.reset(m_asset.get(), m_graph.get());
-    m_mixer.play(m_graph->actionFor("idle"));
-    m_locomotion = "idle";
-    m_headNode = m_rightArmNode = m_leftArmNode = -1;
-    m_bowCharging=false;m_bowCharge=0;m_shieldRaise=0;
-    for (size_t i=0;i<m_asset->nodes.size();++i) {
-        if(m_asset->nodes[i].name=="head")m_headNode=static_cast<int>(i);
-        if(m_asset->nodes[i].name=="arm_r")m_rightArmNode=static_cast<int>(i);
-        if(m_asset->nodes[i].name=="arm_l")m_leftArmNode=static_cast<int>(i);
-    }
+void PlayerRenderer::bind(const EntityModelRegistry& registry) {
+    *this = PlayerRenderer{};
+    m_definition = registry.playerDefinition();
+    if (!m_definition) throw std::logic_error("Player model has not been registered");
+    m_actor.bind(*m_definition);
+    const auto& asset = *m_definition->asset;
+    const auto& profile = m_definition->appearance;
+    const auto arm = [&](const char* hand, const char* frame) {
+        Arm result;
+        result.hand = profile.socket(hand);
+        const int view = profile.socket(frame);
+        if (result.hand >= 0) result.bone = asset.nodes[result.hand].parent;
+        if (result.bone < 0) {
+            LOG_WARN("Missing player attachment socket " << hand);
+            result.hand = -1;
+            if (view >= 0) result.bone = asset.nodes[view].parent;
+        }
+        if (view >= 0 && result.bone >= 0 && asset.nodes[view].parent == result.bone &&
+            std::abs(glm::determinant(asset.bindGlobals[view])) > 1e-7f) {
+            result.viewToBone = glm::inverse(asset.bindGlobals[view]) * asset.bindGlobals[result.bone];
+        } else {
+            LOG_WARN("Missing or invalid player view socket " << frame);
+        }
+        return result;
+    };
+    m_right = arm("hand_r", "view_arm_r");
+    m_left = arm("hand_l", "view_arm_l");
+    const int head = profile.socket("head");
+    if (head >= 0) m_headNode = asset.nodes[head].parent;
 }
 
 void PlayerRenderer::update(const PlayerVisualState& state, float dt) {
-    if (!m_asset || !m_graph) return;
+    if (!m_definition) return;
     m_sleeping = state.sleeping;
     m_bowCharging=state.bowCharging && !state.sleeping;
     m_bowCharge=m_bowCharging ? std::clamp(state.bowCharge,0.0f,1.0f) : 0.0f;
@@ -46,10 +55,10 @@ void PlayerRenderer::update(const PlayerVisualState& state, float dt) {
               state.pose == PlayerPhysics::Pose::Crawling;
     if (state.sleeping) {
         if (m_locomotion != "idle") {
-            m_mixer.play(m_graph->actionFor("idle"), model::PlayPolicy::Replace);
+            m_actor.mixer.play(m_definition->graph->actionFor("idle"), model::PlayPolicy::Replace);
             m_locomotion = "idle";
         }
-        m_mixer.advance(dt);
+        m_actor.mixer.advance(dt);
         return;
     }
     const float horizontal = std::hypot(state.velocity.x, state.velocity.z);
@@ -84,17 +93,17 @@ void PlayerRenderer::update(const PlayerVisualState& state, float dt) {
             break;
     }
     if (locomotion != m_locomotion) {
-        m_mixer.play(m_graph->actionFor(locomotion), model::PlayPolicy::Replace, speed);
+        m_actor.mixer.play(m_definition->graph->actionFor(locomotion), model::PlayPolicy::Replace, speed);
         m_locomotion = locomotion;
     } else if (locomotion == "walk" || locomotion == "run" ||
                locomotion == "sneak_walk" || locomotion == "swim" ||
                locomotion == "crawl")
-        m_mixer.play(m_graph->actionFor(locomotion), model::PlayPolicy::Replace, speed);
+        m_actor.mixer.play(m_definition->graph->actionFor(locomotion), model::PlayPolicy::Replace, speed);
     if (state.swingSequence != m_lastSwingSequence) {
         m_lastSwingSequence = state.swingSequence;
-        m_mixer.play(m_graph->actionFor("swing"));
+        m_actor.mixer.play(m_definition->graph->actionFor("swing"));
     }
-    m_mixer.advance(dt);
+    m_actor.mixer.advance(dt);
 }
 
 PlayerHandTransforms PlayerRenderer::renderThirdPerson(
@@ -102,39 +111,38 @@ PlayerHandTransforms PlayerRenderer::renderThirdPerson(
     const glm::dvec3& renderOrigin, float yawDegrees, float pitchDegrees,
     const glm::mat4& viewProjection, SmoothLightSample light,
     glm::vec3 sleepingFacing) {
-    if (!m_asset || !m_handle) return {};
-    m_mixer.evaluateLocal(m_instance.pose);
+    if (!m_definition || !m_definition->handle) return {};
+    auto& pose = m_actor.evaluateLocal(*m_definition);
     if (m_headNode >= 0) {
         const size_t head=static_cast<size_t>(m_headNode);
-        m_instance.pose.rotation[head] = glm::angleAxis(
+        pose.rotation[head] = glm::angleAxis(
             glm::radians(-std::clamp(pitchDegrees,-70.0f,70.0f)),glm::vec3(1,0,0)) *
-            m_instance.pose.rotation[head];
+            pose.rotation[head];
 
     }
     // Action overlays rotate around the authored shoulder pivots.
     if(!m_sleeping) {
-        if(m_bowCharging && m_rightArmNode>=0 && m_leftArmNode>=0) {
-            const size_t right=static_cast<size_t>(m_rightArmNode);
-            const size_t left=static_cast<size_t>(m_leftArmNode);
+        if(m_bowCharging && m_right.bone>=0 && m_left.bone>=0) {
+            const size_t right=static_cast<size_t>(m_right.bone);
+            const size_t left=static_cast<size_t>(m_left.bone);
             const float aimPitch=m_prone ? 0.0f : std::clamp(pitchDegrees,-70.0f,70.0f);
             const glm::mat4 aim=glm::rotate(glm::mat4(1),glm::radians(aimPitch),glm::vec3(1,0,0));
-            const glm::vec3 grip=m_instance.pose.translation[right]+glm::vec3(-.24f,-.06f,-.58f);
+            const glm::vec3 grip=pose.translation[right]+glm::vec3(-.24f,-.06f,-.58f);
             const glm::vec3 nock=grip+glm::vec3(aim*glm::vec4(0,0,.70f*(.03f+.38f*m_bowCharge),0));
-            const auto rightPose=playerArmGripPose(m_instance.pose.translation[right],grip);
-            const auto leftPose=playerArmGripPose(m_instance.pose.translation[left],nock);
-            m_instance.pose.rotation[right]=rightPose.rotation;
-            m_instance.pose.scale[right]=rightPose.scale;
-            m_instance.pose.rotation[left]=leftPose.rotation;
-            m_instance.pose.scale[left]=leftPose.scale;
-        } else if(m_shieldRaise>0.0f && m_leftArmNode>=0) {
-            const size_t i=static_cast<size_t>(m_leftArmNode);
+            const auto rightPose=playerArmGripPose(pose.translation[right],grip);
+            const auto leftPose=playerArmGripPose(pose.translation[left],nock);
+            pose.rotation[right]=rightPose.rotation;
+            pose.scale[right]=rightPose.scale;
+            pose.rotation[left]=leftPose.rotation;
+            pose.scale[left]=leftPose.scale;
+        } else if(m_shieldRaise>0.0f && m_left.bone>=0) {
+            const size_t i=static_cast<size_t>(m_left.bone);
             const glm::quat raised=glm::angleAxis(glm::radians(80.0f),glm::vec3(1,0,0));
-            m_instance.pose.rotation[i]=glm::slerp(m_instance.pose.rotation[i],raised,m_shieldRaise);
+            pose.rotation[i]=glm::slerp(pose.rotation[i],raised,m_shieldRaise);
         }
 
     }
-    model::composeGlobals(*m_asset,m_instance.pose);
-    model::updatePalettes(*m_asset,m_instance);
+    m_actor.compose(*m_definition);
     const glm::vec3 local=glm::vec3(position-renderOrigin);
     const float facingYaw = m_sleeping && glm::length(sleepingFacing) > 0.01f
         ? glm::degrees(std::atan2(sleepingFacing.x, sleepingFacing.z))
@@ -152,35 +160,56 @@ PlayerHandTransforms PlayerRenderer::renderThirdPerson(
             glm::rotate(glm::mat4(1), glm::radians(90.0f),
                         glm::vec3(0, 0, 1));
     }
-    renderer.modelRenderer().queue({m_handle,world,&m_instance,glm::vec4(1),0.0f,light});
+    m_actor.queue(*m_definition, renderer.modelRenderer(), {.transform=world, .light=light});
     renderer.flushModels(viewProjection);
-    const auto hand=[&](int node) {
-        if(node<0)return world;
-        return world*m_instance.pose.global[static_cast<size_t>(node)]*
-            glm::translate(glm::mat4(1),playerWristOffset());
-    };
-    PlayerHandTransforms hands{hand(m_rightArmNode),hand(m_leftArmNode)};
-    if(m_bowCharging && m_rightArmNode>=0) {
-        // The bow aims along player forward while its origin stays at the wrist.
-        // Arm stretch must not scale the held mesh or the arrow/string distance.
-        const size_t right=static_cast<size_t>(m_rightArmNode);
-        const int parent=m_asset->nodes[right].parent;
-        const glm::mat4 parentTransform=parent>=0 ?
-            m_instance.pose.global[static_cast<size_t>(parent)] : glm::mat4(1);
-        const glm::vec3 wrist=m_instance.pose.translation[right]+
-            m_instance.pose.rotation[right]*(m_instance.pose.scale[right]*playerWristOffset());
-        hands.right=world*parentTransform*glm::translate(glm::mat4(1),wrist)*
-            glm::rotate(glm::mat4(1),glm::radians(m_prone ? 0.0f :
-                std::clamp(pitchDegrees,-70.0f,70.0f)),glm::vec3(1,0,0));
+    PlayerHandTransforms hands;
+    if (m_right.hand >= 0) hands.right = world * pose.global[m_right.hand];
+    if (m_left.hand >= 0) hands.left = world * pose.global[m_left.hand];
+    if (m_bowCharging && hands.right) {
+        // Keep the animated wrist position, but exclude arm stretch from item orientation.
+        const int parent = m_definition->asset->nodes[m_right.bone].parent;
+        const glm::vec4 wrist = (*hands.right)[3];
+        hands.right = world * (parent >= 0 ? pose.global[parent] : glm::mat4(1)) *
+            glm::rotate(glm::mat4(1), glm::radians(m_prone ? 0.0f :
+                std::clamp(pitchDegrees,-70.0f,70.0f)), glm::vec3(1,0,0));
+        (*hands.right)[3] = wrist;
     }
     return hands;
 }
 
-void PlayerRenderer::shareAssets(const PlayerRenderer& source) {
-    m_asset = source.m_asset; m_graph = source.m_graph; m_handle = source.m_handle;
-    m_headNode = source.m_headNode; m_rightArmNode = source.m_rightArmNode; m_leftArmNode = source.m_leftArmNode;
-    m_mixer.reset(m_asset.get(), m_graph.get());
-    if (m_graph) m_mixer.play(m_graph->actionFor("idle"));
-    m_instance = {}; m_lastSwingSequence = 0; m_locomotion = "idle";
-    m_bowCharging = m_sleeping = m_prone = false; m_bowCharge = m_shieldRaise = 0;
+void PlayerRenderer::renderFirstPerson(IGameRenderer& renderer, const glm::mat4& projection,
+                                       const glm::mat4& right, const std::optional<glm::mat4>& left,
+                                       SmoothLightSample light) {
+    if (!m_definition || !m_definition->handle) return;
+    if (!m_right.viewToBone && !(left && m_left.viewToBone)) return;
+    // The view frame replaces animated shoulder transforms, never the animation clock.
+    // Collapse the other branches exactly as for hidden entity attachments.
+    const auto& asset = *m_definition->asset;
+    auto& pose = m_actor.instance.pose;
+    model::resetPose(asset, pose);
+    for (const auto& skin : asset.skins)
+        for (int joint : skin.joints)
+            if (asset.nodes[joint].parent >= 0) pose.scale[joint] = glm::vec3(0);
+    const auto place = [&](const Arm& arm, const glm::mat4& frame) {
+        if (!arm.viewToBone) return;
+        const glm::mat4 transform = frame * arm.viewToBone.value();
+        glm::mat3 basis(transform);
+        for (int i=0; i<3; ++i) {
+            const float length = glm::length(basis[i]);
+            if (!(length > 1e-6f)) {
+                pose.scale[arm.bone] = glm::vec3(0);
+                return;
+            }
+            pose.scale[arm.bone][i] = length;
+            basis[i] /= length;
+        }
+        pose.rotation[arm.bone] = glm::quat_cast(basis);
+        pose.translation[arm.bone] = glm::vec3(transform[3]);
+    };
+    place(m_right, right);
+    if (left) place(m_left, *left);
+    m_actor.compose(*m_definition);
+    if (light.sky < 0) light = {1,0};
+    m_actor.queue(*m_definition, renderer.modelRenderer(), {.light=light, .viewModel=true});
+    renderer.flushModels(projection);
 }

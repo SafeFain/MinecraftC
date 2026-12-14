@@ -228,7 +228,7 @@ void GameScenePresenter::render(
             present.insert(remote.id);
             auto found = remotePlayerModels.find(remote.id);
             if (found == remotePlayerModels.end()) {
-                auto& created = remotePlayerModels[remote.id]; created.model.shareAssets(playerRenderer);
+                auto& created = remotePlayerModels[remote.id]; created.model.bind(playerModels);
                 created.position = remote.position; created.yaw = remote.yaw; created.pitch = remote.pitch;
                 found = remotePlayerModels.find(remote.id);
             }
@@ -242,9 +242,9 @@ void GameScenePresenter::render(
             if (remote.mode == GameMode::Spectator) continue;
             const auto hands = visual.model.renderThirdPerson(renderer, visual.position, renderOrigin, visual.yaw, visual.pitch, vp,
                 session.worldState().sampleLight(visual.position + glm::dvec3(0, 1.6, 0)), remote.sleepFacing);
-            if (!remote.visual.sleeping) heldItemRenderer.renderThirdPerson(remote.mainhand, vp, hands.right, remote.offhand, hands.left, &visual.use);
-            if (remote.mainhand.id == ItemId::FISHING_ROD)
-                heldItemRenderer.renderFishing(remote.fishing, renderOrigin, HeldItemRenderer::thirdPersonFishingTip(hands.right), vp);
+            if (!remote.visual.sleeping) heldItemRenderer.renderThirdPerson(remote.mainhand, vp, remote.offhand, hands, &visual.use);
+            if (hands.right && remote.mainhand.id == ItemId::FISHING_ROD)
+                heldItemRenderer.renderFishing(remote.fishing, renderOrigin, HeldItemRenderer::thirdPersonFishingTip(*hands.right), vp);
         }
         for (auto it = remotePlayerModels.begin(); it != remotePlayerModels.end();)
             if (!present.count(it->first)) it = remotePlayerModels.erase(it); else ++it;
@@ -257,14 +257,14 @@ void GameScenePresenter::render(
                 session.playerState().getYaw(), session.playerState().getPitch(), vp,
                 session.worldState().sampleLight(session.playerState().getEyePosition()),
                 session.sleepFacing());
-            if (session.playerState().activeItem().id==ItemId::FISHING_ROD) {
-                fishingTip=HeldItemRenderer::thirdPersonFishingTip(hands.right);
+            if (hands.right && session.playerState().activeItem().id==ItemId::FISHING_ROD) {
+                fishingTip=HeldItemRenderer::thirdPersonFishingTip(*hands.right);
                 fishingTipVisible=true;
             }
             if (!session.isSleeping())
                 heldItemRenderer.renderThirdPerson(
-                    session.playerState().activeItem(), vp, hands.right,
-                    session.playerState().inventory().offhand(),hands.left);
+                    session.playerState().activeItem(), vp,
+                    session.playerState().inventory().offhand(),hands);
         }
         if (perspective==CameraPerspective::FirstPerson && showFirstPersonItem &&
             session.playerState().activeItem().id==ItemId::FISHING_ROD) {
@@ -351,7 +351,7 @@ void GameScenePresenter::render(
         if (perspective == CameraPerspective::FirstPerson &&
             showFirstPersonItem && !session.playerState().isSpectator() &&
             !session.isPlayerDead() && !session.isSleeping())
-            heldItemRenderer.renderFirstPerson(
+            heldItemRenderer.renderFirstPerson(playerRenderer,
                 session.playerState().activeItem(),session.playerState().inventory().offhand(),
                 session.playerState().visualState().swingProgress,
                 session.playerState().attackStrength(),
@@ -437,7 +437,8 @@ GameScenePresenter::GameScenePresenter()
 
 void GameScenePresenter::initialize(
     IGameRenderer& renderer, const std::filesystem::path& assetRoot) {
-    playerRenderer.initialize(assetRoot, renderer);
+    playerModels.loadPlayer(assetRoot, renderer.modelRenderer());
+    playerRenderer.bind(playerModels);
     heldItemRenderer.initialize(renderer, assetRoot);
 }
 
@@ -452,6 +453,7 @@ void GameScenePresenter::restoreGraphics(
 }
 
 void GameScenePresenter::resetForWorld(const glm::dvec3& playerPosition) {
+    if (playerModels.playerDefinition()) playerRenderer.bind(playerModels);
     perspective = CameraPerspective::FirstPerson;
     resetPlayerFeedback(playerPosition);
     visibleChunks.clear();

@@ -294,6 +294,9 @@ def build_v2(name,size,color,species=None):
         # PNG row zero is the visual top; bottom vertices therefore use v1.
         return ((u0,v1),(u1,v1),(u1,v0),(u0,v0))
     boxes,sockets=entity_appearance.details(species,parts) if species else ([],{})
+    if name=="player":
+        sockets={"head":"head","face":"head","chest":"body","back":"body","waist":"body",
+                 "hand_l":"arm_l","hand_r":"arm_r"}
     swatches=[]
     attachments={}
     bones={part:i for i,(part,_,_) in enumerate(parts,1)}
@@ -355,6 +358,9 @@ def build_v2(name,size,color,species=None):
         anchors[key]={"head":(x,y+h/2,z), "face":(x,y,z-d/2),
                       "chest":(x,y,z-d/2), "back":(x,y,z+d/2),
                       "waist":(x,y-h*.25,z), "saddle":(x,y+h/2,z)}.get(key,(x,y-h/2,z))
+    if name=="player":
+        for side in ("l","r"):
+            anchors["hand_"+side]=tuple(a+b for a,b in zip(pivots[bones["arm_"+side]],(0,-.64,0)))
     bind_pivots=pivots if wardrobe else pivots+[anchors[key] for key,_ in attachments]
     for x,y,z in bind_pivots:
         matrices += [1,0,0,0,0,1,0,0,0,0,1,0,-x,-y,-z,1]
@@ -470,6 +476,14 @@ def build_v2(name,size,color,species=None):
         nodes[bones[parent]].setdefault("children",[]).append(len(nodes))
         offset=[a-b for a,b in zip(anchors[key],pivots[bones[parent]])]
         nodes.append({"name":"socket:"+key,"translation":offset})
+    if name=="player":
+        # Map the held-item unit frame (+Y toward the wrist) to the authored arm.
+        for side in ("l","r"):
+            parent=bones["arm_"+side]
+            _,_,dims=parts[parent-1]
+            nodes[parent]["children"].append(len(nodes))
+            nodes.append({"name":"socket:view_arm_"+side, "translation":[0,-dims[1]/2,0],
+                          "rotation":[1,0,0,0], "scale":list(dims)})
     for key,rule in attachments:
         nodes[socket_nodes[key]].setdefault("children",[]).append(len(nodes))
         attachment={"name":"wear:"+rule}

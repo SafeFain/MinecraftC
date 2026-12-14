@@ -82,7 +82,8 @@ void VulkanRenderer::Impl::recordShadowPass(VkCommandBuffer command) {
     }
 }
 
-void VulkanRenderer::Impl::drawModels(VkCommandBuffer command,bool depthOnly,bool blended) {
+void VulkanRenderer::Impl::drawModels(VkCommandBuffer command,bool depthOnly,bool blended,bool viewModel) {
+    if (viewModel ? !hasViewModels : !hasWorldModels) return;
     const VkDeviceSize offset=0;
     if(!depthOnly&&!modelBatches.empty())
         vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_GRAPHICS,swapchain.modelPipelineLayout,
@@ -91,8 +92,8 @@ void VulkanRenderer::Impl::drawModels(VkCommandBuffer command,bool depthOnly,boo
     VkDescriptorSet boundEmission=VK_NULL_HANDLE;
     VkDescriptorSet boundModelMaterial=VK_NULL_HANDLE, boundModelFrame=VK_NULL_HANDLE;
     VkBuffer boundModelVertex=VK_NULL_HANDLE,boundModelIndex=VK_NULL_HANDLE;
-    if(!pluginReplaces(MC_RENDER_ENTITIES)) for(const auto& batch:modelBatches) {
-        if(batch.blended!=blended)continue;
+    if(viewModel || !pluginReplaces(MC_RENDER_ENTITIES)) for(const auto& batch:modelBatches) {
+        if(batch.blended!=blended || batch.viewModel!=viewModel)continue;
         auto& resource=models[batch.model-1]; auto& primitive=resource.primitives[batch.primitive];
         const model::Material fallback;
         const auto& material=primitive.material>=0 ? resource.asset->materials[primitive.material]:fallback;
@@ -132,7 +133,7 @@ void VulkanRenderer::Impl::drawModels(VkCommandBuffer command,bool depthOnly,boo
 }
 
 void VulkanRenderer::Impl::recordActorShadows(VkCommandBuffer command) {
-    const bool draw=submittedChunkEnvironment.actorRange.x>0 && !modelBatches.empty()
+    const bool draw=submittedChunkEnvironment.actorRange.x>0 && hasWorldModels
         && !pluginReplaces(MC_RENDER_SHADOWS);
     if(!draw&&actorMap.imageInitialized)return;
     const uint32_t size=static_cast<uint32_t>(actorResolution);
@@ -414,7 +415,7 @@ void VulkanRenderer::Impl::recordScenePass(VkCommandBuffer command, uint32_t ima
                            sizeof(constants), &constants);
         vkCmdDraw(command, 24, 1, 0, 0);
     }
-    if (!submittedViewModels.empty()) {
+    if (hasViewModels || !submittedViewModels.empty()) {
         VkClearAttachment attachment{};
         attachment.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
         attachment.clearValue.depthStencil = {1.0f, 0};
@@ -427,7 +428,10 @@ void VulkanRenderer::Impl::recordScenePass(VkCommandBuffer command, uint32_t ima
         boundChunkSet = VK_NULL_HANDLE;
         boundVertexBuffer = VK_NULL_HANDLE;
         boundIndexBuffer = VK_NULL_HANDLE;
+        // Camera-space skins and held meshes share one freshly cleared depth buffer.
+        drawModels(command,false,false,true);
         drawBasicSubmissions(submittedViewModels,true);
+        drawModels(command,false,true,true);
     }
     vkCmdEndRenderPass(command);
 }

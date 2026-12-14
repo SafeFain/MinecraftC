@@ -3,6 +3,7 @@
 #include "core/Window.h"
 #include "model/ModelRenderer.h"
 #include "entity/EntityModelRegistry.h"
+#include "player/PlayerRenderer.h"
 #include "entity/EntityManager.h"
 #include "renderer/backend/vulkan/VulkanDiagnostics.h"
 #include "renderer/backend/vulkan/VulkanRenderer.h"
@@ -239,6 +240,44 @@ void nativeMobReadback(VulkanRenderer& renderer,const std::filesystem::path& roo
     }
 }
 
+// Empty hands have no basic mesh submissions. They must still start a view pass,
+// clear world depth and receive eye lighting without inheriting altitude fog.
+void playerReadback(VulkanRenderer& renderer, const std::filesystem::path& root) {
+    EntityModelRegistry registry;
+    registry.loadPlayer(root,renderer.modelRenderer());
+    PlayerRenderer player;
+    player.bind(registry);
+    const auto projection=glm::perspective(glm::radians(70.f),1.f,.05f,8.f);
+    const auto arm=glm::translate(glm::mat4(1),glm::vec3(0,0,-1)) *
+                   glm::scale(glm::mat4(1),glm::vec3(.2f,.72f,.2f));
+    const auto sample=[&](float altitude, float sky, bool occluder) {
+        const glm::vec3 camera(20,altitude,40);
+        const auto vp=projection*glm::translate(glm::mat4(1),-camera);
+        renderer.beginFrame();
+        renderer.setEnvironment(RenderEnvironment{},camera);
+        renderer.setViewProjection(vp);
+        if (occluder) {
+            // A second player fills the center at a shallower depth.
+            player.renderThirdPerson(renderer,glm::dvec3(camera)+glm::dvec3(0,-1,-.5),
+                                     {},0,0,vp,{0,0});
+        }
+        renderer.beginViewModel(projection);
+        player.renderFirstPerson(renderer,projection,arm,std::nullopt,{sky,0});
+        PostProcessState post;
+        post.inverseViewProjection=glm::inverse(vp);
+        post.cameraPosition=camera;
+        renderer.finishScene(post);
+        VulkanDiagnostics::requestCapture(renderer);
+        renderer.endFrame();
+        const auto pixels=VulkanDiagnostics::readCapture(renderer);
+        const size_t i=(height/2*width+width/2)*4;
+        return glm::vec3(pixels.at(i),pixels.at(i+1),pixels.at(i+2));
+    };
+    const auto lit=sample(0,1,false), dark=sample(0,0,false), high=sample(300,1,true);
+    if (glm::length(lit)<50 || glm::length(lit-dark)<25 || glm::distance(lit,high)>4)
+        throw std::runtime_error("player arm missing, unlit or occluded by world depth");
+}
+
 int main(int argc, char** argv) try {
     if (argc != 2 && argc != 3) return 2;
     try {
@@ -292,6 +331,7 @@ int main(int argc, char** argv) try {
         }
         nativeMobReadback(renderer,std::filesystem::absolute(argv[1]),argc==3?argv[2]:nullptr);
         droppedLightReadback(renderer);
+        playerReadback(renderer,std::filesystem::absolute(argv[1]));
         modelBatchCases(renderer,argc==3?argv[2]:nullptr);
         std::cout << "PASS Vulkan model fog: both dimensions, opaque/mask/blend, "
                      "Y=-64..319, camera translation, distant fog and asymmetric UV sampling\n";

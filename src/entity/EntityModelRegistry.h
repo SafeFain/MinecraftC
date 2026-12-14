@@ -11,7 +11,9 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 
 namespace model { class ModelRenderer; }
@@ -27,19 +29,33 @@ struct ModelAttachment {
     int value;
 };
 struct EntityAppearanceProfile {
+    int socket(std::string_view semantic) const;
     std::vector<ModelSocket> sockets;
     std::vector<ModelAttachment> attachments;
     std::vector<int> juvenileBones;
 };
 
 struct EntityModelDefinition {
-    EntityType type = EntityType::Cow;
+    // Players are presentation-only and never consume a serialized entity ID.
+    std::optional<EntityType> type;
     std::filesystem::path filename;
     std::shared_ptr<const model::ModelAsset> asset;
     std::shared_ptr<const model::AnimationGraphAsset> graph;
     model::ModelHandle handle{};
     bool usesPlaceholder = false;
     EntityAppearanceProfile appearance{};
+};
+
+// Mutable state belongs to one actor. Definitions and GPU resources are shared.
+struct EntityModelInstance {
+    model::ModelInstance instance;
+    model::AnimationMixer mixer;
+
+    void bind(const EntityModelDefinition&);
+    model::Pose& evaluateLocal(const EntityModelDefinition&, EntityAppearanceState = {},
+                               int variant = 0, bool attacking = false);
+    void compose(const EntityModelDefinition&);
+    void queue(const EntityModelDefinition&, model::ModelRenderer&, model::ModelDraw draw) const;
 };
 
 struct Entity;
@@ -64,11 +80,14 @@ public:
     using Loader = std::function<model::LoadResult(const std::filesystem::path&)>;
     explicit EntityModelRegistry(Loader loader = [](const std::filesystem::path& path) { return model::loadGltf(path); });
 
+    const std::shared_ptr<const EntityModelDefinition>& playerDefinition() const { return m_player; }
+    void loadPlayer(
+        const std::filesystem::path& assetRoot, model::ModelRenderer& renderer);
     void loadAll(const std::filesystem::path& assetRoot, model::ModelAssetCache* cache = nullptr);
     void clearInstances();
     void shareAssets(const EntityModelRegistry& source) {
         clearInstances();m_definitions=source.m_definitions;m_cache=source.m_cache;
-        m_placeholder=source.m_placeholder;m_loaded=source.m_loaded;
+        m_placeholder=source.m_placeholder;m_player=source.m_player;m_loaded=source.m_loaded;
     }
     void uploadAll(model::ModelRenderer& renderer);
     const EntityModelDefinition& definition(EntityType type) const;
@@ -99,14 +118,13 @@ private:
     std::vector<EntityModelDefinition> m_definitions;
     model::ModelAssetCache m_cache;
     std::shared_ptr<const model::ModelAsset> m_placeholder;
-    struct InstanceEntry {
-        model::ModelInstance instance;
+    std::shared_ptr<const EntityModelDefinition> m_player;
+    struct InstanceEntry : EntityModelInstance {
         EntityMotionState motion;
         EntityAppearanceState appearance{};
         int variant=-1;
         bool attacking=false;
         EntityVisualProfile profile;
-        model::AnimationMixer mixer;
         EntityType type = EntityType::Cow;
         bool initialized = false;
         uint64_t retentionEpoch=0;

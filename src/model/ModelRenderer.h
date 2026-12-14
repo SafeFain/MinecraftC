@@ -34,6 +34,7 @@ struct ModelDraw {
     uint8_t variant=0;
     glm::vec3 accent{1};
     bool attacking=false;
+    bool viewModel=false;
 };
 
 class IModelRenderBackend {

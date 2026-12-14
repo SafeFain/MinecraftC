@@ -14,7 +14,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace {
-EntityAppearanceProfile appearanceProfile(const model::ModelAsset& asset,EntityType type) {
+EntityAppearanceProfile appearanceProfile(const model::ModelAsset& asset,std::optional<EntityType> type) {
     EntityAppearanceProfile profile;
     using Rule=ModelAttachment::Condition;
     for(int i=0;i<int(asset.nodes.size());++i) {
@@ -178,6 +178,80 @@ std::string graphContractError(EntityType type,
         if (event.name == requiredEvent) return {};
     return std::string("attack is missing required event ") + requiredEvent;
 }
+
+void loadRig(EntityModelDefinition& definition, const std::filesystem::path& path) {
+    definition.appearance=appearanceProfile(*definition.asset,definition.type);
+    const std::filesystem::path graphPath = path.parent_path() /
+        (pathToUtf8(path.stem()) + ".anim.json");
+    model::AnimationGraphLoadResult loadedGraph =
+        model::loadAnimationGraph(graphPath, *definition.asset);
+    if (loadedGraph && definition.type) {
+        const std::string contract = graphContractError(
+            *definition.type, *loadedGraph.graph);
+        if (!contract.empty()) {
+            loadedGraph.graph.reset();
+            loadedGraph.error = pathToUtf8(graphPath) + ": " + contract;
+        }
+    }
+    if (!loadedGraph) {
+        if (!definition.type) throw std::runtime_error("Player animation graph: " + loadedGraph.error);
+        LOG_WARN("Entity action graph fallback for " << pathToUtf8(graphPath)
+                 << ": " << loadedGraph.error);
+        definition.graph = fallbackGraph(*definition.asset, *definition.type);
+    } else definition.graph = std::move(loadedGraph.graph);
+}
+}
+
+int EntityAppearanceProfile::socket(std::string_view semantic) const {
+    for (const auto& socket : sockets)
+        if (socket.semantic == semantic) return socket.node;
+    return -1;
+}
+
+void EntityModelInstance::bind(const EntityModelDefinition& definition) {
+    instance = {};
+    mixer.reset(definition.asset.get(), definition.graph.get());
+    mixer.play(definition.graph->actionFor("idle"));
+}
+
+model::Pose& EntityModelInstance::evaluateLocal(const EntityModelDefinition& definition,
+                                               EntityAppearanceState appearance,
+                                               int variant, bool attacking) {
+    mixer.evaluateLocal(instance.pose);
+    dressPose(instance.pose, definition, appearance, variant, attacking);
+    return instance.pose;
+}
+
+void EntityModelInstance::compose(const EntityModelDefinition& definition) {
+    model::composeGlobals(*definition.asset, instance.pose);
+    model::updatePalettes(*definition.asset, instance);
+    instance.revision = mixer.revision();
+    instance.evaluatedBy = nullptr;
+}
+
+void EntityModelInstance::queue(const EntityModelDefinition& definition, model::ModelRenderer& renderer,
+                                model::ModelDraw draw) const {
+    draw.model = definition.handle;
+    draw.instance = &instance;
+    renderer.queue(draw);
+}
+
+void EntityModelRegistry::loadPlayer(
+    const std::filesystem::path& assetRoot, model::ModelRenderer& renderer) {
+    const auto path = assetRoot / "models/player/player.glb";
+    const auto& loaded = renderer.assets().load(path);
+    if (!loaded) throw std::runtime_error("Player model: " + loaded.error);
+    // A graphics rebuild may change the GPU generation without changing the CPU rig.
+    auto definition = std::make_shared<EntityModelDefinition>();
+    if (m_player && m_player->asset == loaded.asset) {
+        *definition = *m_player;
+    } else {
+        definition->filename = path.filename();
+        definition->asset = loaded.asset;
+        loadRig(*definition, path);
+    }
+    definition->handle = renderer.upload(definition->asset);
+    m_player = std::move(definition);
 }
 
 EntityModelRegistry::EntityModelRegistry(Loader loader)
@@ -217,7 +291,7 @@ void EntityModelRegistry::loadAll(const std::filesystem::path& assetRoot, model:
     for (EntityModelDefinition& definition : m_definitions) {
         const std::filesystem::path path = (root / definition.filename).lexically_normal();
         const auto previousAsset=definition.asset;
-        const auto registered=Plugins::content().extensions.entities.find(static_cast<uint16_t>(definition.type));
+        const auto registered=Plugins::content().extensions.entities.find(static_cast<uint16_t>(*definition.type));
         auto supplied=registered!=Plugins::content().extensions.entities.end() ? registered->second.asset : nullptr;
         if(!supplied && registered!=Plugins::content().extensions.entities.end() && registered->second.model.empty()) {
             const auto base=Plugins::content().extensions.entities.find(registered->second.base);
@@ -231,24 +305,7 @@ void EntityModelRegistry::loadAll(const std::filesystem::path& assetRoot, model:
         // Mixers hold pointers into immutable assets/graphs. A genuine asset
         // replacement retires instances; GPU rebuilds reuse the CPU cache.
         if(previousAsset) clearInstances();
-        definition.appearance=appearanceProfile(*definition.asset,definition.type);
-        const std::filesystem::path graphPath = path.parent_path() /
-            (pathToUtf8(path.stem()) + ".anim.json");
-        model::AnimationGraphLoadResult loadedGraph =
-            model::loadAnimationGraph(graphPath, *definition.asset);
-        if (loadedGraph) {
-            const std::string contract = graphContractError(
-                definition.type, *loadedGraph.graph);
-            if (!contract.empty()) {
-                loadedGraph.graph.reset();
-                loadedGraph.error = pathToUtf8(graphPath) + ": " + contract;
-            }
-        }
-        if (!loadedGraph) {
-            LOG_WARN("Entity action graph fallback for " << pathToUtf8(graphPath)
-                     << ": " << loadedGraph.error);
-            definition.graph = fallbackGraph(*definition.asset, definition.type);
-        } else definition.graph = std::move(loadedGraph.graph);
+        loadRig(definition, path);
     }
     m_loaded = true;
 }
@@ -296,9 +353,7 @@ EntityModelRegistry::InstanceEntry& EntityModelRegistry::ensure(
         if (!jumpingCube(type) && type!=EntityType::Ghast && type!=EntityType::Strider)
             for (size_t i=0;i<current.asset->nodes.size();++i)
                 if (current.asset->nodes[i].name=="head") p.head=int(i);
-        entry.mixer.reset(current.asset.get(), current.graph.get());
-        const std::string idle = current.graph->actionFor("idle");
-        entry.mixer.play(idle);
+        entry.bind(current);
     }
     return entry;
 }
@@ -440,18 +495,13 @@ void EntityModelRegistry::queue(
         entry.appearance=appearance;
         entry.variant=variant;
         entry.attacking=attacking;
-        auto& pose=entry.instance.pose;
-        entry.mixer.evaluateLocal(pose);
-        dressPose(pose,definition,appearance,variant,attacking);
+        auto& pose=entry.evaluateLocal(definition,appearance,variant,attacking);
         if (m.active && entry.profile.head>=0 && !sleeping) {
             auto& head=pose.rotation[size_t(entry.profile.head)];
             head=glm::angleAxis(m.headYaw,glm::vec3(0,1,0))*
                  glm::angleAxis(m.pitch,glm::vec3(1,0,0))*head;
         }
-        model::composeGlobals(*definition.asset,pose);
-        model::updatePalettes(*definition.asset,entry.instance);
-        entry.instance.revision=entry.mixer.revision();
-        entry.instance.evaluatedBy=nullptr;
+        entry.compose(definition);
         m.dirty=false;
     }
     const auto queueStart=m_measure?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
@@ -470,8 +520,9 @@ void EntityModelRegistry::queue(
             glm::rotate(glm::mat4(1), 1.57079632679f, glm::vec3(0,0,1));
     const glm::vec3 delta = localPosition - cameraPosition;
     static const glm::vec3 accents[]={{1,.82f,.57f},{.58f,.87f,1},{1,.52f,.36f}};
-    renderer.queue({definition.handle, transform, &entry.instance,
-                    glm::vec4(visualTint, 1.0f), glm::dot(delta, delta), light, {},variant,accents[variant],attacking});
+    entry.queue(definition,renderer,{.transform=transform, .tint=glm::vec4(visualTint,1.0f),
+        .distanceSquared=glm::dot(delta,delta), .light=light, .variant=variant,
+        .accent=accents[variant], .attacking=attacking});
     if(m_measure) m_queueCpuMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-queueStart).count();
 }
 

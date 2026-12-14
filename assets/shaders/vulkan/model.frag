@@ -53,6 +53,20 @@ void main() {
     vec3 light=normalize(data.lightDirection.xyz);
     vec3 viewDirection=normalize(data.cameraFogStart.xyz-worldPosition);
     vec2 local=unpackUnorm2x16(instance.indices.w);
+    if(data.options.w>0.5) {
+        // Camera-space skin. Match the held mesh pass's eye lighting and post-process mask.
+        mat4 basis=transpose(environment.vp);
+        vec3 n=normalize(basis[0].xyz)*surfaceNormal.x
+              -normalize(basis[1].xyz)*surfaceNormal.y-basis[3].xyz*surfaceNormal.z;
+        float eyeShadow=shadowVisibility(environment.cameraPosition.xyz,vec3(0,1,0));
+        vec3 lit=surfaceLight(n,light,data.directColor.rgb,data.ambientColor.rgb,
+            local,eyeShadow,1.0,data.options.y,0.0);
+        outColor=vec4(base.rgb*lit+instance.emission.rgb*mask.rgb,base.a);
+        outSurface=vec4(0,0,0,1);
+        outGiSurface=vec4(0);
+        opaqueDistance=0.0;
+        return;
+    }
     float roughness=0.86;
     float visible=shadowVisibility(worldPosition,surfaceNormal);
     vec3 color=base.rgb*surfaceLight(surfaceNormal,light,data.directColor.rgb,

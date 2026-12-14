@@ -159,6 +159,7 @@ void VulkanRenderer::Impl::forEachModelPrimitive(const std::vector<ModelPassSubm
 
 void VulkanRenderer::Impl::prepareModelBuffer() {
     modelBatches.clear();
+    hasViewModels=hasWorldModels=false;
     auto& frame=modelBuffers[currentFrame];
     for(auto& page:frame.pages) {
         page.environments.clear(); page.instances.clear(); page.palettes.clear();
@@ -186,6 +187,9 @@ void VulkanRenderer::Impl::prepareModelBuffer() {
                 environment.options.x=submission.environment.rainIntensity;
                 environment.options.y=(submission.environment.skyFlags&SkyCavernAmbient)?0.6f:0.f;
                 environment.options.z=submittedChunkEnvironment.fogColorDistance.w;
+                environment.options.w=submission.draw.viewModel ? 1.f : 0.f;
+                if(submission.draw.viewModel) hasViewModels=true;
+                else hasWorldModels=true;
                 uint32_t context=0;
                 while(context<contexts.size() && std::memcmp(&environment,&contexts[context],sizeof(environment))!=0) ++context;
                 if(context==contexts.size()) contexts.push_back(environment);
@@ -275,11 +279,11 @@ void VulkanRenderer::Impl::prepareModelBuffer() {
         if(modelBatching && !modelBatches.empty()) {
             const auto& last=modelBatches.back();
             merge=last.model==draw.model.value && last.primitive==static_cast<uint32_t>(binding.primitive) &&
-                last.page==pageIndex && last.first+last.count==first && last.blended==item.blend &&
+                last.page==pageIndex && last.first+last.count==first && last.blended==item.blend && last.viewModel==draw.viewModel &&
                 page.instances.back().indices.z==instance.indices.z;
         }
         if(merge) ++modelBatches.back().count;
-        else modelBatches.push_back({draw.model.value,static_cast<uint32_t>(binding.primitive),pageIndex,first,1,item.blend});
+        else modelBatches.push_back({draw.model.value,static_cast<uint32_t>(binding.primitive),pageIndex,first,1,item.blend,draw.viewModel});
         page.instances.push_back(instance);
     };
     for(const auto& item:opaque) append(item);
@@ -336,7 +340,7 @@ void VulkanRenderer::Impl::prepareChunkBuffer() {
     }
     auto& lighting=submittedChunkEnvironment;
     if(diagnosticSceneTime)lighting.weatherParams.x=*diagnosticSceneTime;
-    if(modelBatches.empty()||pluginReplaces(MC_RENDER_SHADOWS)||pluginReplaces(MC_RENDER_ENTITIES))
+    if(!hasWorldModels||pluginReplaces(MC_RENDER_SHADOWS)||pluginReplaces(MC_RENDER_ENTITIES))
         lighting.actorRange=glm::vec4(0);
     lighting.cloudGrid=glm::vec4(cloudOrigin.x,cloudOrigin.z,0,
         cloudsQueued?lighting.weatherParams.w:0.0f);
@@ -394,7 +398,7 @@ void VulkanRenderer::Impl::preparePlugins(uint32_t imageIndex) {
         for(const auto& draw:submittedDraws)basic(draw);
         const bool entityPass=std::any_of(Plugins::content().extensions.renderPasses.begin(),Plugins::content().extensions.renderPasses.end(),[](const auto& p){return p.stage==MC_RENDER_ENTITIES;});
         auto model=[&](const ModelPassSubmission& submission,ModelResource& resource,ModelPrimitive& primitive,const model::Material& material,const model::DrawBinding& binding) {
-            if(!entityPass)return;
+            if(!entityPass || submission.draw.viewModel)return;
             vkp::PluginSceneSubmission p;p.vertex=primitive.vertex.handle;p.index=primitive.index.handle;p.count=primitive.indexCount;p.stride=sizeof(model::Vertex);p.uvOffset=offsetof(model::Vertex,uv);
             glm::mat4 node(1);if(submission.draw.snapshot&&binding.node>=0&&static_cast<size_t>(binding.node)<submission.draw.snapshot->pose.global.size()&&binding.skin<0)node=submission.draw.snapshot->pose.global[binding.node];
             p.transform=submission.viewProjection*submission.draw.transform*node;p.tint=submission.draw.tint*material.baseColor;

@@ -8,7 +8,7 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include "core/AssetStore.h"
-#include "player/PlayerVisual.h"
+#include "player/PlayerRenderer.h"
 #include "renderer/GameRenderer.h"
 #include "renderer/HeldItemMesh.h"
 #include "renderer/RenderDevice.h"
@@ -146,8 +146,6 @@ void HeldItemRenderer::initialize(IGameRenderer& renderer,
         }
     }
     m_toolTexture = renderer.createTexture(toolPixels, sampler);
-    TextureData arm = decode(root / "textures/generated/entity_skins/player.png");
-    m_armTexture = renderer.createTexture(arm, sampler);
     MaterialDesc material; material.pipeline=MaterialPipeline::UnlitTextured;
     material.backfaceCull=false; material.baseColorTexture=m_itemTexture;
     m_itemMaterial=renderer.createMaterial(material);
@@ -155,11 +153,6 @@ void HeldItemRenderer::initialize(IGameRenderer& renderer,
     m_toolMaterial=renderer.createMaterial(material);
     material.baseColorTexture=renderer.getBlockAtlasTexture();
     m_blockMaterial=renderer.createMaterial(material);
-    material.baseColorTexture=m_armTexture;
-    m_armMaterial=renderer.createMaterial(material);
-    // Limb-primary is tile 12 of the semantic 4x4 player skin.
-    m_armMesh=renderer.createMesh(buildHeldCubeMesh(
-        {12,12,12,12,12,12},4,false));
     m_blockTiles=static_cast<int>(renderer.blockAtlasTilesPerSide());
 }
 
@@ -178,14 +171,11 @@ void HeldItemRenderer::reset() {
     if(m_toolMaterial)m_renderer->destroyMaterial(m_toolMaterial);
     if(m_toolTexture)m_renderer->destroyTexture(m_toolTexture);
     m_toolMaterial={};m_toolTexture={};m_use={};
-    if(m_armMesh)m_renderer->destroyMesh(m_armMesh);
-    if(m_armMaterial)m_renderer->destroyMaterial(m_armMaterial);
     if(m_blockMaterial)m_renderer->destroyMaterial(m_blockMaterial);
     if(m_itemMaterial)m_renderer->destroyMaterial(m_itemMaterial);
-    if(m_armTexture)m_renderer->destroyTexture(m_armTexture);
     if(m_itemTexture)m_renderer->destroyTexture(m_itemTexture);
-    m_renderer=nullptr;m_armMesh={};m_armMaterial={};m_blockMaterial={};m_itemMaterial={};
-    m_armTexture={};m_itemTexture={};m_itemPixels.clear();m_itemIndices.clear();
+    m_renderer=nullptr;m_blockMaterial={};m_itemMaterial={};
+    m_itemTexture={};m_itemPixels.clear();m_itemIndices.clear();
 }
 
 HeldItemRenderer::CachedMesh HeldItemRenderer::meshFor(ItemId id) {
@@ -316,7 +306,8 @@ void HeldItemRenderer::drawItem(const ItemStack& item, const glm::mat4& vp,
     }
 }
 
-void HeldItemRenderer::renderFirstPerson(const ItemStack& item, const ItemStack& offhand,
+void HeldItemRenderer::renderFirstPerson(PlayerRenderer& player, const ItemStack& item,
+                                         const ItemStack& offhand,
                                          float swing, float attackStrength, float aspect,
                                          const glm::mat4& movementTransform, SmoothLightSample eyeLight) {
     if(!m_renderer)return;
@@ -326,10 +317,9 @@ void HeldItemRenderer::renderFirstPerson(const ItemStack& item, const ItemStack&
     const glm::mat4 motion=movementTransform *
         glm::translate(glm::mat4(1),glm::vec3(0,-lowered,0)) *
         firstPersonSwingTransform(swing);
-    DrawCommand arm;arm.mesh=m_armMesh;arm.material=m_armMaterial;
-    arm.worldLight={eyeLight.sky,eyeLight.block};
-    arm.viewProjection=frame.projection;arm.useCustomViewProjection=true;
-    arm.model=motion*glm::translate(glm::mat4(1),{.58f,-.66f,-.82f})*
+    const glm::vec2 worldLight(eyeLight.sky,eyeLight.block);
+    std::optional<glm::mat4> leftArm;
+    glm::mat4 rightArm=motion*glm::translate(glm::mat4(1),{.58f,-.66f,-.82f})*
         glm::rotate(glm::mat4(1),glm::radians(-18.0f),glm::vec3(0,0,1))*
         glm::scale(glm::mat4(1),{.20f,.72f,.20f});
     const float horizontal=std::min(1.0f,std::max(aspect,.1f)/(4.0f/3.0f));
@@ -347,19 +337,26 @@ void HeldItemRenderer::renderFirstPerson(const ItemStack& item, const ItemStack&
     };
     const glm::vec3 bowGrip(.20f,-.18f,-.93f);
     const glm::mat4 bowFacing=glm::rotate(glm::mat4(1),glm::radians(35.0f),glm::vec3(0,1,0));
-    if(drawingBow)arm.model=armBetween(movementTransform,{.54f,-.60f,-.50f},bowGrip);
+    if(drawingBow)rightArm=armBetween(movementTransform,{.54f,-.60f,-.50f},bowGrip);
     else if(!item.empty() && meshFor(item.id).toolModel)
-        arm.model=armBetween(motion,{.58f,-.85f,-.65f},{.32f,-.39f,-.72f});
-    m_renderer->draw(arm);
+        rightArm=armBetween(motion,{.58f,-.85f,-.65f},{.32f,-.39f,-.72f});
     if(drawingBow) {
         const glm::vec3 pull=glm::vec3(bowFacing*glm::vec4(0,0,
             .46f*std::sqrt(horizontal)*(.03f+.38f*m_use.bowCharge),0));
         // Preserve the same 3D nock used by the bow, including portrait scaling.
         glm::vec3 nock=bowGrip+pull;
         nock.x=bowGrip.x+pull.x/horizontal;
-        arm.model=armBetween(movementTransform,{-.42f,-.55f,-.48f},nock);
-        m_renderer->draw(arm);
+        leftArm=armBetween(movementTransform,{-.42f,-.55f,-.48f},nock);
     }
+    const float r=m_use.shieldRaise;
+    glm::mat4 left(1);
+    if(offhand.id==ItemId::SHIELD && !offhand.empty() && !drawingBow) {
+        left=movementTransform*glm::translate(glm::mat4(1),
+            screenPoint(glm::vec3(-.48f+.22f*r,-.43f+.25f*r,-.78f-.05f*r)));
+        leftArm=left*glm::translate(glm::mat4(1),glm::vec3(0,-.24f,.13f))*
+            glm::scale(glm::mat4(1),glm::vec3(.18f,.54f,.18f));
+    }
+    player.renderFirstPerson(*m_renderer,frame.projection,rightArm,leftArm,eyeLight);
     if(!item.empty()) {
         const CachedMesh cached=meshFor(item.id);
         const bool bow=item.id==ItemId::BOW && m_use.bowCharging;
@@ -372,35 +369,29 @@ void HeldItemRenderer::renderFirstPerson(const ItemStack& item, const ItemStack&
             glm::rotate(glm::mat4(1),glm::radians(bow ? 35.0f : 25.0f),glm::vec3(0,1,0))*
             glm::scale(glm::mat4(1),glm::vec3(cached.blockAtlas ? .32f : .46f*std::sqrt(itemHorizontal)));
         drawItem(item,frame.projection,
-            !bow && cached.toolModel ? toolFirstPersonPose(swing,attackStrength,aspect,movementTransform) : pose,true,arm.worldLight);
+            !bow && cached.toolModel ? toolFirstPersonPose(swing,attackStrength,aspect,movementTransform) : pose,true,worldLight);
     }
-    if(offhand.id==ItemId::SHIELD && !offhand.empty() && !drawingBow) {
-        const float r=m_use.shieldRaise;
-        const glm::mat4 left=movementTransform*glm::translate(glm::mat4(1),
-            screenPoint(glm::vec3(-.48f+.22f*r,-.43f+.25f*r,-.78f-.05f*r)));
-        arm.model=left*glm::translate(glm::mat4(1),glm::vec3(0,-.24f,.13f))*
-            glm::scale(glm::mat4(1),glm::vec3(.18f,.54f,.18f));
-        m_renderer->draw(arm);
+    if(leftArm && !drawingBow) {
         drawItem(offhand,frame.projection,left*
             glm::rotate(glm::mat4(1),glm::radians(25.0f*(1-r)),glm::vec3(0,1,0))*
-            glm::scale(glm::mat4(1),glm::vec3(.66f*horizontal)),true,arm.worldLight);
+            glm::scale(glm::mat4(1),glm::vec3(.66f*horizontal)),true,worldLight);
     }
 }
 
 void HeldItemRenderer::renderThirdPerson(const ItemStack& item,
-                                         const glm::mat4& vp, const glm::mat4& hand,
-                                         const ItemStack& offhand,const glm::mat4& leftHand, const HeldItemUseState* useState) {
+                                         const glm::mat4& vp, const ItemStack& offhand,
+                                         const PlayerHandTransforms& hands, const HeldItemUseState* useState) {
     if(!m_renderer)return;
     struct Restore { HeldItemUseState& state; HeldItemUseState previous; ~Restore() { state = previous; } } restore{m_use, m_use};
     if (useState) m_use = *useState;
-    if(!item.empty()) {
+    if(hands.right && !item.empty()) {
         const auto cached=meshFor(item.id);
-        drawItem(item,vp,hand*glm::scale(glm::mat4(1),
+        drawItem(item,vp,*hands.right*glm::scale(glm::mat4(1),
             glm::vec3(cached.blockAtlas ? .28f : (cached.toolModel ? .70f : .38f))),false);
     }
-    if(offhand.id==ItemId::SHIELD && !offhand.empty() &&
+    if(hands.left && offhand.id==ItemId::SHIELD && !offhand.empty() &&
        !(item.id==ItemId::BOW && m_use.bowCharging))
-        drawItem(offhand,vp,leftHand*
+        drawItem(offhand,vp,*hands.left*
             glm::rotate(glm::mat4(1),glm::radians(-80.0f*m_use.shieldRaise),glm::vec3(1,0,0))*
             glm::scale(glm::mat4(1),glm::vec3(.85f)),false);
 }

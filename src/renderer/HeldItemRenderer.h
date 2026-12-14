@@ -12,6 +12,8 @@
 #include <glm/glm.hpp>
 
 class IGameRenderer;
+class PlayerRenderer;
+struct PlayerHandTransforms;
 
 class HeldItemRenderer {
 public:
@@ -24,7 +26,8 @@ public:
                     const std::filesystem::path& assetRoot);
     void reset();
     void updateUseState(bool bowCharging, float charge, bool blocking, float dt);
-    void renderFirstPerson(const ItemStack& item, const ItemStack& offhand, float swingProgress,
+    void renderFirstPerson(PlayerRenderer& player, const ItemStack& item, const ItemStack& offhand,
+                           float swingProgress,
                            float attackStrength,
                            float aspectRatio, const glm::mat4& movementTransform,
                            SmoothLightSample eyeLight = {-1.0f,0.0f});
@@ -34,8 +37,7 @@ public:
     void renderFishing(const FishingView& fishing, const glm::dvec3& renderOrigin,
                        const glm::vec3& tip, const glm::mat4& viewProjection);
     void renderThirdPerson(const ItemStack& item, const glm::mat4& viewProjection,
-                           const glm::mat4& handTransform,
-                           const ItemStack& offhand, const glm::mat4& leftHandTransform,
+                           const ItemStack& offhand, const PlayerHandTransforms& hands,
                            const HeldItemUseState* useState = nullptr);
     void renderMovingBlock(BlockId block,const glm::mat4& viewProjection,const glm::vec3& minimum,SmoothLightSample light);
     void renderDropped(const ItemStack& item, const glm::mat4& viewProjection,
@@ -52,15 +54,12 @@ private:
     };
     IGameRenderer* m_renderer = nullptr;
     RenderTextureHandle m_itemTexture{};
-    RenderTextureHandle m_armTexture{};
     RenderTextureHandle m_toolTexture{};
     RenderMaterialHandle m_toolMaterial{};
     HeldItemUseState m_use;
     float m_animationTime = 0;
     RenderMaterialHandle m_itemMaterial{};
     RenderMaterialHandle m_blockMaterial{};
-    RenderMaterialHandle m_armMaterial{};
-    RenderMeshHandle m_armMesh{};
     RenderMeshHandle m_fishingCube{};
     RenderTextureHandle m_fishingTexture{};
     RenderMaterialHandle m_fishingMaterial{};

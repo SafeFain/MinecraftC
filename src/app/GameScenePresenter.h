@@ -59,6 +59,7 @@ public:
     VisualExposure visualExposure;
     CameraPerspective perspective = CameraPerspective::FirstPerson;
     glm::dvec3 cameraWorldPosition{0.0};
+    EntityModelRegistry playerModels;
     PlayerRenderer playerRenderer;
     HeldItemRenderer heldItemRenderer;
     std::vector<VisibleChunk> visibleChunks;

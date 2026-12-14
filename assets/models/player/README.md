@@ -8,7 +8,17 @@ No Minecraft, Mojang, or third-party model or skin data was copied or adapted.
 The Y-up glTF model uses meters, local forward `-Z`, a genuine rigid-weighted
 skeleton, and nearest-filtered face-specific skin regions. It includes idle,
 walk, run, jump, fall, sneak-idle, sneak-walk, swim, crawl, swing, hurt,
-and death clips. Regenerate it with:
+and death clips.
+
+`socket:head`, `socket:face`, `socket:chest`, `socket:back` and `socket:waist`
+follow the head or torso. Each arm has a wrist socket (`socket:hand_l` or
+`socket:hand_r`) and a scaled first-person frame (`socket:view_arm_l` or
+`socket:view_arm_r`). The wrist is 0.64 units below its shoulder. The view
+frame covers the full arm with local +Y pointing toward the wrist. Both
+perspectives sample the embedded skin. Missing sockets produce a warning
+and leave the rest of the player visible.
+
+Regenerate the model and graph with
 
 ```bash
 python3 tools/generate_entity_models.py \

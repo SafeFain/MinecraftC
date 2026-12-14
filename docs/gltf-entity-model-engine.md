@@ -25,7 +25,11 @@
 - Shared per-type assets with per-instance layered animation graphs; missing or
   invalid graphs use the builtin fallback. See [animation behavior](entity-animation-engine.md).
 - Generator v7 supplies 23 original mob GLBs, including villager, zombie
-  villager and iron golem. Player and held-item assets have separate ownership.
+  villager and iron golem. The scene registers the player rig once with
+  `EntityModelRegistry`. Local players, remote players and mobs use
+  `EntityModelInstance` for pose evaluation, skinning and draw submission.
+  Each player has an independent mixer and shares the same graph, skin and
+  GPU handle. Held items retain their own meshes.
   Dropped items use their block/tool/icon rendering paths; arrows and primed TNT
   retain their entity rendering paths.
 - Animation mixer/transition state is transient. Current world persistence is v25;
@@ -34,7 +38,10 @@
   order, and revision caching avoids duplicate evaluation. Game events advance in
   simulation independently of visibility. Instances retire with entity lifetime;
   hiding an entity does not reset its animation. Player aim/hand overlays apply
-  before global and palette composition. Plugin scene replacement uses the same snapshots.
+  before global and palette composition. Third-person items use final wrist
+  sockets. Camera-space arms use the same rig with the other joints hidden.
+  They share a separate depth clear and eye lighting with first-person items.
+  World shadow maps, fog and plugin world entity submissions exclude these arms.
 
 ## Assets and regeneration
 
@@ -43,7 +50,7 @@ clips and deterministic generation; [player assets](../assets/models/player/READ
 and [asset pipeline](../ASSET_PIPELINE.md) cover related resources.
 
 ```sh
-python3 tools/generate_entity_models.py --output assets/models/entities
+python3 tools/generate_entity_models.py --output assets/models/entities --player-output assets/models/player
 python3 tools/generate_nether_models.py --output assets/models/entities
 python3 tests/test_entity_models.py
 ```

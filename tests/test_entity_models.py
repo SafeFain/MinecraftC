@@ -261,6 +261,12 @@ def main():
             "swim","crawl","swing","hurt","death"} <= player_clips
     player_nodes = {node["name"] for node in player_doc["nodes"]}
     assert {"head","arm_r","arm_l","leg_r","leg_l"} <= player_nodes
+    assert {"socket:"+key for key in ("head","face","chest","back","waist")} <= player_nodes
+    for side in ("l","r"):
+        arm = next(n for n in player_doc["nodes"] if n["name"]=="arm_"+side)
+        anchors = {player_doc["nodes"][i]["name"]:player_doc["nodes"][i] for i in arm["children"]}
+        assert anchors["socket:hand_"+side]["translation"] == [0,-.64,0]
+        assert anchors["socket:view_arm_"+side]["scale"] == [.22,.72,.22]
     player_graph = json.loads((PLAYER_DIR / "player.anim.json").read_text())
     assert {"run","jump","fall","sneak_idle","sneak_walk","swim","crawl",
             "swing"} <= set(player_graph["actions"])

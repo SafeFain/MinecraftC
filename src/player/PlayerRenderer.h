@@ -1,27 +1,25 @@
 #pragma once
 
-#include "game/Item.h"
-#include "model/AnimationMixer.h"
-#include "model/GltfLoader.h"
-#include "model/ModelRenderer.h"
+#include "entity/EntityModelRegistry.h"
 #include "player/PlayerVisual.h"
 #include "world/BlockLightLogic.h"
 
-#include <filesystem>
 #include <memory>
+#include <optional>
 
 class IGameRenderer;
 
 struct PlayerHandTransforms {
-    glm::mat4 right{1.0f};
-    glm::mat4 left{1.0f};
+    std::optional<glm::mat4> right;
+    std::optional<glm::mat4> left;
 };
 
 class PlayerRenderer {
 public:
-    void initialize(const std::filesystem::path& assetRoot,
-                    IGameRenderer& renderer);
-    void shareAssets(const PlayerRenderer& source);
+    void bind(const EntityModelRegistry& registry);
+    void renderFirstPerson(IGameRenderer& renderer, const glm::mat4& projection,
+                           const glm::mat4& right, const std::optional<glm::mat4>& left,
+                           SmoothLightSample light);
     void update(const PlayerVisualState& state, float dt);
     PlayerHandTransforms renderThirdPerson(IGameRenderer& renderer,
                                 const glm::dvec3& playerPosition,
@@ -32,16 +30,17 @@ public:
                                 glm::vec3 sleepingFacing = glm::vec3(0.0f));
 
 private:
-    std::shared_ptr<const model::ModelAsset> m_asset;
-    std::shared_ptr<const model::AnimationGraphAsset> m_graph;
-    model::AnimationMixer m_mixer;
-    model::ModelInstance m_instance;
-    model::ModelHandle m_handle{};
+    std::shared_ptr<const EntityModelDefinition> m_definition;
+    EntityModelInstance m_actor;
+    struct Arm {
+        int bone = -1;
+        int hand = -1;
+        std::optional<glm::mat4> viewToBone;
+    };
+    Arm m_right, m_left;
     uint32_t m_lastSwingSequence = 0;
     std::string m_locomotion = "idle";
     int m_headNode = -1;
-    int m_rightArmNode = -1;
-    int m_leftArmNode = -1;
     bool m_bowCharging = false;
     float m_bowCharge = 0.0f;
     float m_shieldRaise = 0.0f;

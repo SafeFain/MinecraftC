@@ -168,7 +168,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
     };
     struct ModelBatch {
         uint32_t model=0, primitive=0, page=0, first=0, count=0;
-        bool blended=false;
+        bool blended=false, viewModel=false;
     };
     struct ModelPassSubmission {
         model::ModelDraw draw;
@@ -321,6 +321,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
     std::vector<ModelPassSubmission> submittedModelOpaque;
     std::vector<ModelPassSubmission> submittedModelBlend;
     std::vector<ModelBatch> modelBatches;
+    bool hasViewModels=false, hasWorldModels=false;
     uint32_t modelGeneration=1;
     bool modelBatching=true;
     size_t modelPageBytes=0;
@@ -467,7 +468,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
 
     // VulkanScenePass.cpp
     void recordShadowPass(VkCommandBuffer command);
-    void drawModels(VkCommandBuffer command,bool depthOnly,bool blended=false);
+    void drawModels(VkCommandBuffer command,bool depthOnly,bool blended=false,bool viewModel=false);
     void recordActorShadows(VkCommandBuffer command);
     void recordScenePass(VkCommandBuffer command, uint32_t imageIndex);
 

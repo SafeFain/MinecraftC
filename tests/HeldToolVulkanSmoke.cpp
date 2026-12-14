@@ -39,7 +39,8 @@ int main(int argc,char** argv) try {
         VulkanRenderer renderer;renderer.initialize(window,root);
         renderer.setVisualQuality(VisualQuality::Low);renderer.setEnhancedVisuals(false);
         HeldItemRenderer held;held.initialize(renderer,root);
-        PlayerRenderer player;player.initialize(root,renderer);
+        EntityModelRegistry registry;registry.loadPlayer(root,renderer.modelRenderer());
+        PlayerRenderer player;player.bind(registry);
         const glm::mat4 projection=glm::perspective(glm::radians(55.0f),aspect,.05f,20.0f);
         if (droppedOnly) {
             const std::vector<ItemId> samples={ItemId::GRASS_BLOCK,ItemId::OAK_LOG,
@@ -93,10 +94,10 @@ int main(int argc,char** argv) try {
                                                 glm::vec3(0,.9f,0),glm::vec3(0,1,0));
                     const glm::mat4 vp=projection*view;
                     const auto hands=player.renderThirdPerson(renderer,{0,0,0},{0,0,0},0,pitch,vp,{1,0});
-                    held.renderThirdPerson(item,vp,hands.right,offhand,hands.left);
+                    held.renderThirdPerson(item,vp,offhand,hands);
                     if(id==ItemId::FISHING_ROD) {
                         FishingView fishing;fishing.phase=FishingPhase::Waiting;fishing.position={0,.7,2};
-                        held.renderFishing(fishing,{0,0,0},HeldItemRenderer::thirdPersonFishingTip(hands.right),vp);
+                        held.renderFishing(fishing,{0,0,0},HeldItemRenderer::thirdPersonFishingTip(hands.right.value()),vp);
                     }
                 } else {
                     if(id==ItemId::FISHING_ROD) {
@@ -104,7 +105,7 @@ int main(int argc,char** argv) try {
                         FishingView fishing;fishing.phase=FishingPhase::Waiting;fishing.position={.1,-.4,-3};
                         held.renderFishing(fishing,{0,0,0},held.firstPersonFishingTip(swing,1,aspect,glm::mat4(1),vp),vp);
                     }
-                    held.renderFirstPerson(item,offhand,swing,1,aspect,glm::mat4(1));
+                    held.renderFirstPerson(player,item,offhand,swing,1,aspect,glm::mat4(1));
                 }
                 renderer.endFrame();
                 const uint32_t count=renderer.performanceStats().drawCalls;

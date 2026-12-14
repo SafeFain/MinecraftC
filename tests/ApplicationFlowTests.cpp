@@ -225,8 +225,34 @@ private:
     Frustum m_frustum;
 };
 
+struct PlayerRecordingBackend final : model::IModelRenderBackend {
+    unsigned uploads = 0;
+    model::ModelDraw last;
+    model::ModelInstance pose;
+    model::ModelHandle upload(std::shared_ptr<const model::ModelAsset>) override {
+        return {++uploads,1};
+    }
+    void queue(const model::ModelDraw& draw) override {
+        require(draw.instance != nullptr, "missing player pose");
+        pose = *draw.instance;
+        last = draw;
+        last.instance = &pose;
+    }
+    void flushOpaque(const glm::mat4&,const RenderEnvironment&,const glm::vec3&,float,float) override {}
+    void flushBlend(const glm::mat4&,const RenderEnvironment&,const glm::vec3&,float,float) override {}
+    void clear() override {}
+};
+
 class ItemRecordingRenderer final : public StubRenderer {
 public:
+    PlayerRecordingBackend* capture = nullptr;
+    model::ModelRenderer models;
+    ItemRecordingRenderer() : models([this] {
+        auto backend = std::make_unique<PlayerRecordingBackend>();
+        capture = backend.get();
+        return backend;
+    }()) {}
+    model::ModelRenderer& modelRenderer() override { return models; }
     std::unordered_map<uint32_t,MeshData> meshes;
     std::unordered_map<uint32_t,MaterialDesc> materials;
     std::unordered_map<uint32_t,TextureData> textures;
@@ -274,9 +300,9 @@ void checkDroppedItems(const std::filesystem::path& assets) {
             const bool cube=props.placedBlock && getBlockProps(*props.placedBlock).shape==RenderShape::Cube;
             require((renderer.materials.at(command.material.value).baseColorTexture.value==999)==cube,
                     "dropped block must use the shared block atlas");
-            const uint32_t count=command.indexCount ? command.indexCount : mesh.indices.size();
+            const size_t count=command.indexCount ? command.indexCount : mesh.indices.size();
             require(command.firstIndex+count<=mesh.indices.size(),"dropped tool index range invalid");
-            for (uint32_t n=command.firstIndex;n<command.firstIndex+count;++n) {
+            for (size_t n=command.firstIndex;n<command.firstIndex+count;++n) {
                 const glm::vec3 p(command.model*glm::vec4(mesh.vertices[mesh.indices[n]].position,1));
                 minimum=glm::min(minimum,p);maximum=glm::max(maximum,p);
             }
@@ -324,11 +350,74 @@ void checkDroppedItems(const std::filesystem::path& assets) {
     require(!renderer.draws.empty()&&renderer.draws.front().worldLight==glm::vec2(.25f,.75f),
             "sky and block light must be independent on dropped meshes");
     renderer.draws.clear();
-    items.renderFirstPerson({ItemId::DIAMOND,1,0},{ItemId::SHIELD,1,0},
+    EntityModelRegistry registry;
+    registry.loadPlayer(assets,renderer.models);
+    const auto definition = registry.playerDefinition();
+    require(definition && !definition->type, "player must not consume a gameplay entity type");
+    PlayerRenderer local, remote;
+    local.bind(registry);
+    remote.bind(registry);
+    auto& capture = *renderer.capture;
+    const auto socket = [&](const char* name) {
+        return capture.pose.pose.global.at(definition->appearance.socket(name));
+    };
+    const auto visible = [&](const char* name) {
+        return glm::length(glm::vec3(socket(name)[0])) > .001f;
+    };
+    items.renderFirstPerson(local,{ItemId::DIAMOND,1,0},{ItemId::SHIELD,1,0},
                             1,1,1.6f,glm::mat4(1),{.35f,.65f});
-    require(renderer.draws.size()>=4 && std::all_of(renderer.draws.begin(),renderer.draws.end(),
+    require(capture.last.viewModel && capture.last.model == definition->handle &&
+            capture.last.light.sky == .35f && capture.last.light.block == .65f &&
+            visible("hand_r") && visible("hand_l") && !visible("head") && !visible("chest"),
+            "first-person arms must share the lit player skin and exclude the body");
+    require(renderer.draws.size()>=2 && std::all_of(renderer.draws.begin(),renderer.draws.end(),
         [](const DrawCommand& draw){return draw.worldLight==glm::vec2(.35f,.65f);}),
         "arm, offhand and held draws must share independent eye light samples");
+    renderer.draws.clear();
+    items.renderFirstPerson(local,{},{},1,1,1.6f,glm::mat4(1));
+    require(renderer.draws.empty() && visible("hand_r") && !visible("hand_l") &&
+            glm::distance(glm::vec3(socket("view_arm_r")[3]),glm::vec3(.58f,-.66f,-.82f))<.0001f,
+            "empty hand must use only the camera-space right arm at the original pivot");
+    const auto third = [&](PlayerRenderer& player) {
+        const auto hands=player.renderThirdPerson(renderer,{100002,75,8},{100000,70,4},15,20,
+                                                 glm::mat4(1),{1,0});
+        require(!capture.last.viewModel && capture.last.model == definition->handle &&
+                visible("head") && visible("hand_l") &&
+                hands.right == capture.last.transform * socket("hand_r") &&
+                hands.left == capture.last.transform * socket("hand_l"),
+                "third-person items must use final player socket transforms");
+        return hands;
+    };
+    PlayerVisualState state;
+    state.grounded = true;
+    local.update(state,.1f);
+    const auto idle = third(local);
+    state.swingSequence = 1;
+    remote.update(state,.12f);
+    require(third(remote).right != idle.right, "remote swing lost its own animation");
+    items.renderFirstPerson(local,{},{},1,1,1.6f,glm::mat4(1));
+    require(third(local).right == idle.right && capture.uploads == 1,
+            "switching views or rendering a peer changed the local pose or duplicated the rig");
+    state.sleeping = true;
+    remote.update(state,.1f);
+    require(third(remote).left != idle.left, "sleep rotation did not follow the actor");
+    registry.loadPlayer(assets,renderer.models);
+    local.bind(registry);
+    items.renderFirstPerson(local,{},{},1,1,1.6f,glm::mat4(1));
+    require(capture.last.model == registry.playerDefinition()->handle &&
+            capture.last.model != definition->handle && registry.playerDefinition()->graph == definition->graph,
+            "graphics rebuild must refresh handles and preserve the immutable graph");
+    auto incomplete=std::make_shared<model::ModelAsset>(*definition->asset);
+    incomplete->nodes.at(definition->appearance.socket("hand_r")).name="unbound";
+    renderer.models.assets().alias(assets/"models/player/player.glb",{incomplete,{},{}});
+    registry.loadPlayer(assets,renderer.models);
+    local.bind(registry);
+    const auto partial=local.renderThirdPerson(renderer,{},{},0,0,glm::mat4(1),{1,0});
+    renderer.draws.clear();
+    items.renderThirdPerson({ItemId::DIAMOND,1,0},glm::mat4(1),{},partial);
+    require(!partial.right && partial.left && renderer.draws.empty() &&
+            !capture.last.viewModel && capture.last.model == registry.playerDefinition()->handle,
+            "missing hand socket must hide only its item and preserve the actor");
     items.reset();
     require(renderer.meshes.empty() && renderer.materials.empty() && renderer.textures.empty(),
             "shared item renderer leaked cached resources");

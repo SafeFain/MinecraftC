@@ -1,6 +1,6 @@
 # Flexible entity animation engine
 
-MinecraftC drives its glTF mobs through versioned JSON action graphs
+MinecraftC drives its glTF mobs and players through versioned JSON action graphs
 and a general layered animation mixer.
 
 ## Runtime behavior
@@ -10,7 +10,7 @@ and a general layered animation mixer.
   queues, and named timeline events.
 - Per-entity mixers advance during game updates. Rendering evaluates the final
   local pose, composes joint matrices, and retains main-thread GPU ownership.
-- Invalid graphs fall back to a built-in graph. Hostile attack events retain
+- Invalid mob graphs fall back to a built-in graph. Hostile attack events retain
   safe default timings even when their visual clip or graph is unavailable.
 - Locomotion uses accepted autonomous X/Z displacement. Knockback does not
   start walking, blocked movement stops it, and the last valid facing direction
@@ -18,8 +18,14 @@ and a general layered animation mixer.
 
 ## Assets and combat
 
-Appearance revision 7 retains motion revision 6 for all 23 native mob rigs. The player and four projectiles
-retain their earlier generation path. Graph schema 1 still supports older plugin
+The player rig shares the entity model runtime. Its pose controller reads
+`PlayerVisualState` for local and LAN movement, gestures and sleep. Changing
+perspective preserves the mixer timeline. A camera-space pose uses the two
+view sockets to place the visible arms without changing the full-body animation.
+Player registration is independent of serialized entity IDs and per-dimension mob lifetimes.
+
+Appearance revision 7 retains motion revision 6 for all 23 native mob rigs.
+Four projectiles retain their earlier generation path. Graph schema 1 still supports older plugin
 assets. New native loops vary in speed and phase by behavior seed. Timed actions
 keep their original simulation clocks. Movement selects ground, rising, falling,
 landing or flight poses. Sleep and death suppress gaze. The pose controller
