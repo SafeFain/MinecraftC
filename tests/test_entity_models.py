@@ -159,6 +159,14 @@ def main():
         assert required <= clips.keys() and required <= graph["bindings"].keys(), path.name
         assert all(a["clip"] in clips for a in graph["actions"].values())
         nodes=doc["nodes"]
+        if path.stem=="blaze":
+            pivots = {n["name"]: n["translation"] for n in nodes if n["name"].startswith("leg_")}
+            for side in ("l", "r"):
+                for i in range(4):
+                    x, _, z = pivots[f"leg_{side}{i}"]
+                    nx, _, nz = pivots[f"leg_{side}{(i+1)%4}"]
+                    assert (nx, nz) == (-z, x), "blaze rod pivots must be exact quarter turns"
+                    assert abs(x*x + z*z - .38**2) < 1e-9, "blaze rod orbit radius changed"
         head=next(n for n in nodes if n["name"]=="head")
         for index,n in enumerate(nodes):
             if n["name"].startswith(("tusk_","ear_","snout")):

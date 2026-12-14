@@ -42,10 +42,14 @@ def parts(name, base_parts):
                     result.append((f"leg_{side}{i}", (x * (1.1 if i < 2 else .4), .8, (i % 2) * 1.4 - .7), (.3, 1.6, .3)))
             return result
         result = [("body", (0, 1, 0), (.25, .7, .25)), ("head", (0, 1.55, 0), (.6, .5, .6))]
-        for side, phase in (("l", 0), ("r", math.pi)):
+        # GLB stores the pivots as JSON doubles and reuses them for orbit keys.
+        # Exact quarter turns avoid platform-specific sin/cos residuals.
+        radius = .38
+        diagonal = round(radius / math.sqrt(2), 9)
+        for side, x, z in (("l", radius, 0.0), ("r", diagonal, diagonal)):
             for i in range(4):
-                angle = i * math.pi / 2 + phase / 4
-                result.append((f"leg_{side}{i}", (.38 * math.cos(angle), .35 + i * .28, .38 * math.sin(angle)), (.12, .45, .12)))
+                result.append((f"leg_{side}{i}", (x, .35 + i * .28, z), (.12, .45, .12)))
+                x, z = -z, x
         return result
     if name in ("hoglin", "zoglin"):
         result = [(part, (c[0] * 1.35, c[1] * 1.1, c[2]), (d[0] * 1.4, d[1] * 1.2, d[2])) for part, c, d in base_parts]
