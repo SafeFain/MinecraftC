@@ -2,7 +2,7 @@
 
 Current gameplay reference. Version numbers in section titles identify when content
 was introduced; they do not expand the set of loadable saves. Current requirements
-are save **v22/v23/v24/v25**, global generation **v23**, native Nether **v1**, optional Heaven **v9**. See
+are save **v26**, global generation **v23**, native Nether **v1**, optional Heaven **v9**. See
 [save compatibility](saves-and-commands.md), [controls](controls.md) and [documentation index](README.md).
 
 - Infinite chunk loading around the player with a runtime-selectable render distance.
@@ -267,7 +267,7 @@ below uses provider generation v9. Save compatibility is documented centrally in
 - Existing Heaven loot gains shards, berries and bricks while the origin shrine
   retains its guaranteed Starstep Scepter. No new mobs, tool tiers or growth timers.
 - Day/night duration is world-wide (default 1200 seconds), changed with
-  `/gamerule DayNightDuration <seconds>` when cheats are enabled. Current save v25
+  `/gamerule DayNightDuration <seconds>` when cheats are enabled. Current save v26
   uses 16-bit block IDs; packed light remains derived byte-sized runtime data.
 
 ## Overworld structures (generation v18)
@@ -377,8 +377,7 @@ stay consumed across unload and reload. Commands also accept `minecraftc:` names
 
 Complete Java 1.21.11 GameRule registry (59 rules plus DayNightDuration), typed
 query/set, old/new names, Tab completion and `/help gamerule [<rule>]`. Rules
-are world-wide and persisted in save v22 (introduced in v15); legacy metadata remains
-inspectable, but opening worlds requires storage v22/v23/v24/v25 and generation v23. Missing/partial mechanics are explicit in feedback.
+are world-wide and persisted in save v22 (introduced in v15); opening worlds requires storage v26 and generation v23. Missing/partial mechanics are explicit in feedback.
 See [game-rules.md](game-rules.md) for the full table and limits.
 
 ### Plugin loader
@@ -433,7 +432,7 @@ floor and ceiling placement and do not block movement. Stone pulses last
 
 Buttons feed the directional redstone network, including conductive support
 blocks, wires, logic components and pistons. Multiple inputs combine without
-premature releases. Save v25 retains remaining button ticks (introduced in v18)
+premature releases. Save v26 retains remaining button ticks (introduced in v18)
 and circuit delays; unloaded chunks pause and resume simulation.
 Simultaneous pulse releases have a 256-transition tick budget; excess due
 releases remain queued for following ticks.
@@ -455,7 +454,7 @@ with every plugin disabled. See [Nether gameplay and persistence](nether.md).
 ## Experience (save v23)
 
 Java-style levels, a green HUD bar, durable physical orbs, mining/mob/smelting/fishing/trading rewards,
-keep-inventory death semantics and host-owned LAN pickup. Storage v22 and v5 guest profiles default to zero experience. Playing a world also
+keep-inventory death semantics and host-owned LAN pickup. V5 guest profiles default to zero experience. Playing a world also
 requires current generation v23; storage readability alone does not permit legacy generation. See [rules, commands and limits](experience.md).
 
 Equipment progression: [enchanting, anvils, grindstones and Mending](enchanting.md).

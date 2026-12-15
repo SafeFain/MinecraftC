@@ -72,3 +72,35 @@ inline bool isBiomeRock(BlockId block) {
         (block >= BlockId::ANDESITE && block <= BlockId::MARBLE) ||
         (block >= BlockId::WET_LIMESTONE && block <= BlockId::SULFUR_ROCK);
 }
+
+class World;
+namespace Redstone { struct Event; }
+struct NeighborChange {
+    glm::ivec3 source,target;
+    BlockId previous,current;
+    int direction; // -1 is the changed cell itself.
+};
+// Shared by placement and the authoritative update callbacks.
+struct BlockBehaviorRegistry {
+    static void onPlaced(World&,glm::ivec3,BlockId);
+    static void onRemoved(World&,glm::ivec3,BlockId);
+    static void onNeighborChanged(World&,const NeighborChange&);
+    static void onScheduledTick(World&,const Redstone::Event&);
+    static void onRandomTick(World&,glm::ivec3,BlockId,uint32_t,size_t&);
+    static bool trunk(BlockId id) {
+        return id==BlockId::WOOD || id==BlockId::BIRCH_WOOD || id==BlockId::JUNGLE_WOOD ||
+               id==BlockId::ACACIA_WOOD || id==BlockId::SPRUCE_WOOD || id==BlockId::SKYROOT_WOOD;
+    }
+    static bool canSurvive(BlockId id,BlockId soil) {
+        if(id>=BlockId::WHEAT_0 && id<=BlockId::WHEAT_7)return isFarmland(soil);
+        if(id==BlockId::SUNFLOWER_TOP)return soil==BlockId::SUNFLOWER_BOTTOM;
+        if(isSapling(id)||id==BlockId::SUNFLOWER_BOTTOM)
+            return soil==BlockId::DIRT || soil==BlockId::PODZOL || soil==BlockId::GRASS;
+        if(id==BlockId::REEDS)return soil==id || (blockSemanticTags(soil)&(MC_TAG_FERTILE|MC_TAG_SAND)) || soil==BlockId::CLAY;
+        if(id==BlockId::CACTUS_BLOCK)return soil==id || (blockSemanticTags(soil)&MC_TAG_SAND);
+        if(id==BlockId::FLOWER || id==BlockId::TALL_GRASS || (id>=BlockId::DANDELION && id<=BlockId::OXEYE_DAISY))
+            return (blockSemanticTags(soil)&MC_TAG_FERTILE)!=0;
+        if(isBiomePlant(id))return supportsBiomePlant(id,soil);
+        return true;
+    }
+};

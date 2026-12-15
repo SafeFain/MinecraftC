@@ -93,6 +93,10 @@ constexpr size_t LOADING_MESH_UPLOAD_BYTES_PER_FRAME = 16u * 1024u * 1024u;
 // Fluid updates are deliberately bounded independently from terrain and mesh
 // work.  A large player-triggered waterfall may take several ticks to settle,
 // but it must never monopolize a simulation frame or a catch-up loop.
+constexpr size_t NEIGHBOR_BUDGET = 4096;
+constexpr size_t BLOCK_TICK_BUDGET = 1024;
+constexpr size_t LEAF_BUDGET = 2048;
+constexpr size_t GRAVITY_BUDGET = 128;
 constexpr size_t FLUID_UPDATES_PER_TICK = 256;
 constexpr size_t FLUID_UPDATES_PER_FRAME = 512;
 // Count limits remain the deterministic backstop; this small shared slice

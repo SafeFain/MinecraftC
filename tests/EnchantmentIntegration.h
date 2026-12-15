@@ -1,6 +1,6 @@
 #pragma once
 #include "game/EnchantingRules.h"
-#include "game/FallingAnvilState.h"
+#include "game/FallingBlockState.h"
 #include "game/EnchantmentHitContext.h"
 
 namespace EnchantmentIntegration {
@@ -56,13 +56,37 @@ inline int run(const std::filesystem::path& assets) {
     }
     {
         Scene scene(assets,PresentationMode::Unset);
+        auto& w=scene.world;
+        const auto tick=[&](){w.tickInteractiveBlocks([](const glm::ivec3&){return false;});scene.step(.05f);};
+        w.setBlock(3,5,0,BlockId::SAND);
+        w.setBlock(3,5,0,BlockId::STONE);
+        tick();tick();
+        require(w.getBlock(3,5,0)==BlockId::STONE && scene.mobs.entities().empty(),"stale gravity event");
+        w.setBlock(3,5,0,BlockId::AIR);
+        const BlockId falling[]={BlockId::SAND,BlockId::GRAVEL,BlockId::RED_SAND,BlockId::BLACK_SAND};
+        for(int y=0;y<32;++y)w.setBlock(3,y+7,0,falling[y%4]);
+        for(int i=0;i<180;++i)tick();
+        for(int y=0;y<32;++y)require(w.getBlock(3,y+1,0)==falling[y%4],"falling column preserved");
+        require(scene.mobs.entities().empty(),"falling column duplicated drops");
+        w.setBlock(-1,1,0,BlockId::DIRT);
+        for(int y=2;y<310;++y)w.setBlock(-1,y,0,BlockId::REEDS);
+        w.setBlock(-1,1,0,BlockId::AIR);
+        require(w.getBlock(-1,309,0)==BlockId::AIR,"iterative plant chain");
+        w.takeSupportDrops();
+        w.setBlock(1,1,1,BlockId::DIRT);
+        w.placePlayerBlock({1,2,1},BlockId::SUNFLOWER_BOTTOM);
+        w.setBlock(1,1,1,BlockId::AIR);
+        require(w.getBlock(1,3,1)==BlockId::AIR && w.takeSupportDrops().size()==1,"sunflower drops once");
+    }
+    {
+        Scene scene(assets,PresentationMode::Unset);
         scene.world.setBlock(3,6,0,BlockId::ANVIL);
         scene.player.setPosition({3.5,1,.5});
         for(int i=0;i<2;++i)scene.world.tickInteractiveBlocks([](const glm::ivec3&){return false;});
         scene.mobs.update(scene.player,.05f,false,false,false,false);
         require(scene.world.getBlock(3,6,0)==BlockId::AIR&&!scene.mobs.entities().empty(),"Unsupported anvil becomes an authority-owned falling entity");
         auto snapshot=scene.mobs.saveEntities();scene.mobs.clear();scene.mobs.loadEntities(snapshot);
-        require(FallingAnvilState::decode(scene.mobs.entities()[0].pluginState).has_value(),"Falling state survives entity reload");
+        require(FallingBlockState::decode(scene.mobs.entities()[0].pluginState).has_value(),"Falling state survives entity reload");
         for(int i=0;i<100;++i)scene.mobs.update(scene.player,.025f,false,false,false,false);
         require(isAnvil(scene.world.getBlock(3,1,0)),"Falling anvil lands as a block");
         require(scene.player.survivalStats().health()<20,"Falling anvil damages an overlapping player");

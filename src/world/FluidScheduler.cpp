@@ -90,68 +90,9 @@ uint64_t FluidScheduler::hash(uint64_t value) {
     return value ^ (value >> 31);
 }
 
-bool FluidScheduler::earlier(const ScheduledFluidTick& a,
-                             const ScheduledFluidTick& b) {
-    if (a.due != b.due) return a.due < b.due;
-    return a.order < b.order;
-}
-
-void FluidScheduler::swapHeapNodes(size_t first, size_t second) {
-    std::swap(m_fluidTicks[first], m_fluidTicks[second]);
-    m_scheduledFluidIndices[FluidTickKey{
-        m_fluidTicks[first].position, m_fluidTicks[first].lava}] = first;
-    m_scheduledFluidIndices[FluidTickKey{
-        m_fluidTicks[second].position, m_fluidTicks[second].lava}] = second;
-}
-
-void FluidScheduler::siftUp(size_t index) {
-    while (index > 0) {
-        const size_t parent = (index - 1) / 2;
-        if (!earlier(m_fluidTicks[index], m_fluidTicks[parent])) break;
-        swapHeapNodes(index, parent);
-        index = parent;
-    }
-}
-
-void FluidScheduler::siftDown(size_t index) {
-    for (;;) {
-        const size_t left = index * 2 + 1;
-        if (left >= m_fluidTicks.size()) return;
-        size_t best = left;
-        const size_t right = left + 1;
-        if (right < m_fluidTicks.size() &&
-            earlier(m_fluidTicks[right], m_fluidTicks[left])) best = right;
-        if (!earlier(m_fluidTicks[best], m_fluidTicks[index])) return;
-        swapHeapNodes(index, best);
-        index = best;
-    }
-}
-
-void FluidScheduler::removeHeapAt(size_t index) {
-    const FluidTickKey removed{
-        m_fluidTicks[index].position, m_fluidTicks[index].lava};
-    const size_t last = m_fluidTicks.size() - 1;
-    if (index != last) swapHeapNodes(index, last);
-    m_fluidTicks.pop_back();
-    m_scheduledFluidIndices.erase(removed);
-    if (index < m_fluidTicks.size()) {
-        if (index > 0 && earlier(m_fluidTicks[index],
-                                 m_fluidTicks[(index - 1) / 2]))
-            siftUp(index);
-        else
-            siftDown(index);
-    }
-}
-
-FluidScheduler::ScheduledFluidTick FluidScheduler::removeHeapRoot() {
-    ScheduledFluidTick result = m_fluidTicks.front();
-    removeHeapAt(0);
-    return result;
-}
-
-void FluidScheduler::cancelAt(const glm::ivec3& position, bool lava) {
-    const auto it = m_scheduledFluidIndices.find({position, lava});
-    if (it != m_scheduledFluidIndices.end()) removeHeapAt(it->second);
+void FluidScheduler::cancelAt(const glm::ivec3& position,bool lava) {
+    m_world.m_redstone.scheduler.cancelKind(Redstone::position(position),
+        lava?Redstone::EventKind::Lava:Redstone::EventKind::Water);
 }
 
 void FluidScheduler::scheduleAt(const glm::ivec3& position,
@@ -171,31 +112,14 @@ void FluidScheduler::scheduleAt(const glm::ivec3& position,
         return;
     }
 
-    const FluidTickKey key{position, state->lava};
     // A block can switch fluid type before its old tick reaches the root.
     // Remove that opposite-type key now instead of leaving a stale heap node.
     cancelAt(position, !state->lava);
     const uint64_t delay = std::max<uint64_t>(
         minimumDelay, fluidTickDelay(state->lava,m_world.dimension()==DimensionId::Nether));
     const uint64_t due = m_currentWorldTick + delay;
-    const auto existing = m_scheduledFluidIndices.find(key);
-    if (existing != m_scheduledFluidIndices.end()) {
-        ScheduledFluidTick& entry = m_fluidTicks[existing->second];
-        if (!forceReschedule && entry.due <= due) return;
-        entry.due = due;
-        entry.order = m_nextInsertionOrder++;
-        if (existing->second > 0 && earlier(
-                entry, m_fluidTicks[(existing->second - 1) / 2]))
-            siftUp(existing->second);
-        else
-            siftDown(existing->second);
-        return;
-    }
-    const uint64_t order = m_nextInsertionOrder++;
-    m_fluidTicks.push_back({due, order, position, state->lava});
-    const size_t index = m_fluidTicks.size() - 1;
-    m_scheduledFluidIndices[key] = index;
-    siftUp(index);
+    m_world.m_redstone.scheduler.scheduleAt(Redstone::position(position),
+        state->lava?Redstone::EventKind::Lava:Redstone::EventKind::Water,due,0,forceReschedule);
 }
 
 void FluidScheduler::rescheduleAt(const glm::ivec3& position, uint64_t delay) {
@@ -210,10 +134,8 @@ void FluidScheduler::scheduleAround(const glm::ivec3& position,
 }
 
 void FluidScheduler::clear() {
-    m_fluidTicks.clear();
-    m_scheduledFluidIndices.clear();
     m_currentWorldTick = 0;
-    m_nextInsertionOrder = 0;
+
 }
 
 void FluidScheduler::tryMixingAt(const glm::ivec3& lavaPosition) {
@@ -516,19 +438,21 @@ FluidTickStats FluidScheduler::tick(uint64_t tick,
     m_currentWorldTick = tick;
     FluidTickStats stats;
     m_world.beginFluidBatch(tick);
-    while (!m_fluidTicks.empty() && m_fluidTicks.front().due <= tick &&
+    auto& queue=m_world.m_redstone.scheduler;
+    while (queue.due(Redstone::EventKind::Water,tick) &&
            stats.examined < budget.maximumUpdates) {
         if (std::chrono::steady_clock::now() >= budget.deadline) {
             stats.deadlineReached = true;
             break;
         }
-        const ScheduledFluidTick scheduled = removeHeapRoot();
+        const auto event=queue.pop(Redstone::EventKind::Water);
+        const auto cell=Redstone::vector(event.position);
         ++stats.examined;
-        if (!m_world.generatedAt(scheduled.position.x, scheduled.position.z)) continue;
+        if (!m_world.generatedAt(cell.x, cell.z)) continue;
         const auto state = decodeFluidState(m_world.getBlock(
-            scheduled.position.x, scheduled.position.y, scheduled.position.z));
-        if (!state.has_value() || state->lava != scheduled.lava) continue;
-        updateCell(scheduled.position, tick);
+            cell.x, cell.y, cell.z));
+        if (!state.has_value() || state->lava != (event.kind==Redstone::EventKind::Lava)) continue;
+        updateCell(cell, tick);
         ++stats.updated;
     }
     const auto& mutations = m_world.endFluidBatch();
@@ -550,8 +474,8 @@ FluidTickStats FluidScheduler::tick(uint64_t tick,
     for (const glm::ivec3& position : m_affectedPositions)
         scheduleAt(position, 1);
     randomTickLava(tick);
-    stats.deferred = (!m_fluidTicks.empty() &&
-                      m_fluidTicks.front().due <= tick) ? 1u : 0u;
-    stats.queueSize = m_fluidTicks.size();
+    stats.deferred=queue.due(Redstone::EventKind::Water,tick);
+    stats.queueSize=queue.fluids;
+    queue.stats.deferred+=stats.deferred;
     return stats;
 }

@@ -1,7 +1,7 @@
 # Redstone circuits
 
-Redstone runs on the authoritative World at20 game ticks per second. A redstone
-tick is two game ticks. Each dimension owns its scheduler and never powers another
+Redstone runs on the authoritative World at 20 game ticks per second. A redstone
+tick is two game ticks. Each dimension shares one [scheduled event queue](block-updates.md) among its block behaviors and never powers another
 dimension. Replicas send interactions and receive committed terrain/motion state.
 
 ## Building circuits
@@ -49,8 +49,7 @@ destination and border meshes are refreshed together before the next draw.
 
 An atomic per-piston journal owns blocks in flight and their progress. It is
 written before voxel changes; every affected chunk load overlays the same record.
-Completed records are removed only after all affected chunk files are saved. The
-older aggregate journal remains readable. Saves finish an incomplete logical
+Completed records are removed only after all affected chunk files are saved.  Saves finish an incomplete logical
 circuit tick before flushing its block states/timers. A loaded motion resumes
 only when its required chunks are available; loading never generates a neighbor
 solely to run a circuit.
@@ -70,7 +69,7 @@ redstone signal. Underground slime chunks provide the three slime sizes and
 slimeballs; Peaceful suppresses spawning/splitting. Sticky pistons and all circuit
 components have survival recipes; redstone blocks can be packed/unpacked.
 
-IDs are appended. World format25 and LAN10 carry circuit state; generation23 is
+IDs are appended. World format 26 and LAN 12 carry circuit state; generation23 is
 required for play. Profile7, plugin ABI1, Heaven9 and Nether terrain1 are unchanged.
 Older generation worlds remain inspectable and incompatible; refusal does not
 write or migrate their files.

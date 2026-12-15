@@ -257,7 +257,7 @@ void HeldItemRenderer::renderDropped(const ItemStack& item, const glm::mat4& vp,
     if(drawPluginModel(item,vp,glm::translate(glm::mat4(1),position+glm::vec3(0,.08f+std::sin(ageSeconds*2)*.025f,0))*glm::rotate(glm::mat4(1),ageSeconds,glm::vec3(0,1,0))*glm::scale(glm::mat4(1),glm::vec3(.35f)),false,true,glm::vec4(1),{light.sky,light.block}))return;
     if (!cached.handle) return;
     const float phase=static_cast<float>(phaseSeed%628u)*.01f;
-    const glm::mat4 pose = falling != BlockId::AIR ? glm::translate(glm::mat4(1),position+glm::vec3(0,.5f,0))*glm::rotate(glm::mat4(1),falling >= BlockId::ANVIL_EAST ? 1.5707963f : 0.f,glm::vec3(0,1,0))*glm::scale(glm::mat4(1),glm::vec3(1.f/.3f))*cached.droppedTransform : glm::translate(glm::mat4(1),position+
+    const glm::mat4 pose = falling != BlockId::AIR ? glm::translate(glm::mat4(1),position+glm::vec3(0,.5f,0))*glm::rotate(glm::mat4(1),isAnvil(falling) && falling >= BlockId::ANVIL_EAST ? 1.5707963f : 0.f,glm::vec3(0,1,0))*glm::scale(glm::mat4(1),glm::vec3(1.f/.3f))*cached.droppedTransform : glm::translate(glm::mat4(1),position+
         glm::vec3(0,.25f+.035f*std::sin(ageSeconds*2.5f+phase),0))*
         glm::rotate(glm::mat4(1),ageSeconds*1.5f+phase,glm::vec3(0,1,0))*cached.droppedTransform;
     DrawCommand command;command.mesh=cached.handle;

@@ -22,6 +22,7 @@ void WorldSimulation::tickSurvival(const std::vector<glm::dvec3>& playerPosition
                                    uint64_t tick, bool raining) {
     m_playerPositions = playerPositions;
     if (m_playerPositions.empty()) return;
+    size_t leafBudget=Config::LEAF_BUDGET;
     const int64_t speed = m_world.gameRules().integer(GameRuleId::RandomTickSpeed);
     if (speed == 0) return;
     // Generated farms must enter the same random-tick path as planted crops.
@@ -65,7 +66,9 @@ void WorldSimulation::tickSurvival(const std::vector<glm::dvec3>& playerPosition
         });
     constexpr uint32_t maxDraws = Config::RANDOM_TICK_DRAWS_PER_TICK;
     const uint32_t draws = static_cast<uint32_t>(std::min<int64_t>(speed, maxDraws));
-    uint32_t remaining = maxDraws;
+    // Leave a bounded share for unedited canopy cells even with extreme speeds.
+    uint32_t remaining = active.empty()?maxDraws:maxDraws*3/4;
+    const uint32_t reserved=maxDraws-remaining;
     const size_t start = sections.empty() ? 0 : static_cast<size_t>(tick % sections.size());
     std::vector<decltype(sections)::iterator> order;
     for (auto it = sections.begin(); it != sections.end(); ++it) {
@@ -76,7 +79,7 @@ void WorldSimulation::tickSurvival(const std::vector<glm::dvec3>& playerPosition
         auto& section = *order[(start + offset) % order.size()];
         const auto [cx, cz, sy] = section.first;
         const uint64_t domain = WorldGenContext::hashPosition(Config::WORLD_SEED ^ 0x72616e646f6dULL, cx, sy, cz);
-        const uint32_t count = std::min(draws, remaining);
+        const auto count=std::min(draws,remaining);
         remaining -= count;
         for (uint32_t draw = 0; draw < count; ++draw) {
             const uint64_t random = WorldGenContext::hashPosition(domain, static_cast<int>(tick & 0x7fffffff),
@@ -117,6 +120,30 @@ void WorldSimulation::tickSurvival(const std::vector<glm::dvec3>& playerPosition
                            std::max(m_world.getSkyLight(p.x,p.y+1,p.z),m_world.getBlockLight(p.x,p.y+1,p.z)) >= 9) {
                     growSapling(p, block);
                 }
+            }
+        }
+    }
+    // Canopy cells need no override entry. Read only sampled positions from
+    // active chunks and rotate the starting chunk under a saturated budget.
+    remaining+=reserved;
+    for(size_t n=0;n<active.size() && remaining && leafBudget;++n) {
+        const auto* chunk=active[(tick+n)%active.size()];
+        if(!chunk->generated.load())continue;
+        if(std::none_of(playerPositions.begin(),playerPositions.end(),[&](const auto& p) {
+            const auto dx=chunk->cx*16+8-p.x,dz=chunk->cz*16+8-p.z;
+            return dx*dx+dz*dz<=Config::RANDOM_TICK_RADIUS*Config::RANDOM_TICK_RADIUS;
+        }))continue;
+        const int top=(chunk->getGlobalMaxY()-Config::WORLD_MIN_Y)/16;
+        for(int sy=top;sy>=0 && remaining && leafBudget;--sy) {
+            const auto domain=WorldGenContext::hashPosition(Config::WORLD_SEED^0x6c656166ULL,chunk->cx,sy,chunk->cz);
+            const auto count=std::min(remaining,draws);
+            remaining-=count;
+            for(uint32_t draw=0;draw<count && leafBudget;++draw) {
+                const auto random=WorldGenContext::hashPosition(domain,int(tick&0x7fffffff),int(tick>>32),int(draw));
+                const int x=int(random&15),z=int((random>>4)&15),y=Config::WORLD_MIN_Y+sy*16+int((random>>8)&15);
+                const auto leaf=chunk->getBlock(x,y,z);
+                if(isLeafBlock(leaf))BlockBehaviorRegistry::onRandomTick(m_world,
+                    {chunk->worldX()+x,y,chunk->worldZ()+z},leaf,uint32_t(random>>12),leafBudget);
             }
         }
     }

@@ -66,7 +66,7 @@ std::vector<WorldSummary> WorldCatalog::list() const {
             summary.backupDirectory=pathToUtf8(std::filesystem::absolute(m_savesDirectory/".plugin-recovery"));
             worlds.push_back(std::move(summary));
         } catch (const std::runtime_error& error) {
-            if(std::string(error.what())=="Save was made by a newer version") {
+            if(std::string(error.what())=="Unsupported save version" || std::string(error.what())=="Save was made by a newer version") {
                 WorldSummary summary;summary.id=id;summary.displayName=id;
                 summary.incompatibilityReason=error.what();summary.pluginCompatibility.blocker=error.what();
                 worlds.push_back(std::move(summary));

@@ -512,7 +512,7 @@ void World::applyBlockTransaction(const std::map<Position,BlockId>& edits) {
         FlagScope paired(m_pairMutation);
         for(const auto& change:pending)finishBlockChange(change.position,change.previous,change.current,change.record,change.revision);
     }
-    for(const auto& change:pending)validateInteractiveNeighbors(change.position);
+    for(const auto& change:pending)validateInteractiveNeighbors(change.position,change.previous,change.current);
     std::set<std::pair<int,int>> chunks;
     for(const auto& edit:edits) {
         const int cx=worldToChunkX(edit.first.x),cz=worldToChunkZ(edit.first.z);
@@ -586,6 +586,7 @@ bool World::startPiston(Position p,bool extending) {
         }
     }
     if(!Redstone::validMotion(motion))return false;
+    for(auto& move:motion.moves)move.persistentLeaf=m_persistence.persistentLeaf(Redstone::vector(move.from));
     m_redstone.motions.push_back(motion);
     for(const auto& edit:motion.edits())m_redstone.reservations.emplace(edit.first,motion.id);
     // Write ahead of the first voxel change. A partially flushed cross-chunk
@@ -621,6 +622,8 @@ bool World::tickPistons(size_t& work) {
         }
         if(motion.age==2) {
             const auto edits=motion.edits();applyBlockTransaction(edits);
+            for(const auto& move:motion.moves)
+                if(move.persistentLeaf)m_persistence.protectLeaf(Redstone::vector(move.to));
             if(m_saveStore) {
                 std::set<std::pair<int,int>> chunks;
                 for(const auto& edit:edits)chunks.emplace(worldToChunkX(edit.first.x),worldToChunkZ(edit.first.z));

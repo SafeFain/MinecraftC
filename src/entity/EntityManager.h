@@ -338,7 +338,7 @@ private:
                        std::optional<glm::dvec3> source = std::nullopt,
                        uint64_t sourceId = 0);
     void updateArrow(Entity& entity, float dt);
-    void updateFallingAnvil(Entity&,float);
+    void updateFallingBlock(Entity&,float);
     void explode(const glm::dvec3& center, float power,
                  uint32_t eventSeed, bool mobExplosion = false,
                  std::optional<uint64_t> playerOwner = {}, bool experienceCredit = false);

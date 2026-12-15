@@ -69,33 +69,6 @@ private:
         }
     };
 
-    struct FluidTickKey {
-        glm::ivec3 position{0};
-        bool lava = false;
-        bool operator==(const FluidTickKey& other) const {
-            return lava == other.lava && position == other.position;
-        }
-    };
-    struct FluidTickKeyHash {
-        size_t operator()(const FluidTickKey& key) const {
-            size_t h = BlockPosHash{}(key.position);
-            h ^= std::hash<bool>{}(key.lava) + 0x9e3779b9u + (h << 6) + (h >> 2);
-            return h;
-        }
-    };
-    struct ScheduledFluidTick {
-        uint64_t due = 0;
-        uint64_t order = 0;
-        glm::ivec3 position{0};
-        bool lava = false;
-    };
-    static bool earlier(const ScheduledFluidTick& a,
-                        const ScheduledFluidTick& b);
-    void swapHeapNodes(size_t first, size_t second);
-    void siftUp(size_t index);
-    void siftDown(size_t index);
-    ScheduledFluidTick removeHeapRoot();
-    void removeHeapAt(size_t index);
     void cancelAt(const glm::ivec3& position, bool lava);
 
     void scheduleAt(const glm::ivec3& position, uint64_t minimumDelay,
@@ -110,11 +83,8 @@ private:
     static uint64_t hash(uint64_t value);
 
     World& m_world;
-    std::vector<ScheduledFluidTick> m_fluidTicks;
-    std::unordered_map<FluidTickKey, size_t, FluidTickKeyHash>
-        m_scheduledFluidIndices;
     std::unordered_set<glm::ivec3, BlockPosHash> m_affectedSet;
     std::vector<glm::ivec3> m_affectedPositions;
     uint64_t m_currentWorldTick = 0;
-    uint64_t m_nextInsertionOrder = 0;
+
 };

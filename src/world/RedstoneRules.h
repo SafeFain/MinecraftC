@@ -109,7 +109,7 @@ inline Signal output(State s, Face face, Face attachment = Face::Down) {
 }
 enum class PushReaction : uint8_t { Move, Destroy, Block };
 struct PushCell { uint16_t block = 0; PushReaction reaction = PushReaction::Block; };
-struct Move { Position from, to; uint16_t block = 0; };
+struct Move { Position from, to; uint16_t block = 0; bool persistentLeaf=false; };
 struct PushPlan { std::vector<Move> moves; std::optional<Position> destroy; };
 // Query returns unknown for unavailable chunks or out-of-dimension coordinates.
 // Planning has no side effects; callers must revalidate before atomic commit.

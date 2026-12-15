@@ -48,11 +48,12 @@ public:
         int chunkX, int chunkZ, uint32_t generationVersion,uint64_t generationFingerprint=0) const;
     void savePistonMotion(const Redstone::PistonMotion&) const;
     void erasePistonMotion(uint64_t id) const;
-    void savePistonMotions(const std::vector<Redstone::PistonMotion>& motions) const;
     std::vector<Redstone::PistonMotion> loadPistonMotions() const;
     void saveBlockEntities(int chunkX, int chunkZ,
-                           const std::vector<PersistedBlockEntity>& entities) const;
-    std::vector<PersistedBlockEntity> loadBlockEntities(int chunkX, int chunkZ) const;
+                           const std::vector<PersistedBlockEntity>& entities,
+                           const std::vector<SavedBlockTick>& ticks={}) const;
+    std::vector<PersistedBlockEntity> loadBlockEntities(int chunkX, int chunkZ,
+        std::vector<SavedBlockTick>* ticks=nullptr) const;
     void saveChunkEntities(int chunkX, int chunkZ,
                            const std::vector<WorldMetadata::PersistedEntity>& entities) const;
     std::vector<WorldMetadata::PersistedEntity> loadChunkEntities(int chunkX, int chunkZ) const;

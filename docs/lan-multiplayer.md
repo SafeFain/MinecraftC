@@ -28,8 +28,8 @@ The local user-data `lan-identity` file supplies a persistent identity/credentia
 The host keeps guest profiles under each world's `players` directory. Rejoining
 restores that guest's inventory, experience, health, bed spawn and dimension positions.
 Protocol/game/generation incompatibilities and mismatching gameplay plugins reject
-admission. Matching gameplay plugins are supported; visual plugins may differ. The host reads save v22/v23 and writes v23 with generation
-v21, native Nether v1 and Heaven v9; LAN v8 carries experience state/orbs as well as dimension keys, action cooldowns/time policies and scoped particles.
+admission. Matching gameplay plugins are supported; visual plugins may differ. The host requires save v26 with generation
+v23, native Nether v1 and Heaven v9; LAN v8 carries experience state/orbs as well as dimension keys, action cooldowns/time policies and scoped particles.
 Guest sidecars write profile v6 with experience, palettes and keyed dimension state; v5 reads start at zero experience and preserve credentials. Older profiles are refused without writes.
 
 ## Implemented foundation
@@ -56,7 +56,7 @@ Guest sidecars write profile v6 with experience, palettes and keyed dimension st
   cursor/crafting contents, independent dimension positions, beds, anchors, effects,
   game mode, survival values and inventory. It
   does not alter block IDs or generation output; profile storage is independent of
-  save v22/v23. Admission validation
+  save v26. Admission validation
   only reads existing profiles; callers save a new profile after actual admission.
 - `InventoryTransaction` applies logical slot commands to authoritative storage,
   cursor, crafting and optional container data. Sequence/revision checks reject

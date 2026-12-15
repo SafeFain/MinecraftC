@@ -35,7 +35,7 @@ public:
     virtual void retireChunkUnlocked(Chunk& chunk, bool keepWarm) = 0;
     virtual void installLoadedChunkDataUnlocked(
         int cx, int cz, const std::vector<BlockOverride>& overrides,
-        const std::vector<PersistedBlockEntity>& entities) = 0;
+        const std::vector<PersistedBlockEntity>& entities,const std::vector<SavedBlockTick>& ticks) = 0;
     virtual void forEachOverrideInChunkUnlocked(
         int cx, int cz,
         const std::function<void(uint32_t, BlockId)>& visitor) const = 0;
@@ -261,6 +261,7 @@ private:
         std::vector<uint16_t> blocks;
         std::vector<BlockOverride> overrides;
         std::vector<PersistedBlockEntity> blockEntities;
+        std::vector<SavedBlockTick> ticks;
         std::vector<EntityRecord> entities;
         uint32_t entityPopulationVersion = 0;
         std::vector<RegionGenerationData::PendingBlock> pluginStructures;

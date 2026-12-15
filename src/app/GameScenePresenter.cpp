@@ -1,7 +1,7 @@
 #include "renderer/NetherEnvironment.h"
 #include "plugins/Runtime.h"
 #include "app/GameScenePresenter.h"
-#include "game/FallingAnvilState.h"
+#include "game/FallingBlockState.h"
 #include "plugins/EnvironmentPresentation.h"
 
 #include "Config.h"
@@ -204,9 +204,10 @@ void GameScenePresenter::render(
                               session.entityState(), session.worldState());
         for (const auto& entity : session.entityState().entities()) {
             if (entity.type!=EntityType::Item) continue;
+            const auto falling=FallingBlockState::decode(entity.pluginState);
             heldItemRenderer.renderDropped(entity.item,vp,
                 glm::vec3(entity.position-renderOrigin),entity.ageSeconds,entity.behaviorSeed,
-                session.worldState().sampleLight(entity.position+glm::dvec3(0,.25,0)), FallingAnvilState::decode(entity.pluginState) ? FallingAnvilState::decode(entity.pluginState)->block : BlockId::AIR);
+                session.worldState().sampleLight(entity.position+glm::dvec3(0,.25,0)), falling ? falling->block : BlockId::AIR);
         }
         std::set<uint64_t> moving;
         for(const auto& motion:session.worldState().pistonMotions()) {

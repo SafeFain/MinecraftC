@@ -156,8 +156,8 @@ void WorldPersistence::recordOverride(int cx, int cz, uint32_t localIndex,
             const auto value=existing->second.find(localIndex);
             if(value!=existing->second.end() && value->second==id)return;
         }
+        m_persistentLeaves.erase({cx*16+int(localIndex%16),Config::WORLD_MIN_Y+int(localIndex/256),cz*16+int(localIndex/16%16)});
         m_blockOverrides[{cx, cz}][localIndex] = id;
-        registerButtonUnlocked(cx,cz,localIndex,id);
         m_dirtyOverrideChunks.insert({cx, cz});
         m_overridesApplied.insert({cx, cz});
         auto& entities = m_blockEntities[{cx, cz}];
@@ -165,15 +165,18 @@ void WorldPersistence::recordOverride(int cx, int cz, uint32_t localIndex,
         if(timer!=entities.end()&&timer->second.type==BlockEntityType::Resource){entities.erase(timer);m_dirtyBlockEntityChunks.insert({cx,cz});}
         ButtonState button;
         if (blockEntityTypeForBlock(id) || decodeButton(id, button)) {
+            if(decodeButton(id,button))m_dirtyBlockEntityChunks.insert({cx,cz});
             const auto expected=blockEntityTypeForBlock(id).value_or(BlockEntityType::Button);
             const auto old=entities.find(localIndex);
             if(old!=entities.end() && old->second.type!=expected)entities.erase(old);
             if (entities.count(localIndex) == 0) {
                 BlockEntity entity;
                 entity.type = blockEntityTypeForBlock(id).value_or(BlockEntityType::Button);
-                entity.buttonRemaining = button.pressed ? (buttonReleaseTicks(button)) : 0;
+                entity.buttonRemaining = button.pressed ? static_cast<uint16_t>(buttonReleaseTicks(button)) : 0;
                 entities.emplace(localIndex, entity);
                 m_dirtyBlockEntityChunks.insert({cx, cz});
+            } else if(expected==BlockEntityType::Button) {
+                entities.at(localIndex).buttonRemaining=button.pressed?static_cast<uint16_t>(buttonReleaseTicks(button)):0;
             }
         } else if (entities.erase(localIndex) != 0) {
             m_dirtyBlockEntityChunks.insert({cx, cz});
@@ -191,7 +194,7 @@ void WorldPersistence::installLoadedChunkDataUnlocked(
             !isValidBlockId(entry.block) ||
             isDerivedFluidState(entry.block)) continue;
         cached[entry.localIndex] = entry.block;
-        registerButtonUnlocked(cx,cz,entry.localIndex,entry.block);
+        if(entry.persistentLeaf)protectLeaf({cx*16+int(entry.localIndex%16),Config::WORLD_MIN_Y+int(entry.localIndex/256),cz*16+int(entry.localIndex/16%16)});
     }
     auto& target = m_blockEntities[key];
     for (const auto& entity : entities) target[entity.localIndex] = entity.value;
@@ -214,7 +217,7 @@ void WorldPersistence::applySavedOverridesUnlocked(int cx, int cz) {
         for (const auto& entry : m_saveStore->loadChunkOverrides(cx, cz)) {
             if (isDerivedFluidState(entry.block)) {++pruned;continue;}
             cached[entry.localIndex] = entry.block;
-            registerButtonUnlocked(cx,cz,entry.localIndex,entry.block);
+            if(entry.persistentLeaf)protectLeaf({cx*16+int(entry.localIndex%16),Config::WORLD_MIN_Y+int(entry.localIndex/256),cz*16+int(entry.localIndex/16%16)});
         }
     }
     if(pruned>0){m_dirtyOverrideChunks.insert(key);LOG_INFO(
@@ -237,7 +240,8 @@ void WorldPersistence::saveOverrides(int cx, int cz) {
     std::vector<BlockOverride> serialized;
     serialized.reserve(it->second.size());
     for (const auto& [localIndex, block] : it->second) {
-        serialized.push_back({localIndex, block});
+        serialized.push_back({localIndex, block,persistentLeaf({cx*16+int(localIndex%16),
+            Config::WORLD_MIN_Y+int(localIndex/256),cz*16+int(localIndex/16%16)})});
     }
     std::sort(serialized.begin(), serialized.end(),
               [](const BlockOverride& a, const BlockOverride& b) {
@@ -262,7 +266,9 @@ void WorldPersistence::saveBlockEntities(int cx, int cz) {
             return a.localIndex < b.localIndex;
         });
     }
-    m_saveStore->saveBlockEntities(cx, cz, persisted);
+    std::vector<SavedBlockTick> ticks;
+    if(snapshotTimers)snapshotTimers(cx,cz,persisted,ticks);
+    m_saveStore->saveBlockEntities(cx, cz, persisted,ticks);
     m_dirtyBlockEntityChunks.erase({cx, cz});
     m_pendingBlockEntitySaves.erase({cx, cz});
 }
@@ -272,15 +278,9 @@ void WorldPersistence::loadBlockEntities(int cx, int cz) {
     if (m_blockEntitiesApplied.count(key)) return;
     if (m_saveStore && m_prefetchedChunks.count(key) == 0) {
         auto& target = m_blockEntities[key];
-        for (const auto& persisted : m_saveStore->loadBlockEntities(cx, cz))
+        for (const auto& persisted : m_saveStore->loadBlockEntities(cx, cz,&pendingTicks[key]))
             target[persisted.localIndex] = persisted.value;
     }
-    if(const auto chunk=m_chunks.findUnlocked(cx,cz))
-        for(const auto& [index,entity]:m_blockEntities[key]) {
-            if(entity.type==BlockEntityType::Button)
-                registerButtonUnlocked(cx,cz,index,chunk->getBlock(index%16,
-                    Config::WORLD_MIN_Y+static_cast<int>(index/256),(index/16)%16));
-        }
     m_blockEntitiesApplied.insert(key);
 }
 
@@ -386,32 +386,6 @@ void WorldPersistence::tickBlockEntities() {
 }
 
 
-void WorldPersistence::registerButtonUnlocked(int cx,int cz,uint32_t index,BlockId id) {
-    ButtonState state;
-    if(decodeButton(id,state) && state.pressed)m_pressedButtons.emplace(cx,cz,index);
-    else m_pressedButtons.erase({cx,cz,index});
-}
-std::vector<glm::ivec3> WorldPersistence::tickButtons() {
-    std::vector<glm::ivec3> due;
-    m_chunks.withUnique([&](ChunkStore& store) {
-        for(const auto& [cx,cz,index]:m_pressedButtons) {
-            const Chunk* chunk=store.findUnlocked(cx,cz);
-            if(!chunk || !chunk->generated.load() || chunk->lifecycle==Chunk::LifecycleState::Warm)continue;
-            const auto found=m_blockEntities.find({cx,cz});
-            if(found==m_blockEntities.end())continue;
-            const auto entry=found->second.find(index);
-            if(entry==found->second.end() || entry->second.type!=BlockEntityType::Button)continue;
-            auto& entity=entry->second;
-            if(entity.buttonRemaining>0) {
-                --entity.buttonRemaining;m_dirtyBlockEntityChunks.insert({cx,cz});
-            }
-            if(entity.buttonRemaining==0 && due.size()<Config::BUTTON_TRANSITIONS_PER_TICK)
-                due.emplace_back(cx*16+static_cast<int>(index%16),Config::WORLD_MIN_Y+static_cast<int>(index/256),cz*16+static_cast<int>((index/16)%16));
-        }
-    });
-    return due;
-}
-
 std::optional<std::vector<BlockOverride>> WorldPersistence::copyKnownOverrides(int cx, int cz) const {
     std::optional<std::vector<BlockOverride>> result;
     m_chunks.withShared([&](const ChunkStore&) {
@@ -427,11 +401,6 @@ void WorldPersistence::scheduleResource(const glm::ivec3& p,BlockId id,uint32_t 
     const int cx=worldToChunkX(p.x),cz=worldToChunkZ(p.z);
     m_chunks.withUnique([&](ChunkStore&){BlockEntity e;e.type=BlockEntityType::Resource;e.resourceRemaining=ticks;e.resourceBlock=static_cast<uint16_t>(id);m_blockEntities[{cx,cz}][localIndexFor(p,cx,cz)]=e;m_dirtyBlockEntityChunks.insert({cx,cz});});
 }
-std::vector<std::pair<glm::ivec3,BlockId>> WorldPersistence::tickResources(){
-    std::vector<std::pair<glm::ivec3,BlockId>> due;
-    m_chunks.withUnique([&](ChunkStore& store){for(auto& pair:m_blockEntities){const auto& key=pair.first;const auto* chunk=store.findUnlocked(key.first,key.second);if(!chunk||!chunk->generated.load())continue;for(auto it=pair.second.begin();it!=pair.second.end();){auto& e=it->second;if(e.type!=BlockEntityType::Resource){++it;continue;}if(e.resourceRemaining)--e.resourceRemaining;m_dirtyBlockEntityChunks.insert(key);if(!e.resourceRemaining&&due.size()<64){const auto index=it->first;due.push_back({{key.first*16+int(index%16),Config::WORLD_MIN_Y+int(index/256),key.second*16+int((index/16)%16)},static_cast<BlockId>(e.resourceBlock)});it=pair.second.erase(it);}else ++it;}}});return due;
-}
-
 std::vector<glm::ivec3> WorldPersistence::loadedSpawners() const {
     std::vector<glm::ivec3> result;
     m_chunks.withShared([&](ChunkStore& store) {

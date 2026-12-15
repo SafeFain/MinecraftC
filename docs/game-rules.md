@@ -12,11 +12,9 @@ Queries through inverted old names return inverted values too.
 `doFireTick false/true` sets radius 0/128; `allowFireTicksAwayFromPlayer true/false`
 sets -1/128. These are compatibility conversions; the last write wins.
 
-Each world owns its rules, shared across its registered dimensions. Save v23
+Each world owns its rules, shared across its registered dimensions. Save v26
 retains the typed canonical-ID rule table introduced in v15 and the world day/night
-duration introduced in v14. Older save metadata is inspectable, but opening requires
-v22/v23 and the current generation version. V22 partitions upgrade on normal saving;
-v2–v21 worlds remain inspection-only. Unknown
+duration introduced in v14. Older storage versions cannot open. Unknown
 well-typed rule IDs round-trip in supported saves. Loading
 never changes the saved terrain generation version. Query/help/error/support messages
 remain visible with command feedback disabled. General feedback/status strings
@@ -148,7 +146,7 @@ Nether portal rules control the built-in Overworld/Nether network in singleplaye
 - **`projectiles_can_break_blocks`:** Allow projectile destruction of supported fragile blocks; such projectile interactions are absent.
 - **`pvp`:** Allow player-versus-player combat; multiplayer is absent.
 - **`raids`:** Enable raids; raids are absent. Legacy disableRaids is inverted.
-- **`random_tick_speed`:** Random draws per 16-cubed section each 20 Hz tick, default 3. Only edited farmland, wheat and saplings are modeled within 128 horizontal blocks. 0 stops these updates; fluids/furnaces continue. At most 16384 draws per tick; excess is capped with rotating section priority.
+- **`random_tick_speed`:** Random draws per 16-cubed section each 20 Hz tick, default 3. Within 128 horizontal blocks, draws update farmland, wheat, saplings, Nether wart, lit redstone ore and natural leaves. 0 stops these updates; fluids/furnaces continue. At most 16384 draws per tick; excess is capped with rotating section priority.
 - **`reduced_debug_info`:** Hide coordinates, chunk counts and GI statistics from the gameplay window title; FPS remains visible.
 - **`respawn_radius`:** Search up to 16 safe loaded columns in the horizontal square around world spawn; otherwise use world spawn. Valid beds override the radius.
 - **`send_command_feedback`:** Show successful command feedback. Queries/help/errors and support warnings remain visible; toggling this rule acknowledges once.

@@ -1,5 +1,6 @@
 #pragma once
 #include "world/RedstoneBlocks.h"
+#include "game/FallingBlockState.h"
 
 namespace RedstoneLanIntegration {
 inline int run() {
@@ -82,6 +83,17 @@ inline int run() {
         };
         return ready(first)&&ready(second);
     },true);
+    world.setBlock(4,20,4,BlockId::GRAVEL);
+    const auto falling=[](const GameSession& client) {
+        for(const auto& entity:client.entityState().entities()) {
+            const auto state=FallingBlockState::decode(entity.pluginState);
+            if(state && state->block==BlockId::GRAVEL)return true;
+        }
+        return false;
+    };
+    until([&]{return falling(first)&&falling(second);},true);
+    until([&]{return first.worldState().getBlock(4,1,4)==BlockId::GRAVEL &&
+        second.worldState().getBlock(4,1,4)==BlockId::GRAVEL && !falling(first) && !falling(second);},true);
     first.leaveWorld();second.leaveWorld();host.closeLanRoom();host.leaveWorld();
     std::cout<<"Redstone two-client atomic motion and reconnect passed\n";return 0;
 }

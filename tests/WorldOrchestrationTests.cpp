@@ -850,18 +850,24 @@ void testMeshPipeline() {
     // Pure fluid edits are merged for two game ticks, while an ordinary block
     // edit in the same chunk bypasses that window immediately.
     Chunk* fluidChunk = world.getActiveChunks().front();
-    world.setBlock(2, surface + 1, 2, BlockId::WATER);
+    // At surface + 1 the second water source replaces soil and uproots
+    // a plant above it. Keep this fixture free of non-fluid mutations.
+    const int fluidY = surface + 32;
+    const auto solidRevision = fluidChunk->nonFluidRevision();
+    world.setBlock(2, fluidY, 2, BlockId::WATER);
     world.tickFluids(1000, 1);
     world.enqueueMeshBuilds(4);
     const uint64_t firstFluidAttempt = fluidChunk->lastFluidMeshAttemptTick();
     drainWorkers(world, pool);
     world.processCompletedMeshes(&stub, 4);
-    world.setBlock(3, surface + 1, 2, BlockId::WATER);
+    world.setBlock(3, fluidY, 2, BlockId::WATER);
     world.tickFluids(1001, 0);
+    require(fluidChunk->nonFluidRevision()==solidRevision,
+            "pure fluid edits leave ordinary mesh revision unchanged");
     world.enqueueMeshBuilds(4);
     require(fluidChunk->lastFluidMeshAttemptTick() == firstFluidAttempt,
             "fluid-only mesh work is merged inside the 100 ms window");
-    world.setBlock(3, surface + 1, 2, BlockId::STONE);
+    world.setBlock(3, fluidY, 2, BlockId::STONE);
     world.enqueueMeshBuilds(4);
     require(fluidChunk->lastFluidMeshAttemptTick() == 1001,
             "ordinary block edits bypass the fluid mesh merge window");

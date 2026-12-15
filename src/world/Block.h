@@ -661,6 +661,10 @@ inline bool isAnvil(BlockId id) {
     return (id >= BlockId::ANVIL && id <= BlockId::DAMAGED_ANVIL) ||
            (id >= BlockId::ANVIL_EAST && id <= BlockId::DAMAGED_ANVIL_EAST);
 }
+inline bool isGravityBlock(BlockId id) {
+    return isAnvil(id) || id==BlockId::SAND || id==BlockId::RED_SAND ||
+        id==BlockId::BLACK_SAND || id==BlockId::GRAVEL;
+}
 inline unsigned anvilDamage(BlockId id) {
     return static_cast<uint16_t>(id) - static_cast<uint16_t>(id >= BlockId::ANVIL_EAST ? BlockId::ANVIL_EAST : BlockId::ANVIL);
 }

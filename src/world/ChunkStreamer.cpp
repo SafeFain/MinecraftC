@@ -390,6 +390,7 @@ void ChunkStreamer::enqueueCacheReads() {
             std::vector<uint16_t> blocks;
             std::vector<BlockOverride> overrides;
             std::vector<PersistedBlockEntity> blockEntities;
+            std::vector<SavedBlockTick> ticks;
             std::vector<WorldMetadata::PersistedEntity> entities;
             uint32_t entityPopulationVersion = 0;
             std::vector<RegionGenerationData::PendingBlock> structures;
@@ -405,6 +406,7 @@ void ChunkStreamer::enqueueCacheReads() {
                 }
                 overrides = std::move(bundle.overrides);
                 blockEntities = std::move(bundle.blockEntities);
+                ticks=std::move(bundle.ticks);
                 entities = std::move(bundle.entities);
                 entityPopulationVersion = bundle.entityPopulationVersion;
             } catch (...) {
@@ -416,7 +418,7 @@ void ChunkStreamer::enqueueCacheReads() {
                 std::lock_guard lock(streamer->m_cacheCompletionMutex);
                 streamer->m_cacheCompletions.push_back(
                     {key.first, key.second, epoch, hit, std::move(blocks),
-                     std::move(overrides), std::move(blockEntities),
+                     std::move(overrides), std::move(blockEntities),std::move(ticks),
                      std::move(entities), entityPopulationVersion,std::move(structures)});
             }
             --streamer->m_cacheReadTasksInFlight;
@@ -438,7 +440,7 @@ void ChunkStreamer::processCacheCompletions() {
             Chunk* chunk = store.findUnlocked(result.cx, result.cz);
             if (chunk == nullptr || !chunk->cacheReadInProgress.load()) continue;
             m_world.installLoadedChunkDataUnlocked(
-                result.cx, result.cz, result.overrides, result.blockEntities);
+                result.cx, result.cz, result.overrides, result.blockEntities,result.ticks);
             m_prefetchedEntities[{result.cx, result.cz}] = {
                 std::move(result.entities), result.entityPopulationVersion};
             chunk->cacheReadInProgress = false;

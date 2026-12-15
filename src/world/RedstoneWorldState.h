@@ -17,7 +17,7 @@ struct RedstoneWorldState {
     struct Node {
         uint64_t identity;
         Redstone::Device device;
-        std::vector<Redstone::RedstoneScheduler::Paused> suspended;
+        std::vector<Redstone::BlockUpdateScheduler::Paused> suspended;
         bool active=false,blocked=false;
     };
     std::map<Redstone::Position,Node> nodes;
@@ -27,7 +27,7 @@ struct RedstoneWorldState {
     std::map<Redstone::Position,uint8_t> containerSignals;
     std::set<Redstone::Position> frozenDust;
     std::map<Redstone::Position,BlockId> observations;
-    Redstone::RedstoneScheduler scheduler;
+    Redstone::BlockUpdateScheduler scheduler;
     struct GraphBuild {
         enum class Stage {Nodes, Boundary, Prune, Propagate, Publish};
         Stage stage=Stage::Nodes;

@@ -69,12 +69,7 @@ next level. Changing levels preserves the bar's fraction; subtraction clamps at
 zero. Arithmetic saturates at the supported Java-scale level limit 238609312.
 Commands require cheats and remain host-only in LAN games.
 
-New writes use world v24, player-profile v7 and LAN v9. See [equipment progression](enchanting.md) for Mending and component persistence. World v22 and profiles v5
-remain readable, with player experience and furnace banks initialized to zero.
-Loading does not rewrite them. Normal saving upgrades individual partitions;
-mixed v22/v23/v24 partitions remain readable, including plugin recovery and entity
-transfer snapshots. The local `lan-identity` credential remains unchanged.
-Storage v2–v21 remains inspection-only; old programs refuse new-format files. Playing also requires generation v22, independently of storage readability.
+Worlds require save v26 and generation v23. Player profiles use v7 and LAN uses v12. See [equipment progression](enchanting.md) for Mending and component persistence.
 
 The host owns rewards and pickup. Guest snapshots carry their own experience and
 sound sequences; clients cannot request an experience grant or claim the same

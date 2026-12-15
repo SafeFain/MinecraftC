@@ -85,7 +85,7 @@ void dust() {
     check(joined.result().at(wires.begin()->first)==14,"multi-input max");
 }
 std::vector<uint64_t> run(size_t budget) {
-    RedstoneScheduler queue;
+    BlockUpdateScheduler queue;
     for(int x=2;x>=-2;--x)queue.schedule({x,0,0},1,EventKind::Output,15,2);
     queue.schedule({0,0,0},1,EventKind::Output,0,1); // duplicate cannot replace rising edge
     // The emitted trace below proves duplicate suppression and cancellation;
@@ -101,8 +101,22 @@ std::vector<uint64_t> run(size_t budget) {
     return trace;
 }
 void events() {
+    {
+        BlockUpdateScheduler queue;
+        const Position p{-1,70,-17};
+        queue.scheduleAt(p,EventKind::Water,8);
+        queue.scheduleAt(p,EventKind::Water,10);
+        queue.scheduleAt(p,EventKind::Water,4);
+        queue.scheduleAt(p,EventKind::Gravity,2,6);
+        queue.schedule(p,99,EventKind::Output,15,1);
+        check(queue.size()==3 && queue.fluids==1 && queue.chunkEvents(-1,-2).size()==2,"shared timer index");
+        check(!queue.due(EventKind::Water,3) && queue.due(EventKind::Gravity,2),"independent stage clocks");
+        check(queue.pop(EventKind::Gravity).payload==6 && queue.pop(EventKind::Water).due==4,"fluid earliest wins");
+        queue.cancel(p,99);
+        check(queue.size()==0 && queue.timerChunks.empty(),"timer cleanup");
+    }
     check(run(1)==run(100),"event budget changed tick trace");
-    RedstoneScheduler q;
+    BlockUpdateScheduler q;
     q.schedule({-1,0,0},7,EventKind::Output,15,4);
     const auto valid=[](Position,uint64_t){return true;};
     const auto noop=[](Event){};
@@ -177,7 +191,7 @@ void slimes() {
 }
 void devices() {
     const Position p{0,0,0};
-    RedstoneScheduler queue;
+    BlockUpdateScheduler queue;
     State state;state.kind=Kind::Repeater;state.delay=4;
     Device repeater(state);
     const auto tick=[&](Device& device) {
@@ -205,7 +219,7 @@ void devices() {
     repeater.input({},p,1,queue);
     for(int i=0;i<8;++i)tick(repeater);
     check(repeater.state().power==0,"sustained off input did not depower repeater");
-    queue=RedstoneScheduler{};
+    queue=BlockUpdateScheduler{};
     state.kind=Kind::Observer;state.power=0;Device observer(state);
     observer.input({0,0,false,true},p,2,queue);observer.input({0,0,false,true},p,2,queue);
     tick(observer);check(observer.state().power==0,"observer delay too short");
@@ -213,7 +227,7 @@ void devices() {
     observer.input({0,0,false,true},p,2,queue);tick(observer);
     check(observer.state().power==15,"observer pulse shortened");
     tick(observer);check(observer.state().power==0 && !observer.observerPending() && !queue.size(),"observer duplicate pulse");
-    queue=RedstoneScheduler{};state.kind=Kind::Lamp;Device lamp(state);
+    queue=BlockUpdateScheduler{};state.kind=Kind::Lamp;Device lamp(state);
     lamp.input({1,0,false,false},p,3,queue);check(lamp.state().power==15,"lamp activation delayed");
     lamp.input({},p,3,queue);for(int i=0;i<3;++i)tick(lamp);
     check(lamp.state().power==15,"lamp extinguished early");
@@ -221,10 +235,10 @@ void devices() {
     check(lamp.state().power==15 && !queue.size(),"repowered lamp extinguished");
     lamp.input({},p,3,queue);for(int i=0;i<4;++i)tick(lamp);
     check(lamp.state().power==0,"lamp off delay missing");
-    queue=RedstoneScheduler{};state.kind=Kind::Comparator;state.alternate=true;Device compare(state);
+    queue=BlockUpdateScheduler{};state.kind=Kind::Comparator;state.alternate=true;Device compare(state);
     compare.input({12,4,false,false},p,4,queue);tick(compare);check(compare.state().power==0,"comparator delay missing");
     tick(compare);check(compare.state().power==8,"comparator subtraction wrong");
-    queue=RedstoneScheduler{};state.kind=Kind::Torch;state.power=15;Device torch(state);
+    queue=BlockUpdateScheduler{};state.kind=Kind::Torch;state.power=15;Device torch(state);
     torch.input({15,0,false,false},p,5,queue);tick(torch);
     check(torch.state().power==15,"torch inversion early");
     tick(torch);check(torch.state().power==0,"torch inversion missing");

@@ -49,7 +49,9 @@ and pause with Esc. Bindings are configurable; see [controls](docs/controls.md).
 
 ## World compatibility
 
-Opening a world requires save format **v22–v25** and global generation **v23**
+[Block updates](docs/block-updates.md) introduce falling sand and gravel, leaf decay and plant support checks. Older worlds cannot be opened or upgraded.
+
+Opening a world requires save format **v26** and global generation **v23**
 (native Nether **v1**, optional Heaven **v9**). Older/future versions remain listed as incompatible. Gameplay
 plugin changes require review and explicit local recovery; a full backup is
 retained by default, and entering without one permanently discards removed content.

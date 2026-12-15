@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <set>
+#include <map>
 #include <tuple>
 #include <functional>
 #include <glm/glm.hpp>
@@ -44,6 +45,8 @@ public:
 
     // Record a player block edit: updates the override map and creates or
     // removes the matching block entity. Locks internally.
+    bool persistentLeaf(glm::ivec3 p) const {return m_persistentLeaves.count({p.x,p.y,p.z})!=0;}
+    void protectLeaf(glm::ivec3 p) {m_persistentLeaves.emplace(p.x,p.y,p.z);}
     void recordOverride(int cx, int cz, uint32_t localIndex, BlockId id);
 
     // Register a Chest/Furnace block entity for a world-generated work block
@@ -94,11 +97,10 @@ public:
     // Locks internally.
     void tickBlockEntities();
     std::vector<glm::ivec3> loadedSpawners() const;
-    // Only button entities in generated chunks tick; unloaded timers pause.
-    std::vector<glm::ivec3> tickButtons();
+    std::map<std::pair<int,int>,std::vector<SavedBlockTick>> pendingTicks;
+    std::function<void(int,int,std::vector<PersistedBlockEntity>&,std::vector<SavedBlockTick>&)> snapshotTimers;
+    void markTimers(int x,int z){m_dirtyBlockEntityChunks.emplace(x,z);}
     void scheduleResource(const glm::ivec3&,BlockId,uint32_t);
-    std::vector<std::pair<glm::ivec3,BlockId>> tickResources();
-
     // Read-only iteration over overrides of generated chunks, with the
     // chunk lock held. fn(key, localIndex, block).
     using OverrideVisitor =
@@ -109,12 +111,11 @@ public:
 
     // Drop all persistence state (seed reset / world teardown).
     void clear() {
-        m_blockOverrides.clear();
+        pendingTicks.clear();m_blockOverrides.clear();m_persistentLeaves.clear();
         m_dirtyOverrideChunks.clear();
         m_pendingOverrideSaves.clear();
         m_overridesApplied.clear();
         m_blockEntities.clear();
-        m_pressedButtons.clear();
         m_dirtyBlockEntityChunks.clear();
         m_pendingBlockEntitySaves.clear();
         m_blockEntitiesApplied.clear();
@@ -125,9 +126,6 @@ public:
     void markOverridesApplied(int cx, int cz) { m_overridesApplied.emplace(cx, cz); }
     void eraseBlockEntities(int cx, int cz) {
         m_blockEntities.erase({cx,cz});
-        for(auto it=m_pressedButtons.lower_bound({cx,cz,0});
-            it!=m_pressedButtons.end() && std::get<0>(*it)==cx && std::get<1>(*it)==cz;)
-            it=m_pressedButtons.erase(it);
     }
     void eraseBlockEntitiesApplied(int cx, int cz) {
         m_blockEntitiesApplied.erase({cx, cz});
@@ -157,8 +155,6 @@ private:
                 static_cast<uint32_t>(p.second));
         }
     };
-    std::set<std::tuple<int,int,uint32_t>> m_pressedButtons;
-    void registerButtonUnlocked(int cx,int cz,uint32_t index,BlockId id);
     using OverrideMap = std::unordered_map<uint32_t, BlockId>;
     using BlockEntityMap = std::unordered_map<uint32_t, BlockEntity>;
 
@@ -166,6 +162,7 @@ private:
     ChunkStore& m_chunks;
     SaveStore* m_saveStore = nullptr;
 
+    std::set<std::tuple<int,int,int>> m_persistentLeaves;
     std::unordered_map<std::pair<int, int>, OverrideMap, PairHash> m_blockOverrides;
     std::unordered_set<std::pair<int, int>, PairHash> m_dirtyOverrideChunks;
     std::unordered_set<std::pair<int, int>, PairHash> m_pendingOverrideSaves;

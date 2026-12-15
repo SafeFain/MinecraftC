@@ -17,6 +17,7 @@
 
 #include "Config.h"
 #include "world/Chunk.h"
+#include "world/BiomeBlockLogic.h"
 #include "world/ChunkMeshPipeline.h"
 #include "world/ChunkStore.h"
 #include "world/ChunkStreamer.h"
@@ -98,7 +99,7 @@ public:
         m_simulation.tickWeather(weather, daytime, tick);
     }
     void tickBlockEntities() { m_persistence.tickBlockEntities(); }
-    void scheduleResource(const glm::ivec3& p,BlockId id,uint32_t ticks){m_persistence.scheduleResource(p,id,ticks);}
+    void scheduleResource(const glm::ivec3& p,BlockId id,uint32_t ticks);
     const WorldGenerator& generator() const {return m_generator;}
     FluidTickStats tickFluids(uint64_t tick,
                               const FluidTickBudget& budget) {
@@ -161,6 +162,8 @@ public:
     }
 
     // Sets a block and marks affected chunks dirty
+    void placePlayerBlock(glm::ivec3 p,BlockId id);
+    const auto& updateStats() const {return m_redstone.scheduler.stats;}
     void setBlock(int worldX, int worldY, int worldZ, BlockId id);
     void touchRedstoneOre(const glm::ivec3& position);
     bool placeRedstone(const glm::ivec3& position, BlockId block);
@@ -193,7 +196,7 @@ public:
     std::vector<std::pair<glm::ivec3,ItemStack>> takeSupportDrops() {
         auto result=std::move(m_supportDrops); m_supportDrops.clear(); return result;
     }
-    std::vector<glm::ivec3> takeFallingAnvils() { auto result = std::move(m_fallingAnvils); m_fallingAnvils.clear(); return result; }
+    std::vector<glm::ivec3> takeFallingBlocks() { auto result = std::move(m_fallingBlocks); m_fallingBlocks.clear(); return result; }
     struct BlockInteractionSound { glm::ivec3 position; bool metal, opening, button; uint8_t workstation = 255; };
     void recordWorkstationSound(glm::ivec3 position, uint8_t kind) { m_interactionSounds.push_back({position,false,false,false,kind}); }
     std::vector<BlockInteractionSound> takeInteractionSounds() {
@@ -365,6 +368,18 @@ public:
 
 private:
     RedstoneWorldState m_redstone;
+    std::map<std::pair<int,int>,std::vector<Redstone::Event>> m_pausedUpdates;
+
+    void scheduleOrdinary(glm::ivec3 p,Redstone::EventKind kind,BlockId id,uint32_t delay);
+    void tickOrdinary(const std::function<bool(const glm::ivec3&)>& arrowPresent);
+    void snapshotTimers(int cx,int cz,std::vector<PersistedBlockEntity>& entities,std::vector<SavedBlockTick>& ticks);
+    void drainNeighbors();
+    friend struct BlockBehaviorRegistry;
+    std::deque<NeighborChange> m_neighbors;
+    std::set<Redstone::Position> m_notified;
+    bool m_draining=false;
+    size_t m_neighborBudget=Config::NEIGHBOR_BUDGET;
+    void checkSupport(const glm::ivec3& q);
     void retireRedstoneChunkUnlocked(int,int,bool);
     void registerRedstone(const glm::ivec3&,BlockId,bool notifyObservers,const std::vector<uint8_t>* saved=nullptr);
     void redstoneChanged(const glm::ivec3&,BlockId previous,BlockId current);
@@ -390,11 +405,11 @@ private:
     bool m_pairMutation = false;
     std::set<std::tuple<int,int,int>> m_pendingDoorPower;
     std::vector<std::pair<glm::ivec3,ItemStack>> m_supportDrops;
-    std::vector<glm::ivec3> m_fallingAnvils;
+    std::vector<glm::ivec3> m_fallingBlocks;
     std::vector<BlockInteractionSound> m_interactionSounds;
     void refreshDoorPower(const glm::ivec3& position);
     void updateButtonPower(const glm::ivec3& position, const ButtonState& state);
-    void validateInteractiveNeighbors(const glm::ivec3& position);
+    void validateInteractiveNeighbors(const glm::ivec3& position,BlockId previous,BlockId current);
     ChunkStore m_chunks;
     WorldPersistence m_persistence{m_chunks};
     FluidScheduler m_fluids{*this};
@@ -416,7 +431,7 @@ private:
     void retireChunkUnlocked(Chunk& chunk, bool keepWarm) override;
     void installLoadedChunkDataUnlocked(
         int cx, int cz, const std::vector<BlockOverride>& overrides,
-        const std::vector<PersistedBlockEntity>& entities) override;
+        const std::vector<PersistedBlockEntity>& entities,const std::vector<SavedBlockTick>& ticks) override;
     void forEachOverrideInChunkUnlocked(
         int cx, int cz,
         const std::function<void(uint32_t, BlockId)>& visitor) const override;

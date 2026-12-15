@@ -24,7 +24,7 @@ public:
         m_burnout=value;
     }
     void activeTick() {m_burnout.advance();}
-    bool input(Inputs inputs,Position p,uint64_t identity,RedstoneScheduler& queue) {
+    bool input(Inputs inputs,Position p,uint64_t identity,BlockUpdateScheduler& queue) {
         if(inputs.rear>15 || inputs.side>15)throw std::invalid_argument("Invalid redstone input");
         m_inputs=inputs;
         const auto before=encode(m_state);
@@ -56,7 +56,7 @@ public:
         }
         return before!=encode(m_state);
     }
-    bool apply(const Event& event,RedstoneScheduler& queue) {
+    bool apply(const Event& event,BlockUpdateScheduler& queue) {
         const auto before=encode(m_state);
         switch(m_state.kind) {
             case Kind::Torch: {

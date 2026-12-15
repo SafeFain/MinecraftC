@@ -1444,10 +1444,9 @@ bool Player::placeBlockImpl() {
                 m_world->getBlock(placePos.x, placePos.y + 1, placePos.z) != BlockId::AIR ||
                 collidesWithPlayer(placePos + glm::ivec3(0, 1, 0)))
                 return false;
-            m_world->setBlock(placePos.x, placePos.y + 1, placePos.z,
-                             BlockId::SUNFLOWER_TOP);
         }
-        m_world->setBlock(placePos.x, placePos.y, placePos.z, placed);
+        if(!BlockBehaviorRegistry::canSurvive(placed,m_world->getBlock(placePos.x,placePos.y-1,placePos.z)))return false;
+        m_world->placePlayerBlock(placePos,placed);
         if (m_gameMode == GameMode::Survival) {
             auto& stack = m_inventory.slot(static_cast<size_t>(m_selectedSlot));
             if (--stack.count == 0) stack.clear();

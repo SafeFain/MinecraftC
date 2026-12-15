@@ -40,140 +40,6 @@ std::vector<uint8_t> readBytes(const std::filesystem::path& path) {
     return {std::istreambuf_iterator<char>(input), {}};
 }
 
-// v25 retains the v24 metadata layout (its addition is chunk redstone state).
-// These offsets deliberately describe the frozen wire schema, not sizeof(C++).
-// A format change must review this independent legacy-fixture conversion.
-static_assert(SAVE_FORMAT_VERSION==25,"review historical fixture conversion for the new save format");
-// Remove v24 stack components and enchanting state from current metadata.
-void stripV24Metadata(std::vector<uint8_t>& bytes) {
-    size_t cursor = 24; std::vector<std::pair<size_t,size_t>> removed;
-    auto integer = [&](size_t width) { require(cursor+width <= bytes.size(),"v24 fixture bounds"); uint64_t value=0; for(size_t i=0;i<width;++i)value|=uint64_t(bytes[cursor++])<<(8*i); return value; };
-    auto string = [&] { const auto count=integer(2); require(cursor+count<=bytes.size(),"v24 string bounds"); cursor+=count; };
-    auto stack = [&] { cursor+=5; const auto start=cursor; cursor+=68; const auto count=integer(1); require(cursor+count<=bytes.size(),"v24 component name bounds"); cursor+=count; removed.emplace_back(start,cursor-start); };
-    auto count=integer(4); for(uint64_t i=0;i<count;++i){string();string();}
-    for(int palette=0;palette<2;++palette){count=integer(4);for(uint64_t i=0;i<count;++i){integer(2);string();}}
-    string(); cursor+=8+4+4+3+8+18+24+12;
-    if(integer(1))cursor+=12;
-    cursor+=13;
-    for(int i=0;i<41;++i)stack();
-    count=integer(4);
-    for(uint64_t i=0;i<count;++i) {
-        cursor+=45;stack();cursor+=52;
-        for(int food=0;food<8;++food)stack();
-        cursor+=26;string();string();cursor+=4+21;
-        const auto effects=integer(1);cursor+=effects*6+8;
-    }
-    require(bytes.size()>=4,"v24 seed tail exists");
-    constexpr size_t emptyHeldBytes = 12 * (5 + 69);
-    require(bytes.size() >= 4+emptyHeldBytes && std::all_of(bytes.end()-emptyHeldBytes,bytes.end(),[](uint8_t value) { return value == 0; }),"legacy fixture has empty v24 held slots");
-    bytes.resize(bytes.size()-4-emptyHeldBytes);
-    for(auto it=removed.rbegin();it!=removed.rend();++it)bytes.erase(bytes.begin()+it->first,bytes.begin()+it->first+it->second);
-}
-
-// Construct the frozen v21 layout by removing the appended v23 and v22
-// native fields. Read lengths from the wire, never from C++ struct padding.
-void stripV22Metadata(std::vector<uint8_t>& bytes, bool nativeFields=true) {
-    stripV24Metadata(bytes);
-    bytes.resize(bytes.size()-12); // v23 player experience tail
-    size_t cursor=24;std::vector<std::pair<size_t,size_t>> removed;
-    auto integer=[&](size_t width) {
-        require(cursor+width<=bytes.size(),"v22 fixture cursor bounds");uint64_t result=0;
-        for(size_t i=0;i<width;++i)result|=uint64_t(bytes[cursor++])<<(8*i);
-        return result;
-    };
-    auto string=[&](){const auto length=integer(2);require(cursor+length<=bytes.size(),"v22 fixture string bounds");cursor+=length;};
-    auto count=integer(4);for(uint64_t i=0;i<count;++i){string();string();}
-    for(int palette=0;palette<2;++palette){count=integer(4);for(uint64_t i=0;i<count;++i){integer(2);string();}}
-    string();cursor+=8+4+4+3+8+18+24+12;
-    if(integer(1))cursor+=12;
-    cursor+=13+41*5;
-    count=integer(4);
-    for(uint64_t i=0;i<count;++i) {
-        cursor+=168;string();string();cursor+=4;
-        const auto start=cursor;cursor+=21;const auto effects=integer(1);cursor+=effects*6+8; // v23 orb payload follows the v22 native state
-        removed.emplace_back(nativeFields?start:cursor-8,nativeFields?cursor-start:8);
-    }
-    cursor+=59;
-    auto start=cursor;count=integer(1);cursor+=count*6;if(nativeFields)removed.emplace_back(start,cursor-start);
-    cursor+=4;count=integer(4);for(uint64_t i=0;i<count;++i){string();cursor+=5;}
-    for(int dimension=0;dimension<2;++dimension) {
-        string();string();string();count=integer(2);for(uint64_t i=0;i<count;++i){string();string();}
-    }
-    string();const auto dimensions=integer(4);
-    for(uint64_t i=0;i<dimensions;++i) {
-        for(int field=0;field<5;++field)string();
-        count=integer(2);for(uint64_t j=0;j<count;++j){string();string();}
-        cursor+=80;if(integer(1))cursor+=12;
-        start=cursor;if(integer(1))cursor+=12;if(nativeFields)removed.emplace_back(start,cursor-start);
-    }
-    require(cursor<=bytes.size(),"v22 fixture tail bounds");
-    for(auto it=removed.rbegin();it!=removed.rend();++it)bytes.erase(bytes.begin()+it->first,bytes.begin()+it->first+it->second);
-}
-
-// Remove only the fields introduced by v19 when constructing genuine old
-// fixtures. The frozen v18 entity record is 168 bytes, before its new tail.
-void stripV19Metadata(std::vector<uint8_t>& bytes,
-                      const std::vector<WorldMetadata::PersistedEntity>& entities) {
-    stripV22Metadata(bytes);
-    const std::array<uint8_t,20> generationTail{{0,0,0,0,2,0,'{','}',0,0,0,0,0,0,2,0,'{','}',0,0}};
-    // Remove the keyed v20 suffix before constructing historical inspection fixtures.
-    const auto prefix=std::find_end(bytes.begin(),bytes.end(),generationTail.begin(),generationTail.end());
-    require(prefix!=bytes.end(),"builtin generation prefix found");
-    bytes.resize(static_cast<size_t>(prefix-bytes.begin())+generationTail.size());
-    require(bytes.size()>=generationTail.size()&&std::equal(generationTail.begin(),generationTail.end(),bytes.end()-generationTail.size()),"builtin v19 generation tail found");
-    bytes.resize(bytes.size()-generationTail.size());
-    std::vector<std::pair<size_t,size_t>> tails;
-    for(const auto& entity:entities) {
-        std::vector<uint8_t> marker;
-        for(double value:{entity.position.x,entity.position.y,entity.position.z}) {
-            uint64_t bits=0;std::memcpy(&bits,&value,8);
-            for(int i=0;i<8;++i)marker.push_back(static_cast<uint8_t>(bits>>(i*8)));
-        }
-        const auto found=std::search(bytes.begin(),bytes.end(),marker.begin(),marker.end());
-        require(found!=bytes.end()&&found!=bytes.begin()&&*(found-1)==entity.type,"v19 entity marker found");
-        const auto offset=static_cast<size_t>(found-bytes.begin())-1+168;
-        const auto key=Plugins::entityKey(entity.type);
-        require(offset+2<bytes.size()&&bytes[offset]==key.size()&&bytes[offset+1]==0,"v19 entity key tail found");
-        tails.emplace_back(offset,8+key.size()+entity.pluginState.size());
-    }
-    std::sort(tails.rbegin(),tails.rend());
-    for(const auto& tail:tails)bytes.erase(bytes.begin()+tail.first,bytes.begin()+tail.first+tail.second);
-}
-
-// Convert current entity records to the frozen v12-v16 wire layout before
-// lowering a fixture's header version. Position markers are unique in this fixture.
-void stripV17EntityFields(std::vector<uint8_t>& bytes,
-                         const std::vector<WorldMetadata::PersistedEntity>& entities) {
-    stripV19Metadata(bytes,entities);
-    std::vector<size_t> offsets;
-    for(const auto& entity:entities) {
-        std::vector<uint8_t> marker;
-        for(double value:{entity.position.x,entity.position.y,entity.position.z}) {
-            uint64_t bits=0;std::memcpy(&bits,&value,8);
-            for(int i=0;i<8;++i)marker.push_back(static_cast<uint8_t>(bits>>(i*8)));
-        }
-        const auto found=std::search(bytes.begin(),bytes.end(),marker.begin(),marker.end());
-        require(found!=bytes.end() && found!=bytes.begin() && *(found-1)==entity.type,
-            "legacy entity marker not found");
-        offsets.push_back(static_cast<size_t>(found-bytes.begin())-1+102);
-    }
-    std::sort(offsets.rbegin(),offsets.rend());
-    for(size_t offset:offsets)bytes.erase(bytes.begin()+offset,bytes.begin()+offset+66);
-}
-
-void stripV16Envelope(std::vector<uint8_t>& bytes) {
-    require(bytes.size()>=36 && bytes[8]==SAVE_FORMAT_VERSION,"fixture starts in current save format");
-    require(std::all_of(bytes.begin()+24,bytes.begin()+36,[](uint8_t b){return b==0;}),"vanilla fixture has three empty plugin tables");
-    bytes.erase(bytes.begin()+24,bytes.begin()+36);
-}
-
-void stripV15Rules(std::vector<uint8_t>& bytes) {
-    const std::string marker = "minecraft:advance_time";
-    const auto start = std::search(bytes.begin(), bytes.end(), marker.begin(), marker.end());
-    require(start != bytes.end() && start - bytes.begin() > 6, "v15 registry tail found");
-    bytes.resize(static_cast<size_t>(start - bytes.begin()) - 6);
-}
-
 void writeLittleEndian(std::vector<uint8_t>& bytes, size_t offset,
                        uint64_t value, size_t width) {
     for (size_t i = 0; i < width; ++i) {
@@ -377,93 +243,19 @@ int main() try {
         require(chunkVillagers.size()==1 && chunkVillagers[0].villager.growthSeconds==1200 &&
             chunkVillagers[0].villager.food[0].count==6 && chunkVillagers[0].villager.reputation==-35,
             "v17 villager lifecycle fields failed chunk roundtrip");
-        const auto v21Directory=root/"legacy-v21";
-        SaveStore(v21Directory).saveMetadata(source);
-        auto v21Bytes=readBytes(v21Directory/"level.bin");stripV22Metadata(v21Bytes);
-        writeLittleEndian(v21Bytes,8,21,4);writeLittleEndian(v21Bytes,12,v21Bytes.size()-24,4);
-        writeLittleEndian(v21Bytes,16,payloadChecksum(v21Bytes,24),8);
-        {std::ofstream out(v21Directory/"level.bin",std::ios::binary|std::ios::trunc);out.write(reinterpret_cast<const char*>(v21Bytes.data()),v21Bytes.size());}
-        const auto v21=SaveStore(v21Directory).loadMetadata(true);
-        require(v21.seed==source.seed&&!v21.pluginCompatibilityError.empty(),"v21 remains inspectable");
-        bool refusedV21=false;try{SaveStore(v21Directory).loadMetadata();}catch(const std::exception&){refusedV21=true;}
-        require(refusedV21&&readBytes(v21Directory/"level.bin")==v21Bytes,"v21 opening refuses without rewriting bytes");
-        const auto v20Directory=root/"legacy-v20";SaveStore(v20Directory).saveMetadata(source);
-        auto v20Bytes=readBytes(v20Directory/"level.bin");stripV22Metadata(v20Bytes);
-        require(source.timePolicies.empty()&&v20Bytes.size()>28,"v20 fixture has empty v21 time tail");v20Bytes.resize(v20Bytes.size()-4);
-        writeLittleEndian(v20Bytes,8,20,4);writeLittleEndian(v20Bytes,12,v20Bytes.size()-24,4);writeLittleEndian(v20Bytes,16,payloadChecksum(v20Bytes,24),8);
-        {std::ofstream out(v20Directory/"level.bin",std::ios::binary|std::ios::trunc);out.write(reinterpret_cast<const char*>(v20Bytes.data()),v20Bytes.size());}
-        const auto v20=SaveStore(v20Directory).loadMetadata(true);require(v20.seed==source.seed&&!v20.pluginCompatibilityError.empty(),"v20 inspection retains metadata and reports refusal");
-        bool refusedV20=false;try{SaveStore(v20Directory).loadMetadata();}catch(const std::exception&){refusedV20=true;}
-        require(refusedV20&&readBytes(v20Directory/"level.bin")==v20Bytes,"v20 opening refuses without rewriting bytes");
-        require(store.loadMetadata().experience.level()==31&&store.loadMetadata().experience.points()==30,"experience metadata roundtrip");
-        {
-            const auto oldDirectory=root/"compatible-v22";std::filesystem::create_directories(oldDirectory);
+        for(uint32_t version=2;version<26;++version) {
+            const auto dir=root/"old-format";
+            std::filesystem::create_directories(dir);
             auto bytes=readBytes(store.worldDirectory()/"level.bin");
-            auto v23Bytes=bytes; stripV24Metadata(v23Bytes);
-            writeLittleEndian(v23Bytes,8,23,4);writeLittleEndian(v23Bytes,12,v23Bytes.size()-24,4);writeLittleEndian(v23Bytes,16,payloadChecksum(v23Bytes,24),8);
-            {std::ofstream out(oldDirectory/"level.bin",std::ios::binary);out.write(reinterpret_cast<const char*>(v23Bytes.data()),v23Bytes.size());}
-            const auto v23=SaveStore(oldDirectory).loadMetadata();
-            require(v23.experience.level()==31&&v23.enchantmentSeed==1&&v23.inventory.slot(0).components.empty(),"v23 preserves XP and defaults new components/seed");
-            stripV22Metadata(bytes,false);writeLittleEndian(bytes,8,22,4);
-            writeLittleEndian(bytes,12,bytes.size()-24,4);writeLittleEndian(bytes,16,payloadChecksum(bytes,24),8);
-            {std::ofstream out(oldDirectory/"level.bin",std::ios::binary);out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());}
-            const auto before=readBytes(oldDirectory/"level.bin");
-            const auto old=SaveStore(oldDirectory).loadMetadata();
-            require(old.experience.level()==0&&old.experience.progress()==0&&old.inventory.count(ItemId::COAL)==source.inventory.count(ItemId::COAL),"v22 keeps inventory and defaults to zero XP");
-            require(readBytes(oldDirectory/"level.bin")==before,"loading v22 never rewrites it");
-            SaveStore(oldDirectory).saveMetadata(old);
-            require(readBytes(oldDirectory/"level.bin")[8]==SAVE_FORMAT_VERSION,"normal save upgrades v22 metadata");
-            BlockEntity furnace;furnace.type=BlockEntityType::Furnace;furnace.furnaceExperience={{"minecraftc:smelting_7",2800}};
-            SaveStore(oldDirectory).saveBlockEntities(-1,2,{{1,furnace}});
-            require(SaveStore(oldDirectory).loadBlockEntities(-1,2).front().value.furnaceExperience==furnace.furnaceExperience,"pending furnace XP persists");
-            WorldMetadata::PersistedEntity orb;orb.type=static_cast<uint16_t>(EntityType::ExperienceOrb);orb.position={-1,70,33};orb.health=5;orb.experienceOrb={7,9};
-            SaveStore(oldDirectory).saveChunkEntities(-1,2,{orb});
-            require(SaveStore(oldDirectory).loadChunkEntities(-1,2).front().experienceOrb.count==9,"orb count persists at negative chunk coordinates");
-            BlockEntity oldFurnace;oldFurnace.type=BlockEntityType::Furnace;oldFurnace.output={ItemId::IRON_INGOT,2,0};
-            SaveStore(oldDirectory).saveBlockEntities(-2,3,{{7,oldFurnace}});
-            const auto oldBlockPath=oldDirectory/"block_entities/b.-2.3.bin";
-            auto oldBlock=readBytes(oldBlockPath);
-            require(oldBlock.size()==285,"Frozen vanilla furnace fixture layout");
-            for (size_t start : {size_t(206),size_t(132),size_t(58)}) {
-                require(std::all_of(oldBlock.begin()+start,oldBlock.begin()+start+69,[](uint8_t value){return value==0;}),"Frozen furnace default components");
-                oldBlock.erase(oldBlock.begin()+start,oldBlock.begin()+start+69);
+            writeLittleEndian(bytes,8,version,4);
+            std::ofstream file(dir/"level.bin",std::ios::binary|std::ios::trunc);
+            file.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());file.close();
+            for(bool inspect:{true,false}) {
+                bool refused=false;
+                try{(void)SaveStore(dir).loadMetadata(inspect);}catch(const std::runtime_error&){refused=true;}
+                require(refused && readBytes(dir/"level.bin")==bytes,"legacy world must be refused untouched");
             }
-            oldBlock.resize(oldBlock.size()-2); // v22 has no empty XP-bank count.
-            writeLittleEndian(oldBlock,8,22,4);writeLittleEndian(oldBlock,12,oldBlock.size()-24,4);writeLittleEndian(oldBlock,16,payloadChecksum(oldBlock,24),8);
-            {std::ofstream out(oldBlockPath,std::ios::binary);out.write(reinterpret_cast<const char*>(oldBlock.data()),oldBlock.size());}
-            const auto mixed=SaveStore(oldDirectory).loadBlockEntities(-2,3);
-            require(mixed.front().value.output.count==2&&mixed.front().value.furnaceExperience.empty(),"v23 world reads v22 furnace partitions with zero pending XP");
-            const auto recovery=root/"mixed-partition-recovery";
-            SaveStore(oldDirectory,SaveReadPolicy::RecoverPlugins).recoverFileTo("block_entities/b.-2.3.bin",recovery);
-            require(SaveStore(recovery).loadBlockEntities(-2,3).front().value.output.count==2&&readBytes(oldBlockPath)==oldBlock,"plugin recovery upgrades a mixed old partition without mutating its source");
-
         }
-        const auto v18Directory=root/"legacy-v18";
-        SaveStore(v18Directory).saveMetadata(source);
-        {
-            auto bytes=readBytes(v18Directory/"level.bin");stripV19Metadata(bytes,source.entities);
-            writeLittleEndian(bytes,8,18,4);writeLittleEndian(bytes,12,bytes.size()-24,4);
-            writeLittleEndian(bytes,16,payloadChecksum(bytes,24),8);
-            std::ofstream out(v18Directory/"level.bin",std::ios::binary|std::ios::trunc);
-            out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
-        }
-        const auto v18=SaveStore(v18Directory).loadMetadata(true);
-        require(v18.entities.size()==3&&v18.entities[2].villager.growthSeconds==1200&&v18.entities[0].pluginState=="{}"&&v18.generation.at(0).generator.empty(),"v18 retains lifecycle fields and defaults extension fields");
-        const auto v16Directory=root/"legacy-v16";
-        SaveStore(v16Directory).saveMetadata(source);
-        {
-            auto bytes=readBytes(v16Directory/"level.bin");
-            stripV17EntityFields(bytes,source.entities);
-            writeLittleEndian(bytes,8,16,4);
-            writeLittleEndian(bytes,12,bytes.size()-24,4);
-            writeLittleEndian(bytes,16,payloadChecksum(bytes,24),8);
-            std::ofstream out(v16Directory/"level.bin",std::ios::binary|std::ios::trunc);
-            out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
-        }
-        const auto old=SaveStore(v16Directory).loadMetadata(true);
-        require(old.entities.size()==3 && old.entities[2].villager.adult() &&
-            old.entities[2].villager.food[0].empty() && old.entities[2].villager.reputation==0,
-            "v16 entity defaults changed or legacy entity layout is broken");
         store.saveChunkEntityPopulationVersion(-3, 9, 1);
         require(store.loadChunkEntityPopulationVersion(-3, 9) == 1 &&
                 store.loadChunkEntityPopulationVersion(-3, 8) == 0,
@@ -509,49 +301,12 @@ int main() try {
         for (uint16_t raw=261; raw<=281; ++raw)
             require(heavenRoundTrip.inventory.slot(raw-261).id==static_cast<ItemId>(raw),
                     "Heaven resource and food IDs survive metadata serialization");
-        const auto v14Directory = root / "legacy-v14";
-        SaveStore(v14Directory).saveMetadata(source);
-        {
-            auto bytes = readBytes(v14Directory / "level.bin");
-            stripV17EntityFields(bytes,source.entities);
-            stripV16Envelope(bytes);
-            stripV15Rules(bytes);
-            writeLittleEndian(bytes,8,14,4);
-            writeLittleEndian(bytes,12,bytes.size()-24,4);
-            writeLittleEndian(bytes,16,payloadChecksum(bytes,24),8);
-            std::ofstream output(v14Directory / "level.bin", std::ios::binary);
-            output.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
-        }
-        const auto v14 = SaveStore(v14Directory).loadMetadata(true);
-        require(v14.dayNightDurationSeconds == 180 && !v14.gameRules.boolean(GameRuleId::KeepInventory) &&
-                v14.gameRules.integer(GameRuleId::RandomTickSpeed) == 3 && v14.gameRules.unknown.empty(),
-                "v14 preserves duration and fills Java defaults");
-        const auto v13Directory = root / "legacy-v13";
-        SaveStore(v13Directory).saveMetadata(source);
-        const auto v13Path = v13Directory / "level.bin";
-        {
-            auto bytes = readBytes(v13Path);
-            stripV17EntityFields(bytes,source.entities);
-            stripV16Envelope(bytes);
-            stripV15Rules(bytes);
-            bytes.resize(bytes.size() - sizeof(uint32_t));
-            writeLittleEndian(bytes, 8, 13, 4);
-            writeLittleEndian(bytes, 12, bytes.size() - 24, 4);
-            writeLittleEndian(bytes, 16, payloadChecksum(bytes, 24), 8);
-            std::ofstream output(v13Path, std::ios::binary | std::ios::trunc);
-            output.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-        }
-        const auto v13 = SaveStore(v13Directory).loadMetadata(true);
-        require(v13.dayNightDurationSeconds == 1200 && v13.foodTickTimer == source.foodTickTimer,
-                "v13 retains food timer and defaults duration to twenty minutes");
-        SaveStore(v13Directory).saveMetadata(v13);
-        require(SaveStore(v13Directory).loadMetadata(true).dayNightDurationSeconds == 1200,
-                "legacy duration default survives upgrade to v14");
+        const auto invalidDirectory=root/"invalid-duration";
         WorldMetadata invalidDuration = source;
         invalidDuration.dayNightDurationSeconds = 0;
-        SaveStore(v13Directory).saveMetadata(invalidDuration);
+        SaveStore(invalidDirectory).saveMetadata(invalidDuration);
         bool invalidDurationRejected = false;
-        try { (void)SaveStore(v13Directory).loadMetadata(true); }
+        try { (void)SaveStore(invalidDirectory).loadMetadata(true); }
         catch (const std::exception&) { invalidDurationRejected = true; }
         require(invalidDurationRejected, "zero saved duration is rejected");
 
@@ -600,62 +355,6 @@ int main() try {
         require(std::equal(expectedSeed.begin(), expectedSeed.end(), prefix.begin() + 51),
                 "64-bit seed is encoded in canonical little-endian order");
 
-        const auto legacyDirectory = root / "legacy-v7";
-        std::filesystem::create_directories(legacyDirectory);
-        const auto legacyPath = legacyDirectory / "level.bin";
-        WorldMetadata legacySource = source;
-        legacySource.entities.clear();
-        SaveStore(legacyDirectory).saveMetadata(legacySource);
-        {
-            std::ifstream input(legacyPath, std::ios::binary);
-            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(input)), {});
-            require(bytes.size() > 24, "legacy fixture has a complete save header");
-            stripV19Metadata(bytes,legacySource.entities);
-            stripV16Envelope(bytes);
-            bytes.pop_back(); // v7 has no appended world-type byte.
-            writeLittleEndian(bytes, 8, 7, 4);
-            writeLittleEndian(bytes, 12, bytes.size() - 24, 4);
-            writeLittleEndian(bytes, 16, payloadChecksum(bytes, 24), 8);
-            std::ofstream output(legacyPath, std::ios::binary | std::ios::trunc);
-            output.write(reinterpret_cast<const char*>(bytes.data()),
-                         static_cast<std::streamsize>(bytes.size()));
-        }
-        require(SaveStore(legacyDirectory).loadMetadata(true).seed == source.seed,
-                "existing little-endian v7 metadata remains readable");
-        require(SaveStore(legacyDirectory).loadMetadata(true).worldType == WorldType::Normal,
-                "legacy metadata defaults to normal terrain");
-
-        const auto v10Directory = root / "legacy-v10";
-        std::filesystem::create_directories(v10Directory);
-        const auto v10Path = v10Directory / "level.bin";
-        SaveStore(v10Directory).saveMetadata(legacySource);
-        {
-            std::vector<uint8_t> bytes = readBytes(v10Path);
-            require(bytes.size() > 28, "v10 fixture has a food timer tail");
-            stripV19Metadata(bytes,legacySource.entities);
-            stripV16Envelope(bytes);
-            stripV15Rules(bytes);
-            bytes.resize(bytes.size() - 2 * sizeof(uint32_t));
-            writeLittleEndian(bytes, 8, 10, 4);
-            writeLittleEndian(bytes, 12, bytes.size() - 24, 4);
-            writeLittleEndian(bytes, 16, payloadChecksum(bytes, 24), 8);
-            std::ofstream output(v10Path, std::ios::binary | std::ios::trunc);
-            output.write(reinterpret_cast<const char*>(bytes.data()),
-                         static_cast<std::streamsize>(bytes.size()));
-        }
-        const auto migratedV10 = SaveStore(v10Directory).loadMetadata(true);
-        require(migratedV10.dayNightDurationSeconds == 1200, "v10 defaults duration to twenty minutes");
-        require(migratedV10.foodTickTimer == 0,
-                "v10 metadata defaults the Java food timer to zero");
-        require(migratedV10.activeDimension == source.activeDimension &&
-                migratedV10.heaven.worldTicks == source.heaven.worldTicks,
-                "v10 dimension state remains readable after migration");
-
-        for(const auto& directory:{v18Directory,v16Directory,v14Directory,v13Directory,legacyDirectory,v10Directory}) {
-            const auto before=readBytes(directory/"level.bin");bool refused=false;
-            try{(void)SaveStore(directory).loadMetadata();}catch(const std::exception&){refused=true;}
-            require(refused&&readBytes(directory/"level.bin")==before,"legacy runtime load refuses without rewriting");
-        }
         std::vector<BlockOverride> overrides = {
             {0, BlockId::AIR},
             {static_cast<uint32_t>(15 + 15 * 16 +
@@ -715,36 +414,6 @@ int main() try {
         require(!store.loadGeneratedChunk(
                     -2, -7, WorldGenContext::GENERATION_VERSION + 1),
                 "pregenerated chunk cache rejects a different generation version");
-
-        // Rebuild the same file using the pre-codec payload layout.  This is
-        // the format shipped by existing worlds and must remain readable.
-        std::vector<uint8_t> legacyPayload;
-        legacyPayload.resize(16 + generated.size());
-        writeLittleEndian(legacyPayload, 0,
-                          static_cast<uint32_t>(static_cast<int32_t>(-2)), 4);
-        writeLittleEndian(legacyPayload, 4,
-                          static_cast<uint32_t>(static_cast<int32_t>(-7)), 4);
-        writeLittleEndian(legacyPayload, 8,
-                          WorldGenContext::GENERATION_VERSION, 4);
-        writeLittleEndian(legacyPayload, 12,
-                          static_cast<uint32_t>(generated.size()), 4);
-        std::copy(generated.begin(), generated.end(), legacyPayload.begin() + 16);
-        auto legacyBytes = compressedBytes;
-        legacyBytes.resize(24 + legacyPayload.size());
-        writeLittleEndian(legacyBytes, 8, 12, 4);
-        std::copy(legacyPayload.begin(), legacyPayload.end(), legacyBytes.begin() + 24);
-        writeLittleEndian(legacyBytes, 12,
-                          static_cast<uint32_t>(legacyPayload.size()), 4);
-        writeLittleEndian(legacyBytes, 16, payloadChecksum(legacyBytes, 24), 8);
-        {
-            std::ofstream output(generatedPath, std::ios::binary | std::ios::trunc);
-            output.write(reinterpret_cast<const char*>(legacyBytes.data()),
-                         static_cast<std::streamsize>(legacyBytes.size()));
-        }
-        const auto loadedLegacy = store.loadGeneratedChunk(
-            -2, -7, WorldGenContext::GENERATION_VERSION);
-        require(loadedLegacy && *loadedLegacy == generated,
-                "pre-codec raw generated cache remains readable");
 
         generated[0]=255; generated[1]=256;
         generated[2]=static_cast<uint16_t>(BlockId::HANGING_CLOUD_VINE);
@@ -821,6 +490,14 @@ int main() try {
         furnace.value.burnRemaining = 900;
         furnace.value.burnTotal = 1600;
         furnace.value.cookProgress = 73;
+        store.saveChunkOverrides(8,-4,{{1,BlockId::LEAVES,true},{2,BlockId::LEAVES,false}});
+        const auto leaves=store.loadChunkOverrides(8,-4);
+        require(leaves.size()==2 && leaves[0].persistentLeaf && !leaves[1].persistentLeaf,"leaf origin roundtrip");
+        store.saveBlockEntities(8,-4,{},{{7,2,BlockId::GRAVEL},{8,4,BlockId::WATER},{9,17,BlockId::STONE,true}});
+        const auto queued=store.loadChunkLoadBundle(8,-4,WorldGenContext::GENERATION_VERSION);
+        require(queued.ticks.size()==3 && queued.ticks[0].remaining==2 &&
+            queued.ticks[1].block==BlockId::WATER && queued.ticks[2].support &&
+            queued.ticks[2].remaining==17,"async gravity, fluid and support timers roundtrip");
         store.saveBlockEntities(-2, -7, {chest, furnace});
         const auto blockEntities = store.loadBlockEntities(-2, -7);
         require(blockEntities.size() == 2 &&

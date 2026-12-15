@@ -205,6 +205,26 @@ inline int run(const std::filesystem::path& assets) {
         rule(scene.world,GameRuleId::SpawnMobs,GameRuleValue::boolean(true));scene.mobs.syncChunks();
         check(scene.mobs.entities().size()==populated,"population toggle duplicates restored entities");
     }
+    {
+        EntityAiScenarios::Scene scene(assets);
+        auto& w=scene.world;
+        w.setBlock(-1,3,1,BlockId::LEAVES);
+        w.placePlayerBlock({1,3,1},BlockId::LEAVES);
+        rule(w,GameRuleId::RandomTickSpeed,GameRuleValue::integer(0));
+        w.tickSurvival({0,1,0},1,false);
+        check(w.getBlock(-1,3,1)==BlockId::LEAVES,"zero speed preserves canopy");
+        rule(w,GameRuleId::RandomTickSpeed,GameRuleValue::integer(3));
+        size_t budget=2048;
+        w.setBlock(0,3,1,BlockId::WOOD);
+        BlockBehaviorRegistry::onRandomTick(w,{-1,3,1},BlockId::LEAVES,0,budget);
+        w.tickInteractiveBlocks([](const auto&){return false;});
+        check(w.getBlock(-1,3,1)==BlockId::LEAVES,"negative seam trunk reconnect");
+        w.setBlock(0,3,1,BlockId::AIR);
+        BlockBehaviorRegistry::onRandomTick(w,{-1,3,1},BlockId::LEAVES,0,budget);
+        BlockBehaviorRegistry::onRandomTick(w,{1,3,1},BlockId::LEAVES,0,budget);
+        w.tickInteractiveBlocks([](const auto&){return false;});
+        check(w.getBlock(-1,3,1)==BlockId::AIR && w.getBlock(1,3,1)==BlockId::LEAVES,"only natural leaves decay");
+    }
     for (int speed : {0,1000}) {
         EntityAiScenarios::Scene scene(assets);
         rule(scene.world,GameRuleId::RandomTickSpeed,GameRuleValue::integer(speed));

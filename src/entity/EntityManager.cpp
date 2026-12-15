@@ -1,6 +1,6 @@
 #include "entity/EntityManager.h"
 #include "entity/SlimeRules.h"
-#include "game/FallingAnvilState.h"
+#include "game/FallingBlockState.h"
 #include "game/EnchantmentHitContext.h"
 #include "entity/EntityLogic.h"
 #include "entity/EntityPresentation.h"
@@ -716,12 +716,12 @@ void EntityManager::update(Player& player, float dt, bool isDay, bool peaceful,
 void EntityManager::update(const std::vector<EntityPlayerView>& players, float dt,
                            bool isDay, bool peaceful, bool thunderstorm,
                            bool raining, uint64_t worldTick) {
-    for (const auto p : m_world.takeFallingAnvils()) {
+    for (const auto p : m_world.takeFallingBlocks()) {
         const auto block = m_world.getLoadedBlock(p.x,p.y,p.z), below = m_world.getLoadedBlock(p.x,p.y-1,p.z);
-        if (!block || !isAnvil(*block) || !below || blockCollisionBoxes(*below).count != 0) continue;
+        if (!block || !isGravityBlock(*block) || m_world.pistonReserved(p) || !below || blockCollisionBoxes(*below).count != 0) continue;
         Entity falling; falling.id = m_nextId++; falling.type = EntityType::Item; falling.health = 1;
         falling.position = glm::dvec3(p) + glm::dvec3(.5,0,.5); falling.item = {itemForBlock(*block),1};
-        falling.pluginState = FallingAnvilState{*block,double(p.y)}.encode();
+        falling.pluginState = FallingBlockState{*block,double(p.y)}.encode();
         m_world.setBlock(p.x,p.y,p.z,BlockId::AIR);
         m_entities.push_back(std::move(falling));
     }
@@ -824,7 +824,7 @@ void EntityManager::update(const std::vector<EntityPlayerView>& players, float d
                 entity.health = 0.0f;
             continue;
         }
-        if (entity.type == EntityType::Item && FallingAnvilState::decode(entity.pluginState)) { updateFallingAnvil(entity,dt); continue; }
+        if (entity.type == EntityType::Item && FallingBlockState::decode(entity.pluginState)) { updateFallingBlock(entity,dt); continue; }
         if (entity.type == EntityType::Item) {
             const auto cell=glm::ivec3(glm::floor(entity.position));
             const auto block=m_world.getBlock(cell.x,cell.y,cell.z);
@@ -1963,8 +1963,8 @@ void EntityManager::updateExperienceOrb(Entity& orb,float dt) {
     }
 }
 
-void EntityManager::updateFallingAnvil(Entity& entity, float dt) {
-    const auto state = FallingAnvilState::decode(entity.pluginState);
+void EntityManager::updateFallingBlock(Entity& entity, float dt) {
+    const auto state = FallingBlockState::decode(entity.pluginState);
     if (!state) return;
     const int x = int(std::floor(entity.position.x)), z = int(std::floor(entity.position.z));
     const auto drop = [&] {
@@ -1994,7 +1994,7 @@ void EntityManager::updateFallingAnvil(Entity& entity, float dt) {
         entity.position.y = supportY;
         const double distance = std::max(0.,state->originY - supportY);
         const float damage = static_cast<float>(std::min(40.,std::max(0.,std::ceil(distance)-1)*2));
-        if (damage > 0) {
+        if (isAnvil(state->block) && damage > 0) {
             for (const auto& view : m_framePlayers) if (view.player && view.damageable && std::abs(view.player->getPosition().x-entity.position.x)<.8 && std::abs(view.player->getPosition().z-entity.position.z)<.8 && view.player->getPosition().y < supportY+1 && view.player->getPosition().y+view.player->currentHeight()>supportY) {
                 DamageSourceInfo source; source.amount = damage; source.cause = DamageCause::FallingBlock; source.hasOrigin = true; source.origin = entity.position; view.player->takeDamage(source);
             }
@@ -2002,16 +2002,16 @@ void EntityManager::updateFallingAnvil(Entity& entity, float dt) {
         }
         BlockId block = state->block;
         uint64_t random = entity.behaviorSeed ^ uint64_t(entity.ageSeconds*20);
-        const bool damaged = distance > 1 && EquipmentRules::random(random) % 1000 < std::min(1000.,50. + 50.*distance);
+        const bool damaged = isAnvil(block) && distance > 1 && EquipmentRules::random(random) % 1000 < std::min(1000.,50. + 50.*distance);
         bool destroyed = false;
         if (damaged) { if (anvilDamage(block) == 2) destroyed = true; else block = static_cast<BlockId>(static_cast<uint16_t>(block)+1); }
         const int y = int(std::ceil(supportY));
         if (!destroyed) {
             const auto target = m_world.getLoadedBlock(x,y,z);
-            if (target && !isSolid(*target) && supportY == std::floor(supportY)) m_world.setBlock(x,y,z,block);
+            if (target && !m_world.pistonReserved({x,y,z}) && (!isSolid(*target) || isFluid(*target)) && supportY == std::floor(supportY)) m_world.setBlock(x,y,z,block);
             else { entity.item = {itemForBlock(block),1}; drop(); }
         }
-        m_world.recordWorkstationSound({x,int(std::floor(supportY)),z},destroyed ? 4 : 3);
+        if(isAnvil(block)) m_world.recordWorkstationSound({x,int(std::floor(supportY)),z},destroyed ? 4 : 3);
         entity.health = 0;
     }
 }

@@ -260,6 +260,35 @@ void testRedstoneCircuits() {
         require(Redstone::blockState(world.getBlock(0,231,10))->power==15,"transparent support conducted power into torch");
         world.setBlock(0,230,10,Redstone::block(constant));tick(3);
         require(Redstone::blockState(world.getBlock(0,231,10))->power==0,"redstone block failed to invert attached torch");
+
+        Redstone::State mover;mover.kind=Redstone::Kind::Piston;mover.facing=Redstone::Face::East;
+        world.setBlock(-2,250,8,Redstone::block(mover));
+        world.placePlayerBlock({-1,250,8},BlockId::LEAVES);
+        world.setBlock(-3,250,8,Redstone::block(constant));
+        tick(1);
+        require(!world.pistonMotions().empty(),"leaf piston did not start");
+        world.beginModifiedChunkAutosave();while(!world.flushModifiedChunks(32)){}
+        drainWorkers(world,pool);world.resetForNewSeed(1001);loadTarget(world);generateTarget(world,pool);
+        tick(4);
+        size_t budget=2048;
+        BlockBehaviorRegistry::onRandomTick(world,{0,250,8},BlockId::LEAVES,5,budget);
+        tick(1);
+        require(world.getBlock(0,250,8)==BlockId::LEAVES,"piston journal lost leaf provenance");
+
+        world.setBlock(-2,250,10,Redstone::block(mover));
+        world.setBlock(-1,249,10,BlockId::STONE);
+        world.setBlock(-1,250,10,BlockId::GRAVEL);
+        world.setBlock(-3,250,10,Redstone::block(constant));
+        tick(6);
+        const auto starts=world.takeFallingBlocks();
+        require(std::count(starts.begin(),starts.end(),glm::ivec3(0,250,10))==1,"pushed gravel lost gravity");
+        world.setBlock(5,250,10,BlockId::RED_SAND);
+        tick(1);
+        world.beginModifiedChunkAutosave();while(!world.flushModifiedChunks(32)){}
+        drainWorkers(world,pool);world.resetForNewSeed(1001);loadTarget(world);generateTarget(world,pool);
+        tick(1);
+        const auto resumed=world.takeFallingBlocks();
+        require(std::count(resumed.begin(),resumed.end(),glm::ivec3(5,250,10))==1,"gravity timer lost remaining tick");
         drainWorkers(world,pool);
     }
     // Warm chunks remain in CPU memory but are outside the active simulation.
