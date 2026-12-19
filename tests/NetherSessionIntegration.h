@@ -111,8 +111,16 @@ inline int run() {
         SessionScenario::portalRule(session,false);
         check(!SessionScenario::tickPortals(session,.05f),"disabled portal rule");
         SessionScenario::portalRule(session,true);
+        // Model a prefetched mesh finishing after the last Overworld upload
+        // poll. Its stale result still needs consuming before retirement.
+        auto* pending = ow.getChunk(5,5);
+        pending->generated = true;
+        pending->pendingMeshRevision = pending->dataRevision() + 1;
+        pending->meshInProgress = true;
+        pending->meshReady = true;
         check(SessionScenario::tickPortals(session,.05f)&&session.activeDimension()==DimensionId::Overworld,"creative immediate return");
         SessionScenario::netherReady(session);
+        check(ow.chunkState(5,5)==World::QueryState::Unloaded,"return must retire the stale prefetch");
         check(player.experience().level()==31&&player.experience().points()==30,"experience survives creative mode and portal return");player.experience().clear();
         // Both equal-distance candidates must resolve to the same stable origin.
         frame(nether,{-8,65,8});frame(nether,{7,65,8});

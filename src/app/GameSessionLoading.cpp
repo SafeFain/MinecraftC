@@ -272,6 +272,13 @@ bool GameSession::advanceLoading(
         // here keeps the shared worker pool busy even after coverage is 100%.
         world().updateLod(player.getPosition(), false);
         world().processCompletedLod(renderer, false);
+    } else if (!world().streamingTargetReady()) {
+        // A previous visit can leave a finished prefetch awaiting the main
+        // thread. Retirement waits for meshInProgress to clear, so deferring
+        // this handoff until after generation would block the gate itself.
+        world().processCompletedMeshes(
+            renderer, Config::LOADING_MESH_UPLOADS_PER_FRAME,
+            Config::LOADING_MESH_UPLOAD_BYTES_PER_FRAME);
     }
     const auto progress = world().loadingProgress();
     if (!loadingGenerationComplete || !world().streamingTargetReady() ||
