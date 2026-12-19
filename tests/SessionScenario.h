@@ -130,11 +130,11 @@ struct SessionScenario {
     static void tickDaylight(GameSession& s,float dt) {s.updateDaylight(dt,true);}
     static void tickWeather(GameSession& s) {runtime(s,s.activeDimension()).weather.tick(s.metadata().gameRules.boolean(GameRuleId::AdvanceWeather));}
     static void tickLanPlayers(GameSession& s,float dt) {s.updatePlaying(dt,nullptr,{},false);}
-    static void tickLanSleep(GameSession& s,float dt) {
+    static void commitLanTicks(GameSession& s,float dt) {
         tickLanPlayers(s,dt);
         // A network-only pump cannot commit a suspended simulation tick.
         for (int i=0;i<512 && s.simulationStats().debt;++i) tickLanPlayers(s,0);
-        if (s.simulationStats().debt) throw std::runtime_error("LAN sleep tick did not commit");
+        if (s.simulationStats().debt) throw std::runtime_error("LAN simulation ticks did not commit");
     }
     static void waitLanWorkers(GameSession& s) {context(s)->workers.waitIdle();}
     static void processCompletedGenerations(GameSession& s) {world(s).processCompletedGenerations();}
@@ -296,7 +296,7 @@ struct SessionScenario {
     }
     static bool skipLanNight(GameSession& s,DimensionId) {
         const bool night=s.isNight();
-        tickLanSleep(s,.05f);
+        commitLanTicks(s,.05f);
         return night&&!s.isNight();
     }
     static void pumpExtra(GameSession& s) {

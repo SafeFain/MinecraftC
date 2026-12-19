@@ -116,7 +116,12 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         MC_ActionTarget clientTarget{};clientTarget.size=sizeof(clientTarget);check(clientSession.pluginActionTarget(peer,"capability_native:blink",true,clientTarget)&&clientTarget.valid,"client target from loaded replica");
         check(!clientSession.pluginExecuteAction(peer,"capability_native:blink"),"client cannot execute gameplay action");
         clientSession.setLocalControl(true);clientSession.handleMouseButton(MouseButton::Right,ButtonAction::Press);for(int i=0;i<20;++i)pump();
-        SessionScenario::tickLanPlayers(hostSession,.05f);
+        // Force the guest action to run before the host can publish its tick.
+        GameSession::Feedback feedback;
+        feedback.simulationSlice=std::chrono::nanoseconds::zero();
+        hostSession.updatePlaying(.05f,nullptr,feedback,false);
+        check(hostSession.tickInProgress(),"guest action must exercise a suspended tick");
+        SessionScenario::commitLanTicks(hostSession,0);
         check(guest.player.getPosition().x==2.5&&guest.player.activeItem().damage==1,"guest use executes own action with one cost");
         check(hostSession.playerState().activeItem().empty(),"guest action never costs host inventory");
         for(int i=0;i<60&&clientSession.playerState().activeItem().damage!=1;++i)pump();
@@ -127,7 +132,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         // after release, and the host derives the destination from that intent.
         const auto contextStaff=Plugins::resolveItem("capability_native:context_staff");
         guest.player.inventory().slot(0)={contextStaff,1,0};guest.player.setPosition({.5,1.01,.5});
-        SessionScenario::tickLanPlayers(hostSession,.2f); // Polling alone does not advance the previous use cooldown.
+        SessionScenario::commitLanTicks(hostSession,.2f); // Polling alone does not advance the previous use cooldown.
         for(int i=0;i<100&&clientSession.playerState().activeItem().id!=contextStaff;++i)pump();
         check(clientSession.playerState().activeItem().id==contextStaff,"V2 LAN item replica");
         InputState sneak;std::array<InputBinding,INPUT_ACTION_COUNT> emptyBindings{};
@@ -135,12 +140,20 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         sneak.beginFrame();sneak.clearVirtual();sneak.update(emptyBindings);clientSession.handleMovement(sneak,0);
         check(clientSession.playerState().sneakInput(),"toggle sneak lost intent after release");
         for(int i=0;i<20;++i)pump();
-        SessionScenario::tickLanPlayers(hostSession,.05f); // Observe Use released before the next press edge.
+        SessionScenario::commitLanTicks(hostSession,.05f); // Observe Use released before the next press edge.
         check(!clientSession.pluginExecuteAction(peer,"capability_native:context"),"client executed V2 authority action");
-        clientSession.handleMouseButton(MouseButton::Right,ButtonAction::Press);for(int i=0;i<20;++i)pump();SessionScenario::tickLanPlayers(hostSession,.05f);
+        clientSession.handleMouseButton(MouseButton::Right,ButtonAction::Press);for(int i=0;i<20;++i)pump();SessionScenario::commitLanTicks(hostSession,.05f);
         check(guest.player.sneakInput()&&guest.player.getPosition().x==-1.5,"LAN V2 used key release or old preview instead of latched intent");
+        // The sneaking blink crosses into chunk -1. This hand-built scene has
+        // no generator, so supply its western neighbors for the release tick.
+        for(int cz=-1;cz<=1;++cz) {
+            auto* chunk=SessionScenario::world(hostSession).getChunk(-2,cz);
+            for(int x=0;x<16;++x)for(int z=0;z<16;++z)chunk->setBlock(x,0,z,BlockId::STONE);
+            chunk->generated=true;
+            chunk->lifecycle=Chunk::LifecycleState::Renderable;
+        }
         clientSession.handleMouseButton(MouseButton::Right,ButtonAction::Release);clientSession.setToggleSneak(false);sneak.beginFrame();sneak.update(emptyBindings);clientSession.handleMovement(sneak,0);
-        for(int i=0;i<20;++i)pump();SessionScenario::tickLanPlayers(hostSession,.05f);
+        for(int i=0;i<20;++i)pump();SessionScenario::commitLanTicks(hostSession,.05f);
         MC_ParticleEmission networkEmission{sizeof(networkEmission),0,3,0,"capability_native:spark",{2.5,2,0}};
         const auto before=SessionScenario::particleCount(clientSession);check(hostSession.pluginEmitParticle(networkEmission),"host world particle emission");for(int i=0;i<30;++i)pump();
         check(SessionScenario::particleCount(clientSession)==before+3,"dimension-scoped particles reach LAN client");

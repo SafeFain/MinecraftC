@@ -232,7 +232,7 @@ inline int run(const std::filesystem::path& assets) {
     SessionScenario::setRules(host, rules);
     require(SessionScenario::skipLanNight(host, DimensionId::Overworld) && !host.isNight() && guest.sleep == 3,
             "sleep percentage considers eligible players in the dimension");
-    SessionScenario::tickLanSleep(host, .4f);
+    SessionScenario::commitLanTicks(host, .4f);
     require(guest.sleep == 0 && guest.profile.bedSpawn == glm::ivec3(2, 1, 0), "guest wake and personal bed spawn are independent");
     guest.player.setPosition({.5, 1.01, .5}); guest.lastStateSent = -1;
     for (int i = 0; i < 20; ++i) pump();
