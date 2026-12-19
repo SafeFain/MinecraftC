@@ -60,37 +60,63 @@ void main() {
     vec2 n = grad/max(length(grad),.001);
     float alpha = 1.-smoothstep(-.75,.75,d);
     float depth = max(-d,0.)/scale;
-    float bevel = min(radius/scale,mix(7.,14.,panel));
-    float edge = 1.-smoothstep(0.,bevel,depth);
-    float rim = 1.-smoothstep(.15,1.4+.6*focus,depth);
-    float fresnel = edge*edge*edge;
-    vec2 texel = 1./vec2(textureSize(backdrop,0));
-    vec2 bend = n*texel*scale*bevel*(.76+.22*hover-.18*press)*edge;
-    vec2 refracted = uv-bend;
-    vec3 sharp = sampleSharp(refracted);
-    sharp.r = sampleSharp(refracted-.045*bend).r;
-    sharp.b = sampleSharp(refracted+.045*bend).b;
-    vec3 soft = linearize(texture(blurred,uv-.45*bend).rgb);
-    vec3 bg = mix(soft,sharp,.10+.80*edge);
-
-    // Compress bright skies and snow beneath labels, keeping dark scenes legible.
-    float lum = dot(bg,vec3(.2126,.7152,.0722));
-    vec3 tint = pow(g.tint.rgb,vec3(2.2));
-    vec3 body = mix(bg/(1.+lum*5.5),tint,g.tint.a);
-    body += vec3(.014,.021,.025)*(1.-smoothstep(-1.,1.,p.y/halfSize.y))*(1.-panel);
-    body *= 1.+.14*hover-.18*press;
     vec2 light = (g.sampling.xy-.5)*g.rect.zw;
-    // A gently curved face sweeps the highlight along straight edges too.
-    vec2 face = normalize(n+.52*p/halfSize+vec2(.0001));
-    vec2 direction = normalize(vec2(-.66,-.75)+.48*hover*(light/halfSize));
-    float spec = pow(max(dot(face,direction),0.),6.)+.72*pow(max(dot(face,-direction),0.),8.);
-    float spot = exp(-dot(p-light,p-light)/max(1.,9.*halfSize.y*halfSize.y));
-    vec3 ice = vec3(.76,.96,1.);
-    vec3 accent = g.tint.r>g.tint.g ? vec3(1.,.32,.26) : vec3(.22,1.,.72);
-    body += ice*hover*spot*(.047+.12*edge);
-    body += mix(bg,ice,.06)*edge*.40;
-    body *= 1.-.32*edge*(1.-rim);
-    body += ice*(.012+.16*spec)*fresnel;
-    body += mix(ice,accent,max(focus,.55*hover))*rim*(.052+.68*spec+.35*focus+.15*hover);
+    vec2 delta = (p-light)/scale;
+    vec3 tint = pow(g.tint.rgb,vec3(2.2));
+    if (panel < .5) {
+        // Controls blend over the continuous lens. Never reintroduce sharp
+        // backdrop detail beneath a label, even while tracking the pointer.
+        float spot = exp(-dot(delta,delta)/(82.*82.));
+        float sheen = .014*(1.-p.y/halfSize.y);
+        vec3 fill = tint + vec3(sheen+.025*hover+.075*spot*hover*(1.-focus));
+        fill *= 1.-.42*press;
+        float ring = focus*(1.-smoothstep(1.6,2.2,depth));
+        vec3 ink = mix(fill,vec3(.83,.91,.96),ring);
+        outColor = vec4(encode(ink),alpha*g.shape.w*mix(g.tint.a,1.,ring));
+        return;
+    }
+
+    // Bend the view ray through a rolled lip (air to glass, IOR 1.48).
+    // The shallow curvature across the face also bows lines that intersect
+    // a straight edge at right angles. Keep distances in logical pixels.
+    float bevel = clamp(radius/scale,1.,22.);
+    float roll = max(0.,1.-depth/bevel);
+    vec2 pos = p/halfSize;
+    vec2 tangent = pos-n*dot(pos,n);
+    vec2 slope = .96*n*roll*roll + (.035+.21*roll)*pos + .72*roll*tangent;
+    float sinI = min(length(slope),.965);
+    float cosI = sqrt(1.-sinI*sinI);
+    float sinT = sinI/1.48;
+    float cosT = sqrt(1.-sinT*sinT);
+    float shift = (sinI*cosT-cosI*sinT)/(cosI*cosT+sinI*sinT);
+    vec2 ray = slope/max(.001,length(slope));
+    vec2 texel = 1./vec2(textureSize(backdrop,0));
+    vec2 refracted = uv-ray*texel*scale*bevel*1.22*shift;
+    // Sample the soft and sharp images along the same ray. A wider
+    // footprint on the face keeps scenery from competing with the text.
+    vec2 spread = texel*scale*3.5;
+    vec3 soft = .25*(linearize(texture(blurred,refracted+spread).rgb)
+                   + linearize(texture(blurred,refracted-spread).rgb)
+                   + linearize(texture(blurred,refracted+vec2(spread.x,-spread.y)).rgb)
+                   + linearize(texture(blurred,refracted+vec2(-spread.x,spread.y)).rgb));
+    float edge = smoothstep(.10,.69,roll);
+    vec3 bg = mix(soft,sampleSharp(refracted),edge*.92);
+    float lum = dot(bg,vec3(.2126,.7152,.0722));
+    vec3 transmission = mix(vec3(lum),bg,.76+.18*edge);
+    float gain = inversesqrt(1.+lum*lum*mix(87.,8.,edge));
+    vec3 body = mix(transmission*gain,tint,g.tint.a*(1.-.72*edge));
+
+    // Directional glints are confined to the grazing angles. The ambient
+    // reflection follows the pointer without adding a uniform luminous rim.
+    vec2 face = normalize(n+.46*pos+vec2(.0001));
+    vec2 dir = normalize(vec2(-.64,-.77)+.36*light/halfSize);
+    float incidence = dot(face,dir);
+    float spec = pow(max(incidence,0.),12.)+.52*pow(max(-incidence,0.),16.);
+    float rim = 1.-smoothstep(.0,1.1,depth);
+    float fresnel = .038+.962*pow(1.-cosI,5.);
+    float spot = exp(-dot(delta,delta)/(125.*125.));
+    body *= 1.-.16*edge*(1.-rim);
+    body += vec3(.91,.96,1.)*(fresnel*(.06+edge*(.42*spec+.20*spot))
+                          + rim*(.032+.29*spec+.075*spot));
     outColor = vec4(encode(body),alpha*g.shape.w);
 }

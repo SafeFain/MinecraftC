@@ -118,7 +118,7 @@ void LanMenu::render(UIRenderer& ui, int width, int height) {
     updateLabels();
     const auto glass = drawBackdrop(ui,float(width),float(height),
         m_actions.host ? MenuBackdrop::World : MenuBackdrop::Blocks);
-    const float panelHeight = m_browsing ? 650.0f : 490.0f;
+    const float panelHeight = 100.f + 52.f*static_cast<float>(m_buttons.size()-1);
     const UiMenuFooter footer(width,height);
     const UiCanvasFit fit(static_cast<float>(width), height-footer.contentBottom, 520, panelHeight);
     const float s = fit.scale, x = fit.x, y = fit.y+footer.contentBottom;
@@ -126,9 +126,9 @@ void LanMenu::render(UIRenderer& ui, int width, int height) {
     UiTheme::textWithShadow(ui, m_localization.text(m_actions.host ? "lan.host_title" : "lan.join_title"), x+20*s, y+(panelHeight-42)*s, 1.8f*s, UiTheme::TEXT);
     const std::string status = !m_error.empty() ? m_error : m_actions.status ? m_actions.status() : "";
     if (!status.empty()) {
-        const auto lines = wrapTextPixels(status, 480*s, [&](const std::string& text) { return ui.measureText(text, .8f*s).x; });
+        const auto lines = wrapTextPixels(status, 480*s, [&](const std::string& text) { return ui.measureText(text, 1.f*s).x; });
         for (size_t i = 0; i < std::min<size_t>(2, lines.size()); ++i)
-            UiTheme::textWithShadow(ui, lines[i], x+20*s, y+(panelHeight-67-i*14)*s, .8f*s, UiTheme::TEXT_DIM);
+            UiTheme::textWithShadow(ui, lines[i], x+20*s, y+(panelHeight-67-i*14)*s, 1.f*s, UiTheme::TEXT_DIM);
     }
     for (size_t i = 0; i < m_buttons.size(); ++i) {
         if(i+1==m_buttons.size()){renderFooter(ui,m_buttons[i],width,height);continue;}

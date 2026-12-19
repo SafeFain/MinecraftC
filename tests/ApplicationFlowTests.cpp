@@ -595,7 +595,13 @@ int main(int argc,char** argv) try {
         Harness harness(root / "lan-cancellation", *window);
         require(harness.flow.joinLanGame("127.0.0.1", 9), "direct join enters pending network loading");
         require(harness.flow.state() == GameState::LoadingWorld && harness.session.joiningLan(), "pending room owns loading state");
+        simulateGlass=true;
+        glassDraws.clear();
         harness.ui.render(harness.session, harness.settings, harness.inputs, *window, GameState::LoadingWorld, false);
+        simulateGlass=false;
+        require(glassDraws.size()==2 && glassDraws[0].panel && !glassDraws[1].panel &&
+                glassDraws[1].bounds.y>glassDraws[0].bounds.y,
+                "pending connection keeps cancellation inside the loading lens");
         require(harness.ui.lanCancelRect.z > 0, "pending LAN loading exposes a pointer cancellation button");
         harness.router.handleKeyEvent(Key::Escape, 0, ButtonAction::Press, 0);
         require(harness.flow.state() == GameState::MainMenu && !harness.session.joiningLan(), "Escape cancels connection and releases replica ownership");
@@ -636,8 +642,13 @@ int main(int argc,char** argv) try {
                 "incomplete distant coverage keeps both progress values bounded below completion");
         recordUi = true;
         drawnLabels.clear();
+        simulateGlass=true;
+        glassDraws.clear();
         harness.ui.render(harness.session, harness.settings, harness.inputs,
                           *window, GameState::LoadingWorld, false);
+        simulateGlass=false;
+        require(glassDraws.size()==1 && glassDraws.front().panel,
+                "world loading uses one glass panel");
         require(drawnLabels.count("loading.lod") == 1 &&
                     drawnLabels.count("loading.preparing") == 0,
                 "the loading UI identifies distant terrain instead of completed chunks");

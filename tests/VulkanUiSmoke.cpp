@@ -587,7 +587,7 @@ int main(int argc,char** argv) try {
         };
         // A narrow stripe just inside the left bevel must bend toward the
         // outside. A second one across the flat center must lose contrast.
-        const auto lens = [&](bool glass, bool stripe, float light, float opacity=1.f) {
+        const auto lens = [&](bool glass, bool stripe, float light, float opacity=1.f, int control=0) {
             return iconImage([&] {
                 ui.drawRect(0,0,200,160,{.12f,.15f,.18f,1});
                 if (stripe) {
@@ -605,6 +605,9 @@ int main(int argc,char** argv) try {
                     style.hover=1;
                     style.opacity=opacity;
                     ui.drawGlass(style);
+                    if (control)
+                        UiTheme::button(ui,62,60,84,40,"",control==2?
+                            UiTheme::WidgetState::Selected:UiTheme::WidgetState::Normal);
                     ui.endMenuGlass();
                 }
                 ui.drawRect(72,70,1,20,{1,1,1,1});
@@ -622,6 +625,17 @@ int main(int argc,char** argv) try {
         if (green(left,43)-green(clear,43)<12 || green(left,100)>=green(plain,100)-40 ||
             green(left,72)<250 || green(left,71)>210)
             throw std::runtime_error("Glass bevel, blur or sharp foreground failed");
+        // Check the idle rim on a uniform panel, away from the green stripe's
+        // blur footprint. Compare the striped and plain controls separately.
+        const auto flat=lens(true,false,60,1,1), idle=lens(true,true,60,1,1);
+        const auto focused=lens(true,true,60,1,2);
+        if (green(flat,62)>green(flat,66)+15)
+            throw std::runtime_error("Idle glass control has a luminous rim");
+        if (green(idle,100)-green(idle,96)>12 ||
+            green(idle,100)-green(flat,100)>green(left,100)-green(clear,100)+2)
+            throw std::runtime_error("Glass control restored sharp background detail");
+        if (green(focused,63)<green(idle,63)+60 || green(focused,100)>165)
+            throw std::runtime_error("Glass focus outline or center contrast failed");
         if (width>=360 && height>=280) {
             ui.setCanvas(4,3,width*.5f,height*.5f);
             const auto scaled=lens(false,true,60), scaledRepeat=lens(false,true,60);

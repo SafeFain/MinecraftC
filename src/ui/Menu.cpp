@@ -64,7 +64,7 @@ bool Button::containsPoint(float px, float py) const {
            py >= m_y && py <= m_y + m_h;
 }
 
-void Button::render(UIRenderer& ui) const {
+void Button::render(UIRenderer& ui, bool detached) const {
     UiTheme::WidgetState state = UiTheme::WidgetState::Normal;
     if (m_enabled) {
         if (m_pressed && m_hovered) state = UiTheme::WidgetState::Pressed;
@@ -73,18 +73,19 @@ void Button::render(UIRenderer& ui) const {
     }
     const float alpha=m_enabled?1.0f:.45f;
     if (m_detail.empty()) {
-        UiTheme::button(ui, m_x, m_y, m_w, m_h, m_label, state, m_danger,0,alpha,-1,-1,m_primary,m_bottomInset,&m_feedback);
+        UiTheme::button(ui, m_x, m_y, m_w, m_h, m_label, state, m_danger,0,alpha,-1,-1,m_primary,m_bottomInset,&m_feedback,detached);
         return;
     }
-    UiTheme::button(ui, m_x, m_y, m_w, m_h, "", state, m_danger,0,alpha,-1,-1,m_primary,m_bottomInset,&m_feedback);
-    const float padding = std::min(5.0f, m_h * 0.12f);
-    const float scale = std::min(1.4f, (m_h - 2.0f * padding - 2.0f) / 28.0f);
+    UiTheme::button(ui, m_x, m_y, m_w, m_h, "", state, m_danger,0,alpha,-1,-1,m_primary,m_bottomInset,&m_feedback,detached);
+    const float textHeight = m_h - m_bottomInset;
+    const float padding = std::min(5.0f, textHeight * 0.12f);
+    const float scale = std::min(1.4f, (textHeight - 2.0f * padding - 2.0f) / 28.0f);
     const auto color = glm::mix(UiTheme::TEXT,UiTheme::TEXT_HOVER,m_feedback.hoverAmount());
     const float labelScale = fittedTextScale(ui, m_label, scale, m_w - 20.0f);
     const float detailScale = fittedTextScale(ui, m_detail, scale * 0.85f, m_w - 20.0f);
-    UiTheme::textWithShadow(ui, m_label, m_x + 10.0f, m_y + m_h * 0.5f + 1.0f,
+    UiTheme::textWithShadow(ui, m_label, m_x + 10.0f, m_y + m_bottomInset + textHeight * 0.5f + 1.0f,
                             labelScale,color,alpha);
-    UiTheme::textWithShadow(ui, m_detail, m_x + 10.0f, m_y + padding,
+    UiTheme::textWithShadow(ui, m_detail, m_x + 10.0f, m_y + m_bottomInset + padding,
                             detailScale,ui.menuGlass() ? glm::vec3(.84f,.91f,.94f) : UiTheme::TEXT_DIM,alpha);
 }
 
@@ -127,7 +128,7 @@ void Menu::renderFooter(UIRenderer& ui, Button& button, int width, int height) {
     button.setPosition(footer.x, footer.y);
     button.setSize(footer.width, footer.height);
     prepareButton(button);
-    button.render(ui);
+    button.render(ui,true);
 }
 
 void Menu::cancelButtons(std::vector<Button>& buttons) {
@@ -587,7 +588,9 @@ void MainMenu::render(UIRenderer& ui,int screenWidth,int screenHeight) {
     const bool wideHome=home&&w>=800;
     const float panelW=std::min(home?400.0f:600.0f,w-32);
     const float panelX=wideHome?w-panelW-48:(w-panelW)*.5f;
-    const float panelH=home?std::min(h-32,wideHome?280.0f:400.0f):h-32;
+    const float homeRows=static_cast<float>(m_buttons.size()-1);
+    const float homeHeight=(wideHome?32.f:152.f)+homeRows*52.f;
+    const float panelH=home?std::min(h-32,homeHeight):h-32;
     const float panelY=(h-panelH)*.5f;
     UiTheme::panel(ui,panelX,panelY,panelW,panelH,UiTheme::PANEL);
     const std::string title=home?"MINECRAFTC":m_localization.text(
@@ -617,8 +620,7 @@ void MainMenu::render(UIRenderer& ui,int screenWidth,int screenHeight) {
     const float contentX=panelX+20;
     if (home) {
         const float gap=h<400?4:8;
-        const float rows=static_cast<float>(m_buttons.size()-1);
-        const float buttonH=std::min(48.0f,(contentTop-contentBottom-gap*(rows-1))/rows);
+        const float buttonH=std::min(48.0f,(contentTop-contentBottom-gap*(homeRows-1))/homeRows);
         for (size_t i=0;i<m_buttons.size();++i) {
             if (i+1==m_buttons.size()) {
                 m_buttons[i].setPosition(w-116,4);m_buttons[i].setSize(100,24);
@@ -626,7 +628,7 @@ void MainMenu::render(UIRenderer& ui,int screenWidth,int screenHeight) {
                 m_buttons[i].setPosition(contentX,contentTop-buttonH-i*(buttonH+gap));
                 m_buttons[i].setSize(contentW,buttonH);
             }
-            prepareButton(m_buttons[i]);m_buttons[i].render(ui);
+            prepareButton(m_buttons[i]);m_buttons[i].render(ui,i+1==m_buttons.size());
         }
     } else if (m_page==Page::Create || m_page==Page::Language) {
         const bool languagePage=m_page==Page::Language;
@@ -955,7 +957,8 @@ void renderActionMenu(UIRenderer& ui,int width,int height,const std::string& tit
     const float px=(width-w)*.5f,py=footer.contentBottom+(height-footer.contentBottom-ph)*.5f;
     UiTheme::panel(ui,px,py,w,ph);
     const float scale=fittedTextScale(ui,title,2.4f,w-40);
-    UiTheme::textWithShadow(ui,title,px+20,py+ph-48,scale,UiTheme::TEXT);
+    const float titleX=ui.menuGlass()?(width-ui.measureText(title,scale).x)*.5f:px+20;
+    UiTheme::textWithShadow(ui,title,titleX,py+ph-48,scale,UiTheme::TEXT);
     size_t row=0;
     for (size_t i=0;i<buttons.size();++i) {
         if (static_cast<int>(i)==footerIndex || static_cast<int>(i)==secondFooter) continue;
@@ -965,10 +968,10 @@ void renderActionMenu(UIRenderer& ui,int width,int height,const std::string& tit
     const float footerW=secondFooter>=0?std::min(600.0f,width-32.0f):footer.width;
     const float bw=secondFooter>=0?(footerW-gap)*.5f:footerW;
     auto& back=buttons[static_cast<size_t>(footerIndex)];
-    back.setPosition((width-footerW)*.5f,footer.y);back.setSize(bw,footer.height);back.render(ui);
+    back.setPosition((width-footerW)*.5f,footer.y);back.setSize(bw,footer.height);back.render(ui,true);
     if (secondFooter>=0) {
         auto& other=buttons[static_cast<size_t>(secondFooter)];
-        other.setPosition((width-footerW)*.5f+bw+gap,footer.y);other.setSize(bw,footer.height);other.render(ui);
+        other.setPosition((width-footerW)*.5f+bw+gap,footer.y);other.setSize(bw,footer.height);other.render(ui,true);
     }
 }
 }

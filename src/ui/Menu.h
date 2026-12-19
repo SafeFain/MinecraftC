@@ -75,7 +75,7 @@ public:
     bool isEnabled() const { return m_enabled; }
     void inheritFeedback(const Button& previous) { m_feedback = previous.m_feedback; }
 
-    void render(UIRenderer& ui) const;
+    void render(UIRenderer& ui, bool detached=false) const;
     void activate();
 
     float x() const { return m_x; }

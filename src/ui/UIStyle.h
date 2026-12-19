@@ -156,7 +156,7 @@ inline void panel(T& ui,float x,float y,float w,float h,
     glass.panel = true;
     glass.bounds = {x,y,w,h};
     glass.radius = std::min(24.f,.25f*std::min(w,h));
-    glass.tint = {.068f,.14f,.18f,.52f};
+    glass.tint = {.12f,.15f,.19f,.31f};
     glass.opacity = alpha;
     const bool transparent = glassEnabled(ui);
     rounded(ui,x,y-3,w,h,transparent ? glass.radius : PANEL_RADIUS+1,glm::vec4(0,0,0,.16f*alpha));
@@ -175,7 +175,7 @@ inline void button(T& ui,float x,float y,float w,float h,
                    const std::string& label,WidgetState state,bool danger=false,
                    float textScale=0,float alpha=1,float hoverBlend=-1,
                    float pressBlend=-1,bool primary=false,float bottomInset=0,
-                   UiFeedback* feedback=nullptr) {
+                   UiFeedback* feedback=nullptr,bool detached=false) {
     if (w<=0 || h<=0) return;
     if (feedback) feedback->sample(ui.frameSerial(),ui.frameDelta(),
         state==WidgetState::Hover,state==WidgetState::Selected,state==WidgetState::Pressed);
@@ -192,25 +192,25 @@ inline void button(T& ui,float x,float y,float w,float h,
     // Only the drawn body contracts; its hit rectangle stays fixed.
     const float inset=std::min(1.0f,std::min(w,h)*.04f)*press;
     UiGlassStyle glass;
-    const float lift = hover*(1-press);
-    glass.bounds = {x+inset,y+inset+lift,w-2*inset,h-2*inset};
-    glass.radius = std::min(16.f,h*.42f);
-    glass.tint = danger ? glm::vec4(.59f,.14f,.16f,.54f) :
-        primary ? glm::vec4(.08f,.51f,.36f,.52f) : glm::vec4(.13f,.24f,.29f,.24f);
+    glass.bounds = {x+inset,y+inset,w-2*inset,h-2*inset};
+    glass.radius = std::min(10.f,h*.29f);
+    // Detached footer actions need their own contrast against the world.
+    glass.tint = detached ? glm::vec4(.16f,.20f,.24f,.92f) :
+        danger ? glm::vec4(.53f,.25f,.26f,.56f) :
+        primary ? glm::vec4(.25f,.47f,.42f,.55f) : glm::vec4(.40f,.44f,.48f,.245f);
     glass.opacity = alpha;
     glass.hover = hover;
     glass.focus = focus;
     glass.press = press;
-    const bool transparent = glassEnabled(ui);
-    rounded(ui,x,y-2+press,w,h,transparent ? glass.radius : BUTTON_RADIUS,
-            glm::vec4(0,0,0,.15f*alpha*(1-.7f*press)));
-    if (!glassSurface(ui,glass))
+    if (!glassSurface(ui,glass)) {
+        rounded(ui,x,y-2+press,w,h,BUTTON_RADIUS,glm::vec4(0,0,0,.15f*alpha*(1-.7f*press)));
         outline(ui,x+inset,y+inset,w-2*inset,h-2*inset,BUTTON_RADIUS,
                 withAlpha(fill,alpha),withAlpha(border,alpha),1+std::max(hover,focus));
+    }
     if (textScale<=0) textScale=std::clamp((h-bottomInset-12)/14,0.85f,1.35f);
     textScale=fittedScale(ui,label,textScale,w-2*std::min(12.0f,w*.08f));
     const auto size=ui.measureText(label,textScale);
-    textWithShadow(ui,label,x+(w-size.x)*.5f,y+(h-size.y+bottomInset)*.5f-press+(transparent ? lift : 0),
+    textWithShadow(ui,label,x+(w-size.x)*.5f,y+(h-size.y+bottomInset)*.5f-press,
                    textScale,glm::mix(TEXT,TEXT_HOVER,hover),alpha);
 }
 
@@ -510,9 +510,9 @@ inline void menuBackground(T& ui,float w,float h,bool glass = false) {
             static_cast<float>(std::cos(time*tau/(40+i%4*6)+phase))-side*.5f;
         const float light=.5f+.5f*static_cast<float>(std::sin(time*tau/(12+i%7*2)+phase));
         const glm::vec3 color=colors[static_cast<size_t>(i)%colors.size()]*(.80f+.20f*light);
-        rect(ui,x,y,side,side,glm::vec4(color,glass ? .32f+.22f*light : .22f+.14f*light));
+        rect(ui,x,y,side,side,glm::vec4(color,glass ? .23f+.17f*light : .22f+.14f*light));
         const float edge=side*.10f;
-        rect(ui,x,y+side-edge,side,edge,glm::vec4(.68f,.91f,.87f,glass ? .17f : .10f));
+        rect(ui,x,y+side-edge,side,edge,glm::vec4(.68f,.91f,.87f,glass ? .12f : .10f));
         rect(ui,x+side-edge,y,edge,side-edge,glm::vec4(.06f,.19f,.26f,glass ? .21f : .13f));
     }
     // Exposed titles sit on the left on wide screens; footers sit at the bottom.

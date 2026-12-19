@@ -280,8 +280,9 @@ void GameUiController::render(
         const auto& progress = loading.progress;
         const float fraction = loading.fraction;
         renderer.beginUIFrame(uiWidth, uiHeight);
-        UiTheme::dirtBackground(renderer, static_cast<float>(uiWidth),
-                                static_cast<float>(uiHeight));
+        UiTheme::menuBackground(renderer, static_cast<float>(uiWidth),
+                                static_cast<float>(uiHeight), true);
+        renderer.beginMenuGlass({static_cast<float>(mouseScreenX), static_cast<float>(mouseScreenY)});
         const std::string title = session.joiningLan()&&!session.lanWorldReady()?localization.text("lan.connecting"):
             localization.format("loading.enter_dimension",{localization.dimensionName(session.activeDimension())});
         const std::string status =
@@ -298,30 +299,35 @@ void GameUiController::render(
         const float barWidth=std::max(1.0f,std::min(420.0f,uiWidth-80.0f));
         const float panelW = barWidth + 64.0f;
         const float panelX = (uiWidth - panelW) * 0.5f;
-        const float panelY=std::max(8.0f,(uiHeight-150.0f)*.5f);
-        const float panelH = 150.0f;
+        // Reserve the cancel action inside the same lens, even on short canvases.
+        const float actionH = session.joiningLan() ? 52.f : 0.f;
+        const float fit = std::min(1.f,(uiHeight-16.f)/(150.f+actionH));
+        const float panelH = (150.f+actionH)*fit;
+        const float panelY = (uiHeight-panelH)*.5f;
+        const float contentY = panelY+actionH*fit;
         UiTheme::panel(renderer, panelX, panelY, panelW, panelH,
                        UiTheme::PANEL, {}, 1.0f);
-        const float titleScale=UiTheme::fittedScale(renderer,title,2.4f,panelW-40);
+        const float titleScale=UiTheme::fittedScale(renderer,title,2.4f*fit,panelW-40);
         const auto titleSize=renderer.measureText(title,titleScale);
         UiTheme::textWithShadow(renderer, title,
-            (uiWidth - titleSize.x) * 0.5f, panelY + panelH - 48.0f,titleScale,
+            (uiWidth - titleSize.x) * 0.5f, panelY + panelH - 48.f*fit,titleScale,
             UiTheme::TEXT_TITLE, 1.0f, 2.0f, -2.0f);
-        const float statusScale=UiTheme::fittedScale(renderer,status,1.1f,panelW-40);
+        const float statusScale=UiTheme::fittedScale(renderer,status,1.2f*fit,panelW-40);
         const auto statusSize=renderer.measureText(status,statusScale);
         UiTheme::textWithShadow(renderer, status,
-            (uiWidth - statusSize.x) * 0.5f, panelY + 60.0f,statusScale,
+            (uiWidth - statusSize.x) * 0.5f, contentY + 60.f*fit,statusScale,
             glm::vec3(0.82f));
         const float barX = panelX + 32.0f;
-        const float barY = panelY + 26.0f;
-        UiTheme::progressBar(renderer, barX, barY, barWidth, 16.0f, fraction,
+        const float barY = contentY + 30.f*fit;
+        UiTheme::progressBar(renderer, barX, barY, barWidth, 10.f*fit, fraction,
                              UiTheme::ACCENT);
         if (session.joiningLan()) {
-            const float cancelWidth = std::min(260.0f, static_cast<float>(uiWidth - 24));
-            lanCancelRect = {(uiWidth - cancelWidth) * .5f, std::max(4.0f, panelY - 48), cancelWidth, 40};
+            const float cancelWidth = std::min(260.f, barWidth);
+            lanCancelRect = {(uiWidth - cancelWidth) * .5f, panelY + 20.f*fit, cancelWidth, 40.f*fit};
             UiTheme::button(renderer, lanCancelRect.x, lanCancelRect.y, lanCancelRect.z, lanCancelRect.w,
                 localization.text("lan.cancel_connect"), lanCancelContains(mouseScreenX, mouseScreenY) ? UiTheme::WidgetState::Hover : UiTheme::WidgetState::Normal);
         }
+        renderer.endMenuGlass();
         renderer.endUIFrame();
     }
 

@@ -507,14 +507,17 @@ void SettingsMenu::render(UIRenderer& ui, int width, int height) {
         m_page == SettingsPage::Touch ? "settings.touch_title" : "settings.title");
     const int columns=width<440?1:2;
     const size_t contentCount=m_buttons.size()-(m_backButton>=0?1:0);
-    const int rows=static_cast<int>((contentCount+columns-1)/columns)+(m_backButton>=0?1:0);
+    const int rows=static_cast<int>((contentCount+columns-1)/columns);
+    const bool hasHelp = m_page == SettingsPage::KeyboardMouse ||
+                         m_page == SettingsPage::Controller ||
+                         m_page == SettingsPage::Lod;
     const UiMenuFooter footer(width, height);
     const float panelW=std::min(m_page == SettingsPage::Quality ? 1000.0f : 640.0f,width-16.0f);
     const float panelH=std::min(height-footer.contentBottom-6.0f,
-        m_page == SettingsPage::Quality ? static_cast<float>(height) : rows*49.0f+110.0f);
-    const float panelY=std::max(footer.contentBottom,(height-panelH)*.5f);
+        m_page == SettingsPage::Quality ? static_cast<float>(height) : rows*49.0f+88.0f+(hasHelp?26.0f:0.0f));
+    const float panelY=std::max(footer.contentBottom,(height-panelH)*.5f+14.f);
     UiTheme::panel(ui,(width-panelW)*.5f,panelY,panelW,panelH);
-    const float titleScale=UiTheme::fittedScale(ui,title,2.4f,width-48.0f);
+    const float titleScale=UiTheme::fittedScale(ui,title,2.4f,panelW-36.0f);
     const auto titleSize = ui.measureText(title,titleScale);
     const float titleY=panelY+panelH-
         (height<300 && m_page!=SettingsPage::Quality ? 34.0f : 54.0f);
@@ -525,9 +528,6 @@ void SettingsMenu::render(UIRenderer& ui, int width, int height) {
         renderFooter(ui, m_buttons[static_cast<size_t>(m_backButton)], width, height);
         return;
     }
-    const bool hasHelp = m_page == SettingsPage::KeyboardMouse ||
-                         m_page == SettingsPage::Controller ||
-                         m_page == SettingsPage::Lod;
     const bool standaloneBack = m_backButton >= 0 &&
         m_backButton + 1 == static_cast<int>(m_buttons.size());
     const SettingsButtonLayout layout = settingsButtonLayout(
@@ -541,7 +541,7 @@ void SettingsMenu::render(UIRenderer& ui, int width, int height) {
                                           "settings.lod_help")
                 : m_page == SettingsPage::Controller
                     ? "settings.controller_help" : "settings.controls_help");
-        const float helpScale=UiTheme::fittedScale(ui,help,1.0f,width-40.0f);
+        const float helpScale=UiTheme::fittedScale(ui,help,1.0f,panelW-36.0f);
         const auto helpSize = ui.measureText(help, helpScale);
         UiTheme::textWithShadow(ui, help, (width - helpSize.x) * .5f,
                                 layout.helpY,helpScale,UiTheme::TEXT_DIM);
@@ -664,13 +664,13 @@ void SettingsMenu::renderQualityTable(UIRenderer& ui, int width, int height, flo
     const float headerH = height < 300 ? 26.0f : 36.0f;
     const float headerY = titleY - headerH - 10;
     const float top = headerY - 4, bottom = footer.contentBottom;
-    constexpr float rowH = 23;
     m_totalRows = static_cast<int>(rows.size());
+    const float rowH = std::clamp((top-bottom-12.f)/m_totalRows,23.f,28.f);
     m_visibleRows = std::clamp(static_cast<int>((top - bottom) / rowH), 1, m_totalRows);
     m_rowOffset = std::clamp(m_rowOffset, 0, m_totalRows - m_visibleRows);
     const auto feature = m_localization.text("settings.quality_feature");
     UiTheme::textWithShadow(ui, feature, x + 4, headerY + 6,
-        UiTheme::fittedScale(ui, feature, .9f, labelW - 8), UiTheme::TEXT_DIM);
+        UiTheme::fittedScale(ui, feature, 1.1f, labelW - 8), UiTheme::TEXT_DIM);
     for (size_t i = 0; i < VISUAL_QUALITY_ORDER.size(); ++i) {
         auto& button = m_buttons[i];
         button.setPosition(x + labelW + i * cellW + 2, headerY);
@@ -683,14 +683,14 @@ void SettingsMenu::renderQualityTable(UIRenderer& ui, int width, int height, flo
         if (r % 2 == 0) UiTheme::rect(ui, x, y, tableW, rowH, ui.menuGlass() ?
             UiTheme::withAlpha(UiTheme::PANEL,.34f) : UiTheme::PANEL);
         UiTheme::textWithShadow(ui, row.label, x + 4, y + 4,
-            UiTheme::fittedScale(ui, row.label, .9f, labelW - 8), UiTheme::TEXT_DIM);
+            UiTheme::fittedScale(ui, row.label, 1.1f, labelW - 8), UiTheme::TEXT);
         for (size_t c = 0; c < VISUAL_QUALITY_ORDER.size(); ++c) {
             const auto& value = row.values[c];
-            const float scale = UiTheme::fittedScale(ui, value, .9f, cellW - 8);
+            const float scale = UiTheme::fittedScale(ui, value, 1.1f, cellW - 8);
             const float cx = x + labelW + c * cellW;
             if (m_settings.graphicsPreset == presetForVisualQuality(VISUAL_QUALITY_ORDER[c]))
                 UiTheme::rect(ui, cx, y, cellW, rowH, ui.menuGlass() ?
-                    UiTheme::withAlpha(UiTheme::ACCENT_DIM,.65f) : UiTheme::ACCENT_DIM);
+                    UiTheme::withAlpha(UiTheme::ACCENT_DIM,.31f) : UiTheme::ACCENT_DIM);
             UiTheme::textWithShadow(ui, value, cx + (cellW - ui.measureText(value, scale).x) * .5f,
                 y + 4, scale, UiTheme::TEXT);
         }
