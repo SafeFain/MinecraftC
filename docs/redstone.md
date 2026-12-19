@@ -91,12 +91,32 @@ on the next tick and future deadlines stay unchanged. The host logs the tick
 and position. Other devices continue. A slice ending never counts as a cycle.
 Normal clocks schedule follow-up transitions on later ticks.
 
-A coordinate-ordered work set tracks new components and components in
-chunks entering or leaving simulation. Input sampling and timer snapshots
-use the device index. Lamp and piston output uses a separate actuator index.
-Dust, levers and constant power sources still participate in propagation.
+## Component checks
+
+Each dimension keeps an ordered set of positions to sample. Placement,
+removal and signal changes wake nearby devices and consumers, including
+receivers behind one conductor. Changing the shape of powered dust wakes
+its receivers even if its strength stays constant. Inventory edits wake
+comparators facing away from the container at a distance of one or two.
+Activation changes recheck the edges of adjoining chunks.
+
+Each sampling pass visits a position at most once, resuming in coordinate
+order after a budget interruption. Dust propagation and due events can add
+positions before the output pass. Lamps and pistons use the resulting set.
+Doors and TNT have a separate ordered queue. Observer notifications still
+record individual visible changes. The scheduler owns identity and deadlines.
+
+Devices with active timers or torch history stay queued to advance their
+saved remaining times. Blocked pushes retry because a distant obstruction
+can disappear without a change to power. Releasing a piston reservation
+also wakes the affected position.
 
 ## Validation
+
+`simulation_benchmark --circuits` compares a one-entry work budget against
+full device sampling. It compares block and saved timer state after each
+tick and counts samples for 1,000 lamps and 1,000 TNT blocks at rest and
+after a single control changes.
 
 World traces cover default and tiny work budgets, source removal, component
 identity, signal timing, comparisons, burnout, motion, boundaries, support drops

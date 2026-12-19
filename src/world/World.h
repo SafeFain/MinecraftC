@@ -202,6 +202,8 @@ public:
 
     // Sets a block and marks affected chunks dirty
     void placePlayerBlock(glm::ivec3 p,BlockId id);
+    uint64_t circuitDeviceSamples() const {return m_redstone.deviceSamples;}
+    uint64_t circuitConsumerVisits() const {return m_redstone.consumerVisits;}
     uint64_t circuitGraphVisits() const {return m_redstone.graphVisits;}
     size_t timerPressure(int cx,int cz) const {
         const auto it=m_scheduler.timerChunks.find({cx,cz});
@@ -235,7 +237,7 @@ public:
     void queueAtomicChunkMesh(int cx,int cz) {m_redstone.atomicMeshes.emplace(cx,cz);}
     void flushDeferredBlockEdits();
     bool hasPendingRedstoneEdits() const {return !m_redstone.externalEdits.empty();}
-    void notifyContainerChanged(const glm::ivec3& position) {m_redstone.containerSignals.erase(Redstone::position(position));}
+    void notifyContainerChanged(const glm::ivec3& position) {m_redstone.containerChanged(Redstone::position(position));}
     std::vector<std::set<std::pair<int,int>>> takeBlockTransactions() {auto result=std::move(m_redstone.transactions);m_redstone.transactions.clear();return result;}
     void installReplicaMotions(uint64_t tick,std::vector<Redstone::PistonMotion> motions) {
         if(m_replicaMode && tick>=m_redstone.replicaMotionTick){m_redstone.replicaMotionTick=tick;m_redstone.motions=std::move(motions);}

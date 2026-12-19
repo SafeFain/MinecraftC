@@ -187,6 +187,118 @@ void isolatedCircuits(ThreadPool* workers=nullptr) {
         throw std::logic_error("local graph visits exceeded 10% of initial graph");
 }
 
+void deviceLocality() {
+    auto world=benchmarkWorld();
+    const auto origin=[](int i){return glm::ivec3{-61+5*(i%25),10,-59+3*(i/25)};};
+    for(int i=0;i<1000;++i) {
+        const auto p=origin(i);
+        world->setBlock(p.x,9,p.z,BlockId::STONE);
+        if(!world->placeRedstone(p,block({Kind::Lever,Face::Up})) ||
+           !world->placeRedstone(p+glm::ivec3{1,0,0},block({Kind::Lamp})))
+            throw std::logic_error("lamp fixture failed");
+        world->setBlock(p.x+2,p.y,p.z,BlockId::TNT);
+    }
+    RedstoneWorkBudget reference;
+    reference.referenceScan=true;
+    circuitTick(*world,reference);
+    const auto samples=world->circuitDeviceSamples(),consumers=world->circuitConsumerVisits();
+    if(samples!=2000 || consumers!=1000)throw std::logic_error("incomplete reference scan");
+    circuitTick(*world,{});
+    if(samples!=world->circuitDeviceSamples() || consumers!=world->circuitConsumerVisits())
+        throw std::logic_error("idle circuit resampled");
+    for(int i=0;i<9;++i)world->interactRedstone(origin(513));
+    circuitTick(*world,{1,1});
+    const auto local=world->circuitDeviceSamples()-samples;
+    const auto recipients=world->circuitConsumerVisits()-consumers;
+    if(local!=2 || recipients!=1)throw std::logic_error("duplicate or missing recipient");
+    for(int i=0;i<1000;++i)
+        if(powerAt(*world,origin(i)+glm::ivec3{1,0,0})!=(i==513?15:0))
+            throw std::logic_error("wrong lamp output");
+    std::cout<<"device_samples="<<samples<<" idle=0 local="<<local
+             <<" consumer_visits="<<consumers<<" idle=0 local="<<recipients<<'\n';
+}
+
+// An empty neighboring chunk has no component lifecycle of its own. A
+// frozen wire still needs a wakeup when that chunk becomes known again.
+void emptySeamWakeup() {
+    auto world=benchmarkWorld();
+    for(int z=3;z<=5;++z)world->setBlock(-1,9,z,BlockId::STONE);
+    if(!world->placeRedstone({-1,10,3},block({Kind::Lever,Face::Up})) ||
+       !world->placeRedstone({-1,10,4},block({Kind::Dust})) ||
+       !world->placeRedstone({-1,10,5},block({Kind::Lamp})))
+        throw std::logic_error("edge fixture failed");
+    circuitTick(*world,{});
+    auto* edge=world->getChunk(0,0);
+    edge->generationInProgress=true;
+    world->interactRedstone({-1,10,3});
+    circuitTick(*world,{1,1});
+    if(powerAt(*world,{-1,10,5}))throw std::logic_error("unknown edge drove lamp");
+    edge->generationInProgress=false;
+    circuitTick(*world,{1,1});
+    if(!powerAt(*world,{-1,10,5}))throw std::logic_error("empty edge failed to wake lamp");
+}
+
+// Compare every committed tick, including serialized delay, observer and
+// burnout data. The reference always samples every registered component.
+void checkDeviceQueue() {
+    auto queued=benchmarkWorld(),reference=benchmarkWorld();
+    const glm::ivec3 chest{-2,10,-8},comparator{0,10,-8},observer{-3,10,-8};
+    const glm::ivec3 source{-2,10,0},torch{0,10,8},support{0,9,8};
+    const auto put=[](World& w,glm::ivec3 p,State state) {
+        if(!w.placeRedstone(p,block(state)))throw std::logic_error("queue fixture failed");
+    };
+    for(auto* w:{queued.get(),reference.get()}) {
+        for(int x=-3;x<=3;++x)for(int z:{-8,0,8})w->setBlock(x,9,z,BlockId::STONE);
+        w->setBlock(-2,10,-8,BlockId::CHEST);
+        w->setBlock(-1,10,-8,BlockId::STONE);
+        put(*w,comparator,{Kind::Comparator,Face::East});
+        put(*w,observer,{Kind::Observer,Face::West});
+        put(*w,{1,10,-8},{Kind::Lamp});
+        put(*w,source,{Kind::Lever,Face::Up});
+        put(*w,{-1,10,0},{Kind::Dust});
+        put(*w,{0,10,0},{Kind::Repeater,Face::East});
+        put(*w,{1,10,0},{Kind::Lamp});
+        put(*w,torch,{Kind::Torch,Face::Up,15});
+        put(*w,{1,10,8},{Kind::Lamp});
+        put(*w,support+glm::ivec3{0,0,1},{Kind::Lever,Face::South});
+    }
+    RedstoneWorkBudget full;
+    full.referenceScan=true;
+    for(int tick=0;tick<230;++tick) {
+        for(auto* w:{queued.get(),reference.get()}) {
+            if(tick==4 || tick==18) {
+                auto* entity=w->getBlockEntity(chest);
+                if(!entity)throw std::logic_error("missing chest");
+                entity->chest.fill(tick==4?ItemStack{ItemId::BREAD,64,0}:ItemStack{});
+                w->notifyContainerChanged(chest);
+            }
+            if(tick==3 || tick==4 || tick==15 || tick==23)w->interactRedstone(source);
+            if(tick<48 && tick%3==0)w->interactRedstone(support+glm::ivec3{0,0,1});
+            if(tick==24) {
+                w->setBlock(0,10,0,BlockId::AIR);
+                put(*w,{0,10,0},{Kind::Repeater,Face::East});
+            }
+        }
+        circuitTick(*queued,{1,1});
+        circuitTick(*reference,full);
+        const World& a=*queued;
+        const World& b=*reference;
+        for(int x=-3;x<=2;++x)for(int z:{-8,0,8}) {
+            const auto* left=a.getBlockEntity({x,10,z});
+            const auto* right=b.getBlockEntity({x,10,z});
+            if(a.getBlock(x,10,z)!=b.getBlock(x,10,z) || bool(left)!=bool(right) ||
+               (left && left->circuitState!=right->circuitState))
+                throw std::logic_error("device reference mismatch at tick "+std::to_string(tick)+
+                    " x="+std::to_string(x)+" z="+std::to_string(z));
+        }
+        if(powerAt(*queued,observer))throw std::logic_error("container content pulsed observer");
+        if(tick==10 && !powerAt(*queued,comparator))throw std::logic_error("missed rear container");
+        if(tick==12 && powerAt(*queued,{1,10,0}))throw std::logic_error("repeater lamp latched");
+        if((tick==60 && powerAt(*queued,torch)) || (tick==220 && !powerAt(*queued,torch)))
+            throw std::logic_error("torch cooldown changed");
+    }
+}
+
 uint64_t gravityReplay(int width,int layers) {
     auto world=benchmarkWorld();
     EntityManager entities(*world);
@@ -424,6 +536,9 @@ int main(int argc,char** argv) {
     using Clock=std::chrono::steady_clock;
     if (argc>1 && std::string_view(argv[1])=="--circuits") {
         try {
+            deviceLocality();
+            checkDeviceQueue();
+            emptySeamWakeup();
             isolatedCircuits();
             const auto normal=observerClock(10000,{});
             if(normal!=observerClock(10000,{1,1}))throw std::logic_error("clock diverged across budgets");
@@ -460,6 +575,9 @@ int main(int argc,char** argv) {
     if(check) {
         parallelBatchReplay();
         batchModeReplay();
+        deviceLocality();
+        checkDeviceQueue();
+        emptySeamWakeup();
         gravityReplay(4,4);
         const auto serial=canopyReplay(8);
         for(size_t count:{1,2,4,8}) {
