@@ -19,6 +19,7 @@
 
 #include <glm/glm.hpp>
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
@@ -433,12 +434,20 @@ int main(int argc, char** argv) try {
             ScenarioSession host(root/"autosave-saves");
             SessionScenario::ensureWorld(host,2167,GameMode::Creative);
             auto& runtime=SessionScenario::runtime(host,host.activeDimension());
+            // Chunk generation runs on workers. Pump completions without adding
+            // simulation debt or tying the wait to the speed of the main thread.
+            const auto awaitCommit=[&](const GameSession::Feedback& feedback,auto committed) {
+                const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+                while(!committed() && std::chrono::steady_clock::now()<deadline) {
+                    if(!host.tickInProgress())std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    host.updatePlaying(0,nullptr,feedback,true,0);
+                }
+            };
             // Streaming may legitimately save tick zero while activation is pending.
             // Commit a warm-up tick before injecting the time debt.
             const auto initial=runtime.ticks;
             host.updatePlaying(.05f,nullptr,{},true,RuntimeClock::fromSeconds(.05));
-            for(int i=0;i<2000 && runtime.ticks==initial;++i)
-                host.updatePlaying(0,nullptr,{},true,0);
+            awaitCommit({},[&]{return runtime.ticks!=initial;});
             require(runtime.ticks==initial+1,"autosave fixture did not finish activation");
             // Request a checkpoint progressively deeper into the same phase chain.
             // Every synchronous drain must finish precisely the tick that started.
@@ -480,8 +489,7 @@ int main(int argc, char** argv) try {
             feedback.tickCommitted=[&] { ++commits; };
             // The visual frame is clamped, but active time crossed the save interval.
             host.updatePlaying(.1f,nullptr,feedback,true,RuntimeClock::fromSeconds(31));
-            for(int i=0;i<2000 && !commits;++i)
-                host.updatePlaying(0,nullptr,feedback,true,0);
+            awaitCommit(feedback,[&]{return commits!=0;});
             require(commits==1,"overdue save missed the first catch-up commit");
             SaveStore snapshot(host.pluginWorldDirectory());
             bool failed=false;
