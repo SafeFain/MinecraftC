@@ -97,9 +97,91 @@ public:
     void restoreObserverPending(bool value) {m_observerPending=value;}
 private:
     uint8_t torchTarget() const {return static_cast<uint8_t>(m_inputs.rear || m_burnout.cooldown?0:15);}
+    friend class TransitionGuard;
     State m_state;
     Inputs m_inputs;
     TorchBurnout m_burnout;
     bool m_observerPending=false;
+};
+
+// Inputs are frozen throughout the due-event phase. Device::apply can only
+// reschedule its own incarnation, so this device and its pending transitions
+// form the complete feedback state. No wire output is exposed until it settles.
+class TransitionGuard {
+    using Paused=BlockUpdateScheduler::Paused;
+    struct Snapshot {
+        std::array<uint64_t,12> fields{};
+        uint64_t hash=14695981039346656037ULL;
+        Snapshot(const Device& device,const std::vector<Paused>& events) {
+            const auto& in=device.m_inputs;
+            const auto& heat=device.m_burnout;
+            fields[0]=encode(device.state()) | (uint64_t(in.rear)<<16) | (uint64_t(in.side)<<24) |
+                (uint64_t(in.locked)<<32) | (uint64_t(in.observedChange)<<33) |
+                (uint64_t(device.observerPending())<<34);
+            fields[1]=heat.cooldown | (uint64_t(heat.count)<<16);
+            for(size_t i=0;i<heat.count;++i)fields[2]|=uint64_t(heat.ages[i])<<(8*i);
+            // Kind breaks ties before sequence. Each incarnation has at most
+            // one event of each kind. Absolute registration IDs cannot affect
+            // the local transition and would obscure a repeated state.
+            for(const auto& entry:events) {
+                const auto& e=entry.event;
+                const size_t i=4+2*size_t(e.kind);
+                fields.at(i)=e.due;
+                fields.at(i+1)=1 | (uint64_t(e.value)<<8) | (uint64_t(e.payload)<<16);
+            }
+            for(const auto value:fields)hash=(hash^value)*1099511628211ULL;
+        }
+    };
+    struct Chain {
+        Device stable;
+        std::vector<Paused> original;
+        Snapshot checkpoint;
+        uint64_t span=1,steps=0;
+    };
+    std::map<std::pair<Position,uint64_t>,Chain> chains;
+public:
+    enum class Result { Pending, Unchanged, Publish, Cycle };
+    uint64_t cycles=0;
+
+    template<class Apply>
+    Result advance(Device& device,const Event& event,BlockUpdateScheduler& queue,Apply apply) {
+        const auto key=std::pair{event.position,event.identity};
+        auto chain=chains.find(key);
+        const auto before=device;
+        auto prior=chain==chains.end()?queue.eventsFor(key.first,key.second):std::vector<Paused>{};
+        apply(device,event,queue);
+        const auto after=queue.eventsFor(key.first,key.second);
+        const bool pending=std::any_of(after.begin(),after.end(),[](const auto& e){return !e.remaining;});
+        if(!pending) {
+            const auto& stable=chain==chains.end()?before:chain->second.stable;
+            const bool changed=encode(stable.state())!=encode(device.state());
+            if(chain!=chains.end())chains.erase(chain);
+            return changed?Result::Publish:Result::Unchanged;
+        }
+        if(chain==chains.end()) {
+            prior.push_back({0,event});
+            const Snapshot start(before,prior);
+            chain=chains.emplace(key,Chain{before,std::move(prior),start}).first;
+        }
+        // Brent's cycle detection retains a single comparison point even
+        // across arbitrarily many work slices. A hash hit alone never fires.
+        auto& work=chain->second;
+        const Snapshot next(device,after);
+        if(next.hash==work.checkpoint.hash && next.fields==work.checkpoint.fields) {
+            device=work.stable;
+            queue.cancel(key.first,key.second);
+            for(auto& saved:work.original)if(!saved.remaining)saved.remaining=1;
+            queue.resume(work.original);
+            chains.erase(chain);
+            ++cycles;
+            return Result::Cycle;
+        }
+        if(++work.steps==work.span) {
+            work.checkpoint=next;
+            work.steps=0;
+            if(work.span<=UINT64_MAX/2)work.span*=2;
+        }
+        return Result::Pending;
+    }
 };
 } // namespace Redstone

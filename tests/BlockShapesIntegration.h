@@ -59,8 +59,13 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
     MC_BlockState invalid{};invalid.size=sizeof(invalid);invalid.family=static_cast<uint16_t>(slab);invalid.kind=MC_SLAB_FAMILY;invalid.direction=1;uint16_t ignored;
     check(api->compose(&ctx,&invalid,&ignored)!=0,"invalid slab property accepted");
     // Overlapping model boxes must emit only the union's exterior, in the correct layer.
-    Chunk chunk(-1,-1);chunk.setBlock(15,211,15,box);int maxima[16][16];chunk.copyColumnMaxY(maxima);ChunkMesh mesh;
-    mesh.build(-16,-16,chunk.rawBlocks(),maxima,[](int,int,int){return BlockId::AIR;},[](int,int,int){return LightSample{15,0};});
+    // Keep the full voxel and light arrays off the stack shared with both LAN sessions.
+    auto chunk=std::make_unique<Chunk>(-1,-1);
+    chunk->setBlock(15,211,15,box);
+    int maxima[16][16];
+    chunk->copyColumnMaxY(maxima);
+    ChunkMesh mesh;
+    mesh.build(-16,-16,chunk->rawBlocks(),maxima,[](int,int,int){return BlockId::AIR;},[](int,int,int){return LightSample{15,0};});
     check(mesh.opaqueIndexCount==0&&mesh.translucentIndexCount>0&&mesh.shadowCasterIndexCount==0,"box model layer handoff");
     double area=0;for(size_t i=0;i<mesh.vertices.size();i+=4) {
         const auto& p=mesh.vertices[i];const auto& q=mesh.vertices[i+1];const auto& r=mesh.vertices[i+3];
@@ -76,7 +81,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
     check(!api->state(&ctx,static_cast<uint16_t>(architecturalStateBlock(a)),&stairState),"stair state before remapping");
     WorldMetadata metadata;metadata.displayName="Shape palette";metadata.generationVersion=WorldGenContext::GENERATION_VERSION;
     SaveStore palette(root/"palette");palette.saveMetadata(metadata);palette.saveChunkOverrides(-1,-1,{{0,architecturalStateBlock(a)}});
-    std::vector<uint16_t> raw;chunk.copyRawBlocks(raw);const auto wire=Lan::encodeChunkSnapshot({{DimensionId::Overworld,-1,-1},1,1,raw});
+    std::vector<uint16_t> raw;chunk->copyRawBlocks(raw);const auto wire=Lan::encodeChunkSnapshot({{DimensionId::Overworld,-1,-1},1,1,raw});
     auto blocks=Plugins::mutableContentState().blocks;Plugins::mutableContentState().blocks.clear();
     for(auto& entry:blocks){const auto id=static_cast<uint16_t>(entry.first+(entry.first>=Plugins::FIRST_CONTENT_ID?500:0));entry.second.properties.id=static_cast<BlockId>(id);if(entry.second.family>=Plugins::FIRST_CONTENT_ID)entry.second.family+=500;Plugins::mutableContentState().blocks.emplace(id,std::move(entry.second));}
     for(auto& entry:Plugins::mutableContentState().items)if(entry.second.properties.placedBlock&&static_cast<uint16_t>(*entry.second.properties.placedBlock)>=Plugins::FIRST_CONTENT_ID)entry.second.properties.placedBlock=static_cast<BlockId>(static_cast<uint16_t>(*entry.second.properties.placedBlock)+500);

@@ -27,6 +27,7 @@ struct TouchEvent;
 
 class ApplicationInputRouter {
 public:
+    void dispatchGameplayAction(bool use, ButtonAction action);
     ApplicationInputRouter(Window& window, GameUiController& ui,
                            GameSession& session,
                            ApplicationInputController& inputs,

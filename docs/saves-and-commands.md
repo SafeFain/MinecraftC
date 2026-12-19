@@ -17,10 +17,10 @@ Assets are read-only and resolved separately from the executable/package.
 
 ## Compatibility and recovery
 
-Worlds require **save v26**, **global generation v23**, and matching gameplay
+Worlds require **save v27**, **global generation v23**, and matching gameplay
 plugin requirements. The optional official Heaven provider uses generation **v9**.
 Save-format and generation versions are independent of the application version.
-Only v26 can be opened. Other versions are identified by header and listed as incompatible. Their contents are never upgraded or rewritten.
+Only v27 can be opened. Other versions are identified by header and listed as incompatible. Their contents are never upgraded or rewritten.
 
 A missing, extra or changed gameplay plugin can trigger a local compatibility
 warning. Cancel is the default. Review the listed versions, fingerprints, content,

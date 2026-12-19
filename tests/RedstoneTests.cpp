@@ -143,6 +143,49 @@ void events() {
     q.cancel({0,0,0},10);
     check(q.advance(0,valid,noop) && q.tick()==before+1,"empty continuation advanced logical tick");
 }
+void feedbackCycles() {
+    using Result=TransitionGuard::Result;
+    for(const size_t budget:{1u,100u}) {
+        BlockUpdateScheduler queue;
+        TransitionGuard guard;
+        const Position pos{-1,70,4};
+        Device device({Kind::Comparator});
+        queue.schedule(pos,42,EventKind::Output,15,1);
+        queue.schedule(pos,42,EventKind::Retry,0,9);
+        queue.schedule({12,70,4},17,EventKind::Output,15,1);
+        const auto valid=[](Position,uint64_t){return true;};
+        int other=0,published=0,slices=0;
+        const auto apply=[&](Event event) {
+            if(event.identity!=42){++other;return;}
+            const auto result=guard.advance(device,event,queue,[](Device& target,Event e,BlockUpdateScheduler& timers){
+                auto state=target.state();
+                state.power=e.value;
+                target=Device(state);
+                timers.schedule(e.position,e.identity,e.kind,15-e.value,0);
+            });
+            if(result==Result::Publish)++published;
+        };
+        while(!queue.advance(budget,valid,apply))check(++slices<10,"same-tick feedback blocked the host");
+        check(guard.cycles==1 && !published && !device.state().power && other==1,
+              "cycle failed to isolate and restore the last stable output");
+        const auto events=queue.eventsFor(pos,42);
+        check(events.size()==2 && events[0].remaining==1 && events[0].event.value==15 &&
+              events[1].remaining==8,"feedback recovery changed an independent timer");
+        // A long chain with changing pending values is finite. Only the
+        // final settled output should be visible to observers.
+        auto finite=[&](Event event) {
+            const auto result=guard.advance(device,event,queue,[](Device& target,Event e,BlockUpdateScheduler& timers){
+                auto state=target.state();state.power=15;
+                target=Device(state);
+                if(e.value)timers.schedule(e.position,e.identity,e.kind,e.value-1,0);
+            });
+            if(result==Result::Publish)++published;
+        };
+        while(!queue.advance(budget,valid,finite))check(++slices<30,"finite same-tick chain stalled");
+        check(queue.tick()==2 && published==1 && device.state().power==15 && guard.cycles==1,
+              "finite propagation or next-tick retry misclassified");
+    }
+}
 void burnout() {
     TorchBurnout history;
     for(int i=0;i<7;++i) {
@@ -163,9 +206,18 @@ void burnout() {
 }
 void snapshots() {
     CircuitSnapshot source;source.burnout.recordOff();source.burnout.advance();
-    source.observerPending=true;source.events={{EventKind::ObserverOff,2,0},{EventKind::Retry,160,15}};
+    source.observerPending=true;source.events={{EventKind::ObserverOff,2,0,111},{EventKind::Retry,160,15,0x12345678abcdefULL}};
     const auto bytes=encodeSnapshot(source);const auto restored=decodeSnapshot(bytes);
-    check(encodeSnapshot(restored)==bytes,"circuit snapshot roundtrip");
+    check(encodeSnapshot(restored)==bytes && restored.events[1].sequence==0x12345678abcdefULL,
+          "circuit snapshot roundtrip");
+    BlockUpdateScheduler queue;
+    const Position p{-31,2,5};
+    queue.schedule(p,123,EventKind::Output,15,4);
+    const auto paused=queue.pause([](Position){return true;});
+    queue.schedule({0,1,2},124,EventKind::Retry,0,4);
+    queue.resume(paused);
+    check(queue.eventsFor(p,123).at(0).event.sequence==paused.at(0).event.sequence,
+          "circuit resume changed sequence");
     check(restored.events[1].remaining==160 && restored.burnout.ages[0]==1,"circuit timers changed");
     for(size_t length=1;length<bytes.size();++length) {
         bool rejected=false;try{decodeSnapshot({bytes.begin(),bytes.begin()+length});}catch(const std::invalid_argument&){rejected=true;}
@@ -278,4 +330,4 @@ void pistons() {
         check(plan && plan->moves.size()==12 && plan->moves.back().to==delta,"six-direction piston planning");
     }
 }
-int main() {states();nativeStates();dust();events();burnout();snapshots();slimes();devices();pistons();std::cout<<"Redstone rules and scheduling passed\n";}
+int main() {states();nativeStates();dust();events();feedbackCycles();burnout();snapshots();slimes();devices();pistons();std::cout<<"Redstone rules and scheduling passed\n";}

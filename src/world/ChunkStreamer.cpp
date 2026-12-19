@@ -62,6 +62,8 @@ void ChunkStreamer::drainCacheWrites() {
 
 void ChunkStreamer::clear() {
     drainCacheWrites();
+    m_simulationDistance=-1;
+    m_simulationSet.clear();
     m_additionalInterests.clear();
     m_interestsChanged = false;
     m_firstUpdate = true;
@@ -88,6 +90,7 @@ void ChunkStreamer::clear() {
     {
         std::lock_guard lock(m_generationCompletionMutex);
         m_generationCompletions.clear();
+        m_generationError=nullptr;
     }
     m_cacheHitCount = 0;
     m_cacheMissCount = 0;
@@ -136,7 +139,9 @@ int ChunkStreamer::priorityDistance(int chunkX, int chunkZ) const {
 }
 
 void ChunkStreamer::update(const glm::dvec3& playerPos, int loadBudgetOverride,
-                           const glm::dvec3& playerVelocity) {
+                           const glm::dvec3& playerVelocity,int simulationDistance) {
+    if(simulationDistance < -1 || simulationDistance > 16)
+        throw std::invalid_argument("Invalid simulation distance");
     const int renderDistance = std::min(Config::RENDER_DISTANCE, m_renderDistanceLimit);
     int pcx = worldToChunk(playerPos.x, Config::CHUNK_SIZE_X);
     int pcz = worldToChunk(playerPos.z, Config::CHUNK_SIZE_Z);
@@ -145,7 +150,8 @@ void ChunkStreamer::update(const glm::dvec3& playerPos, int loadBudgetOverride,
 
     const bool targetChanged = pcx != m_streamCenterChunkX ||
         pcz != m_streamCenterChunkZ ||
-        renderDistance != m_streamRenderDistance || m_interestsChanged;
+        renderDistance != m_streamRenderDistance || simulationDistance!=m_simulationDistance ||
+        m_interestsChanged;
     if (targetChanged) {
         m_interestsChanged = false;
         m_streamCenterChunkX = pcx;
@@ -177,6 +183,25 @@ void ChunkStreamer::update(const glm::dvec3& playerPos, int loadBudgetOverride,
                         m_desiredChunks.emplace_back(cx, cz);
                 }
             }
+        }
+        // The bounded stream covers the union. Visible-only chunks never
+        // become simulated just because a display or client sees farther.
+        m_simulationDistance=simulationDistance;
+        m_simulationSet.clear();
+        if(simulationDistance>=0) {
+            const auto include=[&](int x,int z) {
+                for(int dx=-simulationDistance;dx<=simulationDistance;++dx)
+                    for(int dz=-simulationDistance;dz<=simulationDistance;++dz) {
+                        if(dx*dx+dz*dz>simulationDistance*simulationDistance)continue;
+                        const auto key=packedChunkKey(x+dx,z+dz);
+                        m_simulationSet.insert(key);
+                        if(m_desiredChunkSet.insert(key).second)
+                            m_desiredChunks.emplace_back(x+dx,z+dz);
+                    }
+            };
+            if(m_localRenderEnabled)include(pcx,pcz);
+            for(const auto& interest:m_additionalInterests)
+                include(interest.chunkX,interest.chunkZ);
         }
         std::sort(m_desiredChunks.begin(), m_desiredChunks.end(),
             [this](const auto& a, const auto& b) {
@@ -332,7 +357,7 @@ void ChunkStreamer::update(const glm::dvec3& playerPos, int loadBudgetOverride,
         m_chunks.rebuildActiveChunks(
             pcx, pcz, m_streamCleanupPending && m_localRenderEnabled && m_additionalInterests.empty()
                 ? nullptr : &m_visibleChunkSet,
-            m_streamCleanupPending ? nullptr :
+            simulationDistance>=0 ? &m_simulationSet : m_streamCleanupPending ? nullptr :
                 (m_additionalInterests.empty() ? &m_visibleChunkSet : &m_desiredChunkSet));
         ++m_streamingRevision;
     }
@@ -650,8 +675,14 @@ void ChunkStreamer::enqueueGeneration(bool loading) {
             auto chunks = reg.chunks;
 
             std::vector<RegionGenerationData::PendingBlock> pendingOut;
-            genPtr->generateRegion(reg.originCX, reg.originCZ, R, PADDING,
-                                   chunks, pendingOut);
+            try {
+                genPtr->generateRegion(reg.originCX, reg.originCZ, R, PADDING,
+                                       chunks, pendingOut);
+            } catch (...) {
+                std::lock_guard lock(streamerPtr->m_generationCompletionMutex);
+                if(!streamerPtr->m_generationError)streamerPtr->m_generationError=std::current_exception();
+                return;
+            }
 
             // Store pending blocks under the chunk mutex
             streamerPtr->m_chunks.withUnique([&](ChunkStore&) {
@@ -718,19 +749,12 @@ void ChunkStreamer::enqueueGeneration(bool loading) {
                 if (!Config::isValidWorldY(wy)) return;
                 int bsx = worldToChunk(static_cast<double>(wx), Config::CHUNK_SIZE_X);
                 int bsz = worldToChunk(static_cast<double>(wz), Config::CHUNK_SIZE_Z);
-                int lx = wx - bsx * Config::CHUNK_SIZE_X;
-                int lz = wz - bsz * Config::CHUNK_SIZE_Z;
-                if (lx < 0) { bsx -= 1; lx += Config::CHUNK_SIZE_X; }
-                if (lz < 0) { bsz -= 1; lz += Config::CHUNK_SIZE_Z; }
-                m_chunks.withUnique([&](ChunkStore& store) {
-                    Chunk* target = store.findUnlocked(bsx, bsz);
-                    if (target != nullptr && target->generated.load()) {
-                        target->setBlock(lx, wy, lz, id);
-                        queueGenerationCompletion(bsx, bsz);
-                    } else {
-                        m_pendingBlocks[{bsx, bsz}].push_back({wx, wy, wz, id});
-                    }
+                // A generator may finish after its target was published.
+                // Only the completion consumer can modify a resident chunk.
+                m_chunks.withUnique([&](ChunkStore&) {
+                    m_pendingBlocks[{bsx,bsz}].push_back({wx,wy,wz,id});
                 });
+                queueGenerationCompletion(bsx,bsz);
             };
 
             // Structure blocks overwrite whatever the target chunk holds.
@@ -766,8 +790,13 @@ void ChunkStreamer::enqueueGeneration(bool loading) {
                     std::atomic<int>& count;
                     ~Completion() { --count; }
                 } completion{streamerPtr->m_generationTasksInFlight};
-                genPtr->generate(*chunkPtr, neighborQuery, blockSetter,
-                                 structureSetter);
+                try {
+                    genPtr->generate(*chunkPtr, neighborQuery, blockSetter,structureSetter);
+                } catch (...) {
+                    std::lock_guard lock(streamerPtr->m_generationCompletionMutex);
+                    if(!streamerPtr->m_generationError)streamerPtr->m_generationError=std::current_exception();
+                    return;
+                }
                 chunkPtr->generated = true;
                 chunkPtr->generationInProgress = false;
                 streamerPtr->queueGenerationCompletion(chunkPtr->cx, chunkPtr->cz);
@@ -785,6 +814,7 @@ void ChunkStreamer::processCompletedGenerations(bool rebuildLightingNow,
     std::deque<std::pair<int, int>> completed;
     {
         std::lock_guard lock(m_generationCompletionMutex);
+        if(m_generationError)std::rethrow_exception(m_generationError);
         completed.swap(m_generationCompletions);
     }
     std::unordered_set<uint64_t> completedKeys;
@@ -794,6 +824,7 @@ void ChunkStreamer::processCompletedGenerations(bool rebuildLightingNow,
         if (completedKeys.insert(packedChunkKey(key.first, key.second)).second)
             uniqueCompleted.push_back(key);
     }
+    std::sort(uniqueCompleted.begin(),uniqueCompleted.end());
     bool generationStateChanged = false;
     bool budgetExhausted = false;
     RuntimeClock budgetClock;
@@ -965,6 +996,10 @@ void ChunkStreamer::processCompletedGenerations(bool rebuildLightingNow,
             m_generationCompletions.push_back(uniqueCompleted[i]);
     }
     if (generationStateChanged) ++m_streamingRevision;
+    std::sort(fluidSeeds.begin(),fluidSeeds.end(),[](const auto& a,const auto& b) {
+        return std::tie(a.x,a.y,a.z)<std::tie(b.x,b.y,b.z);
+    });
+    fluidSeeds.erase(std::unique(fluidSeeds.begin(),fluidSeeds.end()),fluidSeeds.end());
     for (const glm::ivec3& position : fluidSeeds)
         m_world.scheduleStreamingFluid(position);
     if (rebuildLightingNow && !budgetExhausted)
@@ -992,6 +1027,8 @@ StreamingProgress ChunkStreamer::generationProgress() const {
         for (const auto& key : m_desiredChunks) {
             if (!m_visibleChunkSet.count(packedChunkKey(key.first, key.second))) continue;
             const Chunk* chunk = store.findUnlocked(key.first, key.second);
+            // Progress reports worker output. Activation also needs the
+            // main-thread handoff, checked separately via World::chunkState.
             if (chunk != nullptr && chunk->generated.load()) {
                 ++progress.completed;
                 if (chunk->cacheHit.load()) ++progress.cacheHits;
@@ -1105,8 +1142,16 @@ bool ChunkStreamer::applyPendingBlocksUnlocked(int cx, int cz,
 
     Chunk* chunk = store.findUnlocked(cx, cz);
     if (chunk == nullptr || !chunk->generated.load()) return false;
-    bool changed = false;
+    std::vector<BlockEdit> writes;
+    writes.reserve(it->second.size());
+    std::vector<const RegionGenerationData::PendingBlock*> entities;
+    std::map<uint32_t,BlockId> staged;
     std::set<uint32_t> decorated;
+    // Delayed cross-region decorations must never overwrite a player edit
+    // or revive a generated container that was removed after first publish.
+    std::set<uint32_t> overrides;
+    if(m_world.overridesAppliedUnlocked(cx,cz))
+        m_world.forEachOverrideInChunkUnlocked(cx,cz,[&](uint32_t index,BlockId){overrides.insert(index);});
     for(const auto& b:m_generator.pluginModifierBlocks(chunk->worldX(),chunk->worldZ(),16,16,false))
         decorated.insert(static_cast<uint32_t>(b.x-chunk->worldX()+(b.z-chunk->worldZ())*16+Config::worldYToStorageY(b.y)*256));
     for(const auto& b:chunk->pluginStructures)decorated.insert(static_cast<uint32_t>(b.worldX-chunk->worldX()+(b.worldZ-chunk->worldZ())*16+Config::worldYToStorageY(b.worldY)*256));
@@ -1126,41 +1171,26 @@ bool ChunkStreamer::applyPendingBlocksUnlocked(int cx, int cz,
             // Final plugin decorations own these voxels, including AIR. Delayed
             // builtin structures must not change them or create stale containers.
             if(pb.structureKey.empty()&&decorated.count(static_cast<uint32_t>(lx+lz*16+Config::worldYToStorageY(pb.worldY)*256)))continue;
-            if (!pb.overwrite) {
-                BlockId cur = chunk->getBlock(lx, pb.worldY, lz);
-                bool leaf = cur == BlockId::LEAVES || cur == BlockId::BIRCH_LEAVES ||
-                            cur == BlockId::SPRUCE_LEAVES || cur == BlockId::JUNGLE_LEAVES ||
-                            cur == BlockId::ACACIA_LEAVES;
-                if (cur != BlockId::AIR && !leaf && cur != BlockId::SNOW)
-                    continue;
-                chunk->setBlock(lx, pb.worldY, lz, pb.id);
-                changed = true;
-                if (chunk->hasBaseSnapshot()) {
-                    chunk->setBaseBlock(lx, pb.worldY, lz, pb.id);
-                    chunk->baseCacheDirty = true;
-                }
-                continue;
+            const auto index=static_cast<uint32_t>(lx+lz*16+Config::worldYToStorageY(pb.worldY)*256);
+            if(overrides.contains(index))continue;
+            if(!pb.overwrite) {
+                const auto previous=staged.find(index);
+                const auto cur=previous!=staged.end()?previous->second:chunk->getBlock(lx,pb.worldY,lz);
+                const bool leaf=cur==BlockId::LEAVES || cur==BlockId::BIRCH_LEAVES ||
+                    cur==BlockId::SPRUCE_LEAVES || cur==BlockId::JUNGLE_LEAVES || cur==BlockId::ACACIA_LEAVES;
+                if(cur!=BlockId::AIR && !leaf && cur!=BlockId::SNOW)continue;
             }
-            // Overwrite pass: skip the write when the block already matches
-            // (e.g. an in-region work block whose entity request rides the
-            // pending channel), but still register the requested entity.
-            if (chunk->getBlock(lx, pb.worldY, lz) != pb.id) {
-                chunk->setBlock(lx, pb.worldY, lz, pb.id);
-                changed = true;
-                if (chunk->hasBaseSnapshot()) {
-                    chunk->setBaseBlock(lx, pb.worldY, lz, pb.id);
-                    chunk->baseCacheDirty = true;
-                }
-            }
-            if (pb.needsBlockEntity) {
-                const uint32_t localIndex = static_cast<uint32_t>(
-                    lx + lz * Config::CHUNK_SIZE_X +
-                    Config::worldYToStorageY(pb.worldY) *
-                        Config::CHUNK_SIZE_X * Config::CHUNK_SIZE_Z);
-                m_world.registerGeneratedBlockEntityUnlocked(
-                    cx, cz, localIndex, pb.id, pb.lootProfile, pb.lootSeed, &pb);
-            }
+            staged[index]=pb.id;
+            writes.push_back({{lx,pb.worldY,lz},pb.id});
+            if(pb.needsBlockEntity)entities.push_back(&pb);
         }
+    }
+    const bool changed=chunk->installBlockBatch(BlockEditMode::Generation,writes);
+    for(const auto* pb:entities) {
+        const auto index=static_cast<uint32_t>(pb->worldX-chunk->worldX()+
+            (pb->worldZ-chunk->worldZ())*16+Config::worldYToStorageY(pb->worldY)*256);
+        if(staged.at(index)==pb->id)
+            m_world.registerGeneratedBlockEntityUnlocked(cx,cz,index,pb->id,pb->lootProfile,pb->lootSeed,pb);
     }
     m_pendingBlocks.erase(it);
     return changed;

@@ -11,6 +11,25 @@ constexpr float step = 1.0f / 120.0f;
 float unit(float value) { return std::clamp(value, 0.0f, 0.999999f); }
 }
 FishingSystem::FishingSystem(Random random) : m_random(std::move(random)) {}
+HostSimulationState::Fishing FishingSystem::capture(int slot,uint16_t damage) const {
+    return {m_randomState,m_view.position,m_velocity,m_surface,m_remainder,
+        m_view.animationSeconds,m_view.biteSeconds,m_remaining,m_cooldown,
+        m_approachDuration,m_approachAngle,m_wakeSeconds,
+        static_cast<uint8_t>(m_view.phase),m_luck,m_lure,m_view.active()?slot:-1,damage};
+}
+void FishingSystem::restore(const HostSimulationState::Fishing& s) {
+    reset(s.random);
+    m_view={static_cast<FishingPhase>(s.phase),s.position,s.animation,s.bite};
+    m_velocity=s.velocity;
+    m_surface=s.surface;
+    m_remainder=s.remainder;
+    m_remaining=s.remaining;
+    m_cooldown=s.cooldown;
+    m_approachDuration=s.approachDuration;
+    m_approachAngle=s.angle;
+    m_wakeSeconds=s.wake;
+    setEnchantments(s.luck,s.lure);
+}
 void FishingSystem::reset(uint64_t seed) {
     cancel(); m_events.clear(); m_cooldown = 0; m_randomState = seed ? seed : 1;
 }

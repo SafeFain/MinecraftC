@@ -104,7 +104,7 @@ bool GameSession::travelLanPlayer(LanPlayerRuntime& guest, DimensionId target, b
     guest.player.bindWorld(runtime.world,&runtime.entities);guest.player.setPosition(*landing);
     if(respawn){guest.player.survivalStats().resetAfterRespawn();guest.player.statusEffects().clear();guest.player.resetDamageImmunity();guest.player.extinguish();guest.dead=false;}
     guest.pendingRespawn=false;guest.sleep=0;guest.wantsMorning=false;guest.player.setSleepingVisual(false,0);
-    guest.fishing.cancel();guest.input.clearVirtual();guest.buttons=guest.appliedButtons=0;
+    guest.fishing.cancel();guest.input.clearVirtual();guest.pendingInputs.clear();guest.buttons=guest.appliedButtons=0;
     guest.loading=true;++guest.chunkEpoch;guest.sentChunkRevisions.clear();guest.lodSubscriptions.clear();guest.lastStateSent=-1;
     saveLanPlayer(guest);updateLanInterests();return true;
 }

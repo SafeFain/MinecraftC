@@ -240,6 +240,17 @@ if(BUILD_TESTING)
         target_compile_options(terrain_preview PRIVATE -Wall -Wextra -Wpedantic)
     endif()
 
+    add_executable(simulation_benchmark tools/simulation_benchmark.cpp)
+    target_link_libraries(simulation_benchmark PRIVATE
+        minecraftc_log minecraftc_core minecraftc_threading minecraftc_assets minecraftc_json minecraftc_sdk
+        glm::glm ${MINECRAFTC_SDL_TARGET} minecraftc_platform minecraftc_simulation
+        minecraftc_heaven minecraftc_content_registry minecraftc_atlas_bindings)
+    target_include_directories(simulation_benchmark PRIVATE
+        src external external/FastNoiseLite)
+    target_compile_definitions(simulation_benchmark PRIVATE
+        MINECRAFTC_VERSION_STRING="${MINECRAFTC_VERSION_DISPLAY}")
+    add_test(NAME simulation_scheduler_replay COMMAND simulation_benchmark --check)
+
     add_executable(terrain_benchmark tools/terrain_benchmark.cpp)
     target_link_libraries(terrain_benchmark PRIVATE
         minecraftc_assets minecraftc_json minecraftc_sdk glm::glm minecraftc_simulation
@@ -1099,6 +1110,7 @@ if(BUILD_TESTING AND NOT ANDROID AND NOT IOS)
     minecraftc_add_test(NAME enchantment_components COMMAND enchantment_component_tests)
     add_executable(redstone_tests tests/RedstoneTests.cpp)
     target_include_directories(redstone_tests PRIVATE src)
+    target_link_libraries(redstone_tests PRIVATE glm::glm)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(redstone_tests PRIVATE -Wall -Wextra -Wpedantic)
     elseif(MSVC)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/Item.h"
+#include "game/HostSimulationState.h"
 #include <functional>
 #include <algorithm>
 #include <optional>
@@ -35,6 +36,8 @@ public:
     using Random = std::function<float()>;
     explicit FishingSystem(Random random = {});
     void reset(uint64_t seed);
+    HostSimulationState::Fishing capture(int slot,uint16_t damage) const;
+    void restore(const HostSimulationState::Fishing& state);
     void cancel();
     void setEnchantments(uint8_t luck, uint8_t lure) { m_luck = std::min<uint8_t>(luck,3); m_lure = std::min<uint8_t>(lure,3); }
     void use(const glm::dvec3& eye, const glm::vec3& forward,

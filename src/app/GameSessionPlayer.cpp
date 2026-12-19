@@ -16,13 +16,70 @@ void GameSession::cancelBowCharge() {
 }
 void GameSession::handleMouseDelta(
     float dx, float dy, float sensitivity, bool invertY) {
-    player.handleMouseDelta(dx, dy, sensitivity, invertY);
+    if (lanJoining) {
+        player.handleMouseDelta(dx,dy,sensitivity,invertY);
+        return;
+    }
+    if (!player.isMouseLocked()) return;
+    auto angles=cameraAngles();
+    angles.x-=dx*sensitivity;
+    angles.y=std::clamp(angles.y+dy*sensitivity*(invertY?1.f:-1.f),-89.9f,89.9f);
+    if (!std::isfinite(angles.x) || !std::isfinite(angles.y)) return;
+    coordinator.preview=angles;
+    auto& input=coordinator.actions;
+    if (!input.empty() && input.back().kind==LocalAction::Kind::Look)
+        input.back().angles=angles;
+    else input.push_back({LocalAction::Kind::Look,angles});
+}
+
+glm::vec2 GameSession::cameraAngles() const {
+    return coordinator.preview.value_or(glm::vec2(player.getYaw(),player.getPitch()));
+}
+
+void GameSession::queueGameplayAction(bool use,ButtonAction action) {
+    if (lanJoining) {
+        handleMouseButton(use?MouseButton::Right:MouseButton::Left,action);
+        return;
+    }
+    coordinator.actions.push_back({use?LocalAction::Kind::Use:LocalAction::Kind::Attack,{},0,action});
+}
+
+void GameSession::queueSlot(int slot) {
+    if (lanJoining) setSelectedSlot(slot);
+    else coordinator.actions.push_back({LocalAction::Kind::Slot,{},slot});
+}
+
+void GameSession::applyLocalInput(const Feedback& feedback) {
+    // Swap before invoking callbacks. Input generated while dispatching is
+    // eligible only for the next tick, even when this frame catches up.
+    auto actions=std::exchange(coordinator.actions,{});
+    coordinator.preview.reset();
+    for(const auto& input:actions) {
+        if(input.kind==LocalAction::Kind::Look)
+            player.setOrientation(input.angles.x,input.angles.y);
+        else if(input.kind==LocalAction::Kind::Slot)
+            setSelectedSlot(input.slot);
+        else {
+            const bool use=input.kind==LocalAction::Kind::Use;
+            if(feedback.gameplayAction) feedback.gameplayAction(use,input.action);
+            else handleMouseButton(use?MouseButton::Right:MouseButton::Left,input.action);
+        }
+    }
 }
 void GameSession::setLocalControl(bool enabled) {
     player.setMouseLocked(enabled);
+    if (!enabled && !lanJoining) {
+        coordinator.hasMovement=false;
+        coordinator.movement={};
+    }
     if (!enabled && lanJoining) { replicaInput.forward = replicaInput.strafe = 0; replicaInput.buttons = 0; }
 }
 void GameSession::handleMovement(const InputState& input, float dt) {
+    if (!lanJoining) {
+        coordinator.movement.accumulate(input);
+        coordinator.hasMovement = true;
+        return;
+    }
     if (!playerDead) player.handleMovement(input, dt);
     if (lanJoining) {
         replicaInput.forward = input.value(InputAction::MoveForward) - input.value(InputAction::MoveBackward);

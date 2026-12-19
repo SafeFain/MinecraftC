@@ -251,17 +251,32 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         require(guest.player.inventory().count(ItemId::DIAMOND)==0,"legacy plugin rewards remain queued");
         plugins.flushOperations();
         SessionScenario::pluginHostLoading(host,false);
+        // The loading fixture just streamed a distant teleport destination.
+        // Restore the manual 3x3 simulation footprint at the original spawn.
+        SessionScenario::pluginDimension(host,DimensionId::Overworld);
+        const auto runCommandTick=[&] {
+            SessionScenario::tickLanPlayers(host,.05f);
+            for(int i=0;i<512 && host.simulationStats().debt;++i)
+                SessionScenario::tickLanPlayers(host,0);
+            require(!host.simulationStats().debt && guest.pendingPluginCommands.empty(),
+                    "guest command remained queued after input freeze");
+            plugins.flushOperations();
+        };
         require(guest.player.inventory().count(ItemId::DIAMOND)==3&&host.inventory().count(ItemId::DIAMOND)==hostDiamonds,"old ABI callback gives to guest, never host");
         require(SessionScenario::world(host).getBlock(0,2,2)==block,"cancelled guest use leaves terrain unchanged");
         client.handleMouseButton(MouseButton::Right,ButtonAction::Release);
         require(client.sendPluginCommand("/legacy_fixture:gift"),"old host-only command can be requested");
         for(int i=0;i<30;++i)pump();
         plugins.flushOperations();
+        runCommandTick();
         require(guest.player.inventory().count(ItemId::DIAMOND)==3,"old commands reject guest invocation");
         require(client.sendPluginCommand("/lan_fixture:gift"),"opt-in guest command requested");
         for(int i=0;i<30;++i)pump();
         plugins.flushOperations();
-        for(int i=0;i<20;++i)pump();
+        require(guest.player.inventory().count(ItemId::EMERALD)==0,"network poll executed a guest command before input freeze");
+        runCommandTick();
+        require(guest.player.inventory().count(ItemId::EMERALD)==2,"guest command missing on host");
+        for(int i=0;i<100 && client.inventory().count(ItemId::EMERALD)!=2;++i)pump();
         require(guest.player.inventory().count(ItemId::EMERALD)==2&&client.inventory().count(ItemId::EMERALD)==2,"opt-in command targets and syncs guest");
         // Explicit client role must suppress gameplay dispatch and world mutations.
         auto replicaUse=Plugins::event(MC_USE_PRE);replicaUse.role=MC_CLIENT;replicaUse.player_id=SessionScenario::replicaPeer(client);replicaUse.item=static_cast<uint16_t>(item);

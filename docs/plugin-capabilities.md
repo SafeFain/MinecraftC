@@ -101,7 +101,7 @@ Loot tables have a key/revision and 1–256 entries (chance 0–100, minimum ≤
 Each entry rolls a deterministic count and chest slot from its independent seed domain.
 Only chest voxels may reference loot. Generated chests store loot key/revision, structure
 key/revision, seed and initialized state. An already registered or restored chest never refills.
-Save v26 persists these values, resource timers and dimension time overrides. Unsupported storage versions are refused without rewriting. Plugin mismatches in otherwise supported local worlds may use explicit
+Save v27 persists these values, resource timers and dimension time overrides. Unsupported storage versions are refused without rewriting. Plugin mismatches in otherwise supported local worlds may use explicit
 [staged recovery](plugins.md#saves-and-limits); LAN admission remains strict.
 
 ## Accepted structures (extension version 2)

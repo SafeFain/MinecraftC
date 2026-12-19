@@ -219,6 +219,13 @@ inline void piston(bool sticky,Redstone::Face face,unsigned length,bool blocked=
         }
         return;
     }
+    if(scene.world.pistonMotions().size()!=1) {
+        std::cerr<<"piston face="<<int(face)<<" length="<<length<<" sticky="<<sticky<<" restore="<<restore;
+        for(const auto* c:scene.world.getSimulationChunks())
+            std::cerr<<" ("<<c->cx<<','<<c->cz<<")="<<int(scene.world.chunkState(c->cx,c->cz))
+                     <<"/"<<int(c->lifecycle.load());
+        std::cerr<<'\n';
+    }
     require(scene.world.pistonMotions().size()==1,"powered piston did not start a transaction");
     if(restore) {
         scene.step();

@@ -18,6 +18,7 @@ struct FluidTickBudget {
     size_t maximumUpdates = Config::FLUID_UPDATES_PER_TICK;
     std::chrono::steady_clock::time_point deadline =
         std::chrono::steady_clock::time_point::max();
+    bool guaranteeProgress=false;
 };
 
 struct FluidTickStats {
@@ -58,6 +59,8 @@ public:
 
     // Drop the queue (seed reset / world teardown).
     void clear();
+    void restoreTick(uint64_t tick) {m_currentWorldTick=tick;}
+    void randomTickLava(glm::ivec3 position,uint64_t random);
 
 private:
     struct BlockPosHash {
@@ -79,7 +82,6 @@ private:
     void spreadTo(const glm::ivec3& from, const glm::ivec3& to,
                   bool lava, uint8_t amount, bool falling,
                   uint64_t tick);
-    void randomTickLava(uint64_t tick);
     static uint64_t hash(uint64_t value);
 
     World& m_world;

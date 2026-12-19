@@ -187,6 +187,48 @@ void Player::reconcileReplica(const glm::dvec3& position, const glm::vec3& veloc
     m_onGround = grounded; m_flying = flying; m_pose = pose;
 }
 
+void Player::captureSimulation(HostSimulationState& s) const {
+    s.equipmentRandom=m_equipmentRandom;
+    s.velocity=m_velocity;
+    s.yaw=m_yaw;
+    s.pitch=m_pitch;
+    s.fallDistance=m_fallDistance;
+    s.air=m_airTicks;
+    s.environmentTicks=m_environmentDamageTicks;
+    s.burnTicks=m_burnDamageTicks;
+    s.burning=m_burningSeconds;
+    s.attackTicks=m_attackTicks;
+    s.immunity=m_hurtImmunity.remaining;
+    s.lastDamage=m_hurtImmunity.lastDamage;
+    s.survivalRemainder=m_survivalTickRemainder;
+    s.effectRemainder=m_effectRemainder;
+    s.actionCooldown=m_actionCooldown;
+    s.slot=static_cast<uint8_t>(m_selectedSlot);
+    s.grounded=m_onGround;
+    s.flying=m_flying;
+}
+
+void Player::restoreSimulation(const HostSimulationState& s) {
+    m_equipmentRandom=s.equipmentRandom;
+    m_velocity=s.velocity;
+    m_yaw=s.yaw;
+    m_pitch=s.pitch;
+    updateDirectionVectors();
+    m_fallDistance=s.fallDistance;
+    m_airTicks=s.air;
+    m_environmentDamageTicks=s.environmentTicks;
+    m_burnDamageTicks=s.burnTicks;
+    m_burningSeconds=s.burning;
+    m_attackTicks=s.attackTicks;
+    m_hurtImmunity={s.immunity,s.lastDamage};
+    m_survivalTickRemainder=s.survivalRemainder;
+    m_effectRemainder=s.effectRemainder;
+    m_actionCooldown=s.actionCooldown;
+    m_selectedSlot=s.slot;
+    m_onGround=s.grounded!=0;
+    m_flying=isSpectator() || (!isSurvival() && s.flying);
+}
+
 void Player::setOrientation(float yaw, float pitch) {
     if (!std::isfinite(yaw) || !std::isfinite(pitch)) return;
     m_yaw = std::remainder(yaw, 360.0f);
@@ -1447,6 +1489,8 @@ bool Player::placeBlockImpl() {
         }
         if(!BlockBehaviorRegistry::canSurvive(placed,m_world->getBlock(placePos.x,placePos.y-1,placePos.z)))return false;
         m_world->placePlayerBlock(placePos,placed);
+        if(placed==BlockId::SUNFLOWER_BOTTOM &&
+           m_world->getLoadedBlock(placePos.x,placePos.y,placePos.z)!=placed)return false;
         if (m_gameMode == GameMode::Survival) {
             auto& stack = m_inventory.slot(static_cast<size_t>(m_selectedSlot));
             if (--stack.count == 0) stack.clear();

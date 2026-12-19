@@ -1,4 +1,6 @@
 #include "threading/ThreadPool.h"
+#include "threading/ParallelRead.h"
+#include <array>
 #include <chrono>
 #include <iostream>
 #include <memory>
@@ -8,6 +10,30 @@ using namespace std::chrono_literals;
 void require(bool value,const char* message){if(!value)throw std::runtime_error(message);}
 int main() {
     try {
+        for(size_t count:{1,2,4,8}) {
+            ThreadPool readers(count);
+            const auto owner=std::this_thread::get_id();
+            std::atomic<size_t> remote{0};
+            std::array<int,128> values{};
+            ParallelRead::run(&readers,values.size(),8,[&](size_t i) {
+                if(std::this_thread::get_id()!=owner)++remote;
+                if(i%8==0)std::this_thread::sleep_for(1ms);
+                values[i]=int(i*i);
+            });
+            require((remote!=0)==(count>1),"parallel read used wrong execution path");
+            for(size_t i=0;i<values.size();++i)require(values[i]==int(i*i),"read results changed order");
+            readers.waitIdle();
+            std::atomic<int> completed{0};
+            bool caught=false;
+            try {
+                ParallelRead::run(&readers,values.size(),8,[&](size_t i) {
+                    if(i==0)throw std::logic_error("owner failure");
+                    ++completed;
+                });
+            } catch(const std::logic_error&) {caught=true;}
+            require(caught && completed==int(values.size()-values.size()/count),
+                    "exception returned before readers finished");
+        }
         ThreadPool pool(1);
         std::promise<void> entered, release;
         auto gate=release.get_future().share();

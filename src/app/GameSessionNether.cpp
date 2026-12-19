@@ -163,6 +163,13 @@ std::optional<glm::dvec3> GameSession::preparePortalLanding(
     }
     prepare(center);
     const int baseX=int(std::floor(center.x)),baseZ=int(std::floor(center.z));
+    const auto buildGate=[](World::BlockEditBatch& batch,int x,int floor,int z) {
+        for(int u=-1;u<=2;++u)for(int v=0;v<=4;++v) {
+            const bool frame=u==-1 || u==2 || v==0 || v==4;
+            batch.setBlock({x+u,floor+v,z},frame?BlockId::OBSIDIAN:BlockId::NETHER_PORTAL_X);
+        }
+        return batch.commit();
+    };
     for(int candidateRadius=0;candidateRadius<=8;++candidateRadius)for(int dz=-candidateRadius;dz<=candidateRadius;++dz)for(int dx=-candidateRadius;dx<=candidateRadius;++dx) {
         if(std::max(std::abs(dx),std::abs(dz))!=candidateRadius)continue;
         const int x=baseX+dx,z=baseZ+dz;
@@ -175,8 +182,8 @@ std::optional<glm::dvec3> GameSession::preparePortalLanding(
             if(!air||*air!=BlockId::AIR||!ground||!isFullCollisionBlock(*ground)||*ground==BlockId::MAGMA_BLOCK){safe=false;break;}
         }
         if(!safe)continue;
-        for(int u=-1;u<=2;++u)for(int v=0;v<=4;++v)if(u==-1||u==2||v==0||v==4)terrain.setBlock(x+u,floor+v,z,BlockId::OBSIDIAN);
-        if(NetherPortal::ignite(terrain,{x,floor+1,z})){terrain.flushModifiedChunks();return glm::dvec3(x+.5,floor+1.01,z+.5);}
+        auto gate=terrain.beginBlockEditBatch();
+        if(buildGate(gate,x,floor,z)){terrain.flushModifiedChunks();return glm::dvec3(x+.5,floor+1.01,z+.5);}
     }
     const int x=baseX,z=baseZ;
     // Natural shelf when available; otherwise a protected obsidian apron.
@@ -185,13 +192,12 @@ std::optional<glm::dvec3> GameSession::preparePortalLanding(
     floor=std::clamp(floor,target==DimensionId::Nether?0:Config::WORLD_MIN_Y,target==DimensionId::Nether?248:Config::WORLD_MAX_Y-8);
     for(int dz=-4;dz<=4;++dz)for(int dx=-4;dx<=5;++dx)
         if(!terrain.getLoadedBlock(x+dx,floor,z+dz))return {};
+    auto shelter=terrain.beginBlockEditBatch();
     for(int dz=-4;dz<=4;++dz)for(int dx=-4;dx<=5;++dx)for(int dy=0;dy<8;++dy) {
         const bool barrier=dy==0||dy==7||dx==-4||dx==5||dz==-4||dz==4;
-        terrain.setBlock(x+dx,floor+dy,z+dz,barrier?BlockId::OBSIDIAN:BlockId::AIR);
+        shelter.setBlock({x+dx,floor+dy,z+dz},barrier?BlockId::OBSIDIAN:BlockId::AIR);
     }
-    for(int u=-1;u<=2;++u)for(int v=0;v<=4;++v)
-        if(u==-1||u==2||v==0||v==4)terrain.setBlock(x+u,floor+v,z,BlockId::OBSIDIAN);
-    if(!NetherPortal::ignite(terrain,{x,floor+1,z}))return {};
+    if(!buildGate(shelter,x,floor,z))return {};
     terrain.flushModifiedChunks();
     return glm::dvec3(x+.5,floor+1.01,z+.5);
 }

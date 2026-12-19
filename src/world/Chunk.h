@@ -10,6 +10,8 @@
 
 #include "Config.h"
 #include "world/Block.h"
+#include "world/BlockEdit.h"
+#include <span>
 #include "world/ChunkMesh.h"
 #include "world/SurfaceClimate.h"
 #include "world/RegionGenerationData.h"
@@ -46,6 +48,7 @@ public:
     // X/Z are local coordinates; Y is an absolute world coordinate.
     BlockId getBlock(int x, int y, int z) const;
     void setBlock(int x, int y, int z, BlockId id);
+    bool installBlockBatch(BlockEditMode mode,std::span<const BlockEdit> writes);
 
     // Column height cache
     int getColumnMaxY(int x, int z) const { return m_columnMaxY[x][z]; }
@@ -78,7 +81,15 @@ public:
     const uint16_t& blockAt(int x, int y, int z) const { return m_blocks[index(x, y, z)]; }
     // Generation owns an unpublished chunk exclusively. It may fill through
     // blockAt(), update column maxima, then publish the whole edit once.
-    void finishBulkBlockEdit() { ++m_blockRevision; ++m_dataRevision; m_dirty = true; }
+    using SectionCounts = std::array<uint16_t,Config::CHUNK_VOLUME/4096>;
+    SectionCounts randomTickCounts() const;
+    struct CountResult { uint64_t revision; SectionCounts counts; };
+    bool needsSectionCounts() const;
+    CountResult readSectionCounts() const;
+    void publishSectionCounts(const CountResult& result) const;
+    using SectionBlocks=std::array<uint16_t,4096>;
+    uint64_t copySection(size_t section,SectionBlocks& out) const;
+    void finishBulkBlockEdit() { m_countsReady=false; ++m_blockRevision; ++m_dataRevision; m_dirty = true; }
     const uint16_t* rawBlocks() const { return m_blocks.data(); }
     void copyRawState(std::vector<uint16_t>& blocks,
                       std::vector<uint8_t>& light) const {
@@ -217,6 +228,8 @@ public:
 
 private:
     // Flat array: blocks[x + z*16 + y*16*16]
+    mutable SectionCounts m_randomCounts{};
+    mutable bool m_countsReady=false;
     std::array<uint16_t, Config::CHUNK_VOLUME> m_blocks{};
     std::array<uint8_t, Config::CHUNK_VOLUME> m_light{};
     std::vector<uint16_t> m_baseBlocks;
@@ -246,6 +259,7 @@ private:
                  + Config::worldYToStorageY(y) * Config::CHUNK_SIZE_X * Config::CHUNK_SIZE_Z;
     }
 
+    void writeBlockUnlocked(int x,int y,int z,BlockId id);
     void recalcColumnMax(int x, int z);
 };
 

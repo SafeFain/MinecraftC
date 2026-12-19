@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <functional>
 #include <future>
+#include <type_traits>
 #include <atomic>
 
 class ThreadPool {
@@ -65,7 +66,12 @@ auto ThreadPool::enqueue(F&& f) -> std::future<decltype(f())> {
 
     auto wrappedTask = [promise, task = std::forward<F>(f)]() mutable {
         try {
-            promise->set_value(task());
+            if constexpr(std::is_void_v<ReturnType>) {
+                task();
+                promise->set_value();
+            } else {
+                promise->set_value(task());
+            }
         } catch (...) {
             promise->set_exception(std::current_exception());
         }

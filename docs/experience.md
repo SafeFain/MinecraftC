@@ -69,7 +69,7 @@ next level. Changing levels preserves the bar's fraction; subtraction clamps at
 zero. Arithmetic saturates at the supported Java-scale level limit 238609312.
 Commands require cheats and remain host-only in LAN games.
 
-Worlds require save v26 and generation v23. Player profiles use v7 and LAN uses v12. See [equipment progression](enchanting.md) for Mending and component persistence.
+Worlds require save v27 and generation v23. Player profiles use v7 and LAN uses v12. See [equipment progression](enchanting.md) for Mending and component persistence.
 
 The host owns rewards and pickup. Guest snapshots carry their own experience and
 sound sequences; clients cannot request an experience grant or claim the same

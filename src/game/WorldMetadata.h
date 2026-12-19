@@ -2,6 +2,7 @@
 
 #include "entity/EntityRecord.h"
 #include "game/Experience.h"
+#include "game/HostSimulationState.h"
 #include "game/GameRules.h"
 #include "game/GameRuleRegistry.h"
 #include "game/InventoryModel.h"
@@ -30,6 +31,8 @@ struct WorldMetadata {
         std::optional<glm::ivec3> bedSpawn;
         std::optional<glm::ivec3> anchorSpawn;
         uint64_t worldTicks = 0;
+        EntityPopulationState population;
+        uint64_t schedulerSequence=0;
         // DayNightCycle deliberately stores a plain phase here so the save
         // layer does not depend on renderer headers.
         float dayPhase = 0.04f;
@@ -65,6 +68,7 @@ struct WorldMetadata {
     Experience experience;
     uint32_t enchantmentSeed = 1;
     std::array<ItemStack,12> heldItems{};
+    HostSimulationState hostSimulation;
     // Durable entity partition shared with chunk persistence and transfers.
     // The record contract lives in entity/EntityRecord.h; this alias preserves
     // every existing WorldMetadata::PersistedEntity spelling and the save format.

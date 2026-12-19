@@ -1,6 +1,7 @@
 #include "plugins/ContentQueries.h"
 #include "plugins/GenerationValidation.h"
 #include "world/World.h"
+#include <climits>
 #include "world/RedstoneBlocks.h"
 #include "game/DimensionRules.h"
 #include "world/NetherPortal.h"
@@ -13,6 +14,7 @@ import minecraftc.core.runtime_clock;
 #endif
 #include "world/ChunkMesh.h"
 #include "threading/ThreadPool.h"
+#include "threading/ParallelRead.h"
 #include "debug/Log.h"
 #include "Config.h"
 #include "game/SaveStore.h"
@@ -138,7 +140,11 @@ void World::resetForNewSeed(
         store.clearUnlocked();
     });
     m_fluids.clear();
+    m_scheduler=BlockUpdateScheduler{};
     m_redstone=RedstoneWorldState{};
+    m_ordinary={};m_naturalStats={};m_leafPaths.clear();
+    m_dependencies={};
+    m_limitSimulation=false;m_changedTimerChunks.clear();
     m_pausedUpdates.clear();m_neighbors.clear();m_notified.clear();
     m_pendingBlockChanges.clear();m_blockTransaction=m_pistonCommit=m_runningInteractive=false;
     m_fluidBatchActive = false;
@@ -162,7 +168,6 @@ void World::resetForNewSeed(
     m_generator.~WorldGenerator();
     new (&m_generator) WorldGenerator(newSeed, worldType, dimension,std::move(config));
     m_lod.reset(&m_generator);
-    Config::WORLD_SEED = newSeed;
     if(m_saveStore && !m_replicaMode) {
         m_redstone.motions=m_saveStore->loadPistonMotions();
         for(const auto& motion:m_redstone.motions) {
@@ -178,18 +183,29 @@ World::~World() {
     m_lod.releaseGpuMeshes();
 }
 
+void World::invalidateLeafColumn(int cx,int cz) {
+    // A witnessed path may cross this chunk even if its leaf is next door.
+    for(int sx=cx-1;sx<=cx+1;++sx)for(int sz=cz-1;sz<=cz+1;++sz) {
+        auto first=m_leafPaths.lower_bound({sx,sz,INT_MIN});
+        auto last=m_leafPaths.upper_bound({sx,sz,INT_MAX});
+        m_leafPaths.erase(first,last);
+    }
+}
+
 void World::retireChunkUnlocked(Chunk& chunk, bool keepWarm) {
-    m_redstone.dirty=true;m_redstone.propagation.reset();m_redstone.graph.reset();
+    m_redstone.fullGraph=true;m_redstone.dirty=true;m_redstone.propagation.reset();m_redstone.graph.reset();
     const int cx = chunk.cx;
     const int cz = chunk.cz;
+    invalidateLeafColumn(cx,cz);
     retireRedstoneChunkUnlocked(cx,cz,keepWarm);
-    auto& queue=m_redstone.scheduler;
+    auto& queue=m_scheduler;
     auto& paused=m_pausedUpdates[{cx,cz}];
-    for(auto e:queue.chunkEvents(cx,cz)) {
-        queue.eraseEvent(e);
-        const auto now=e.phase()==2?m_currentFluidTick:queue.tick();
-        e.due=e.due>now?e.due-now:0;
+    for(const auto& e:queue.pauseChunk(cx,cz,m_currentFluidTick)) {
         paused.push_back(e);
+        if(m_dependencies.targets.contains({e.position,e.kind})) {
+            m_dependencies.forget({e.position,e.kind});
+            paused.back().due=1;
+        }
         if(e.kind==Redstone::EventKind::Button) {
             // The streamer owns the unique store lock through retirement.
             if(auto* state=const_cast<BlockEntity*>(m_persistence.getBlockEntityUnlocked(Redstone::vector(e.position))))
@@ -234,17 +250,19 @@ bool World::overridesAppliedUnlocked(int cx, int cz) const {
 }
 
 void World::applySavedChunkDataUnlocked(int cx, int cz) {
-    m_redstone.dirty=true;m_redstone.propagation.reset();m_redstone.graph.reset();
+    m_redstone.fullGraph=true;m_redstone.dirty=true;m_redstone.propagation.reset();m_redstone.graph.reset();
     m_persistence.applySavedOverridesUnlocked(cx, cz);
     m_persistence.loadBlockEntities(cx, cz);
     auto pending=m_persistence.pendingTicks.extract({cx,cz});
+    if(pending)touchTimerChunk({cx,cz});
     if(pending)for(const auto& t:pending.mapped()) {
         const glm::ivec3 p{cx*16+int(t.index%16),Config::WORLD_MIN_Y+int(t.index/256),cz*16+int(t.index/16%16)};
-        if(t.support)scheduleOrdinary(p,Redstone::EventKind::Support,t.block,t.remaining);
-        else if(isGravityBlock(t.block))scheduleOrdinary(p,Redstone::EventKind::Gravity,t.block,t.remaining);
-        else if(isLeafBlock(t.block))scheduleOrdinary(p,Redstone::EventKind::Leaf,t.block,t.remaining);
-        else m_redstone.scheduler.scheduleAt(Redstone::position(p),t.block==BlockId::WATER?
-            Redstone::EventKind::Water:Redstone::EventKind::Lava,m_currentFluidTick+t.remaining);
+        using K=Redstone::EventKind;
+        const auto kind=t.support?K::Support:isGravityBlock(t.block)?K::Gravity:isLeafBlock(t.block)?
+            K::Leaf:t.block==BlockId::WATER?K::Water:K::Lava;
+        const auto now=kind>=K::Water?m_currentFluidTick:m_scheduler.tick();
+        m_scheduler.scheduleAt(Redstone::position(p),kind,now+t.remaining,static_cast<uint16_t>(t.block),
+                               false,t.sequence,t.generation);
     }
     m_persistence.forEachOverrideInChunkUnlocked(cx,cz,[&](uint32_t index,BlockId id){
         const glm::ivec3 position{cx*16+int(index%16),Config::WORLD_MIN_Y+int(index/256),cz*16+int((index/16)%16)};
@@ -253,13 +271,18 @@ void World::applySavedChunkDataUnlocked(int cx, int cz) {
         const auto circuit=Redstone::blockState(id);
         if(isGravityBlock(id) || decodeButton(id,button) || isGrindstone(id) ||
            (circuit && Redstone::thin(circuit->kind)))
-            if(!m_redstone.scheduler.hasScheduledTick({Redstone::position(position),0,Redstone::EventKind::Support}))
+            if(!m_scheduler.hasScheduledTick({Redstone::position(position),0,Redstone::EventKind::Support}))
                 scheduleOrdinary(position,Redstone::EventKind::Support,id,1);
-        if(entity && entity->type==BlockEntityType::Button && decodeButton(id,button) && button.pressed)
-            scheduleOrdinary(position,Redstone::EventKind::Button,id,entity->buttonRemaining);
-        if(entity && entity->type==BlockEntityType::Resource)
-            scheduleOrdinary(position,Redstone::EventKind::Restore,
-                static_cast<BlockId>(entity->resourceBlock),entity->resourceRemaining);
+        if(entity && (entity->type==BlockEntityType::Resource ||
+                      (entity->type==BlockEntityType::Button && decodeButton(id,button) && button.pressed))) {
+            const bool resource=entity->type==BlockEntityType::Resource;
+            touchTimerChunk({cx,cz});
+            m_scheduler.scheduleAt(Redstone::position(position),
+                resource?Redstone::EventKind::Restore:Redstone::EventKind::Button,
+                m_scheduler.tick()+(resource?entity->resourceRemaining:entity->buttonRemaining),
+                resource?entity->resourceBlock:static_cast<uint16_t>(id),false,
+                entity->timerSequence,entity->timerGeneration);
+        }
         registerRedstone(position,id,false,entity?&entity->circuitState:nullptr);
     });
 }
@@ -293,6 +316,7 @@ std::optional<BlockId> World::getLoadedBlock(int worldX, int worldY, int worldZ)
     const Chunk* chunk = m_chunks.find(cx,cz);
     if (!chunk || !chunk->generated.load() ||
         chunk->lifecycle.load() == Chunk::LifecycleState::Warm) return std::nullopt;
+    if(m_limitSimulation && m_runningInteractive && !m_redstone.activeChunks.contains({cx,cz}))return std::nullopt;
     if(m_redstone.evaluating && redstoneTickPending() && !m_redstone.activeChunks.count({cx,cz}))return std::nullopt;
     if(!m_redstone.evaluating && !m_runningInteractive && !m_pistonCommit) {
         const auto before=m_redstone.committedBefore.find({worldX,worldY,worldZ});
@@ -459,44 +483,120 @@ glm::dvec3 World::findSafeSpawn(int maximumRadius) const {
 
 void World::placePlayerBlock(glm::ivec3 p,BlockId id) {
     if(id==BlockId::SUNFLOWER_BOTTOM) {
-        applyBlockTransaction({{Redstone::position(p),id},{{p.x,p.y+1,p.z},BlockId::SUNFLOWER_TOP}});
+        auto batch=beginBlockEditBatch();
+        batch.setBlock(p,id);
+        batch.setBlock(p+glm::ivec3(0,1,0),BlockId::SUNFLOWER_TOP);
+        batch.commit();
         return;
     }
-    setBlock(p.x,p.y,p.z,id);
+    auto batch=beginBlockEditBatch(BlockEditMode::Normal);
+    batch.setBlock(p,id);
+    if(!batch.commit())return;
     if(isLeafBlock(id) && getLoadedBlock(p.x,p.y,p.z)==id)m_persistence.protectLeaf(p);
 }
 
-void BlockBehaviorRegistry::onRandomTick(World& world,glm::ivec3 p,BlockId id,uint32_t,size_t& budget) {
-    if(!isLeafBlock(id) || world.getLoadedBlock(p.x,p.y,p.z)!=id || world.m_persistence.persistentLeaf(p) || world.pistonReserved(p))return;
-    // Random selection authorizes one check. Read the neighborhood at execution
-    // so that reconnecting a branch before the next tick prevents decay.
-    world.scheduleOrdinary(p,Redstone::EventKind::Leaf,id,1);
-    if(budget)--budget;
-}
-
 namespace {
-std::optional<int> leafDistance(World& world,glm::ivec3 p,size_t& budget) {
-    // Six face steps can reach a trunk. An unavailable branch is inconclusive.
-    std::set<Redstone::Position> seen{Redstone::position(p)};
-    std::vector<glm::ivec3> layer{p};
-    for(int distance=1;distance<=6 && !layer.empty();++distance) {
-        std::vector<glm::ivec3> next;
-        for(auto q:layer) {
-            if(!budget)return std::nullopt;
-            --budget;
-            for(int i=0;i<6;++i) {
-                const auto n=q+faceOffset(static_cast<FaceDir>(i));
-                if(!dimensionRules(world.dimension()).contains(n.y) || !seen.insert(Redstone::position(n)).second)continue;
-                const auto b=world.getLoadedBlock(n.x,n.y,n.z);
-                if(!b)return std::nullopt;
-                if(BlockBehaviorRegistry::trunk(*b))return distance;
-                if(isLeafBlock(*b))next.push_back(n);
+// Share expanded canopy nodes within an ordinary phase. The cache is
+// discarded between phases and invalidated by any non-decay mutation.
+struct LeafDistanceSystem {
+    // An in-section path is sufficient evidence of support. Absence is
+    // inconclusive, as a shorter path may cross a section or chunk boundary.
+    struct Region {
+        Chunk::SectionBlocks blocks;
+        std::array<uint8_t,4096> distance{};
+        uint64_t revision=0;
+        size_t expanded=0;
+        void solve(size_t limit) {
+            std::vector<int> frontier;
+            for(int i=0;i<4096;++i) {
+                if(BlockBehaviorRegistry::trunk(static_cast<BlockId>(blocks[i])))frontier.push_back(i);
+            }
+            for(size_t head=0;head<frontier.size() && expanded<limit;++head) {
+                const int at=frontier[head];
+                if(distance[at]>=6)break;
+                ++expanded;
+                const auto visit=[&](int next) {
+                    if(!distance[next] && isLeafBlock(static_cast<BlockId>(blocks[next]))) {
+                        distance[next]=uint8_t(distance[at]+1);
+                        frontier.push_back(next);
+                    }
+                };
+                if(at%16>0)visit(at-1);
+                if(at%16<15)visit(at+1);
+                if(at/16%16>0)visit(at-16);
+                if(at/16%16<15)visit(at+16);
+                if(at>=256)visit(at-256);
+                if(at<3840)visit(at+256);
             }
         }
-        layer.swap(next);
+    };
+
+    struct Node {
+        std::vector<Redstone::Position> leaves;
+        std::optional<std::pair<int,int>> missing;
+        int distance=7;
+    };
+    std::map<Redstone::Position,Node> nodes;
+
+    // Distances are witnessed paths. Relax the expanded graph when a trunk
+    // or a shorter route is discovered. Unexpanded cells remain unknown.
+    void propagate(Redstone::Position root) {
+        auto& start=nodes.at(root);
+        for (auto neighbor:start.leaves) {
+            const auto found=nodes.find(neighbor);
+            if (found!=nodes.end()) start.distance=std::min(start.distance,found->second.distance+1);
+        }
+        if (start.distance>=6) return;
+        std::vector<Redstone::Position> work{root};
+        for (size_t cursor=0;cursor<work.size();++cursor) {
+            const auto& node=nodes.at(work[cursor]);
+            for (auto neighbor:node.leaves) {
+                const auto found=nodes.find(neighbor);
+                if (found==nodes.end() || found->second.distance<=node.distance+1) continue;
+                found->second.distance=node.distance+1;
+                if (found->second.distance<6) work.push_back(neighbor);
+            }
+        }
     }
-    return 7;
-}
+
+    std::optional<std::pair<int,int>> dependency;
+    std::optional<int> distance(World& world,glm::ivec3 p,size_t& budget) {
+        dependency.reset();
+        const auto start=Redstone::position(p);
+        const auto cached=nodes.find(start);
+        if (cached!=nodes.end() && cached->second.distance<=6) return cached->second.distance;
+        std::map<Redstone::Position,int> reached{{start,0}};
+        std::vector<Redstone::Position> frontier{start};
+        for(size_t i=0;i<frontier.size();++i) {
+            const auto q=frontier[i];
+            const auto depth=reached.at(q);
+            auto it=nodes.find(q);
+            if(it==nodes.end()) {
+                if(!budget)return std::nullopt;
+                --budget;
+                Node node;
+                for(int side=0;side<6;++side) {
+                    const auto n=Redstone::vector(q)+faceOffset(static_cast<FaceDir>(side));
+                    if (!dimensionRules(world.dimension()).contains(n.y))continue;
+                    const auto b=world.getLoadedBlock(n.x,n.y,n.z);
+                    if(!b)node.missing=std::pair{World::worldToChunkX(n.x),World::worldToChunkZ(n.z)};
+                    else if(BlockBehaviorRegistry::trunk(*b))node.distance=1;
+                    else if(isLeafBlock(*b))node.leaves.push_back(Redstone::position(n));
+                }
+                it=nodes.emplace(q,std::move(node)).first;
+                propagate(q);
+            }
+            const auto& node=it->second;
+            if(node.missing)dependency=node.missing;
+            if(depth+node.distance<=6)return depth+node.distance;
+            if(depth==5)continue;
+            for(auto n:node.leaves)
+                if(reached.emplace(n,depth+1).second)frontier.push_back(n);
+        }
+        if(dependency)return std::nullopt;
+        return 7;
+    }
+};
 } // namespace
 
 void World::setBlock(int worldX, int worldY, int worldZ, BlockId id) {
@@ -516,9 +616,10 @@ bool World::placeBed(const glm::ivec3& foot, BedDirection direction) {
         !isFullCollisionBlock(getBlock(head.x, head.y - 1, head.z))) {
         return false;
     }
-    applyBlockTransaction({{Redstone::position(foot),bedBlock(BedPart::Foot,direction)},
-                           {Redstone::position(head),bedBlock(BedPart::Head,direction)}});
-    return true;
+    auto batch=beginBlockEditBatch();
+    batch.setBlock(foot,bedBlock(BedPart::Foot,direction));
+    batch.setBlock(head,bedBlock(BedPart::Head,direction));
+    return batch.commit();
 }
 
 std::optional<glm::ivec3> World::validBedFoot(
@@ -539,9 +640,9 @@ std::optional<glm::ivec3> World::validBedFoot(
 
 void World::setDerivedBlock(const glm::ivec3& position, BlockId id) {
     if (!generatedAt(position.x,position.z)) return;
-    // Flow depth is reconstructed from persisted sources and terrain. Keeping
-    // it out of overrides prevents waterfalls from turning into huge saves.
-    setBlockInternal(position.x,position.y,position.z,id,false);
+    // v27 keeps transient levels as well as source cells. Receding flow must
+    // persist AIR too, including when it replaced a previously saved plant.
+    setBlockInternal(position.x,position.y,position.z,id,true);
 }
 
 void World::setBlockInternal(int worldX, int worldY, int worldZ, BlockId id,
@@ -549,10 +650,6 @@ void World::setBlockInternal(int worldX, int worldY, int worldZ, BlockId id,
     if(!m_pistonCommit && pistonReserved({worldX,worldY,worldZ}))return;
     if (m_replicaMode || !Config::isValidWorldY(worldY) || !dimensionRules(dimension()).contains(worldY)) return;
     if(dimensionRules(dimension()).ultrawarm && isWater(id))id=BlockId::AIR;
-    // Flowing/falling states are derived simulation output. Even public
-    // placement calls must not turn them into persisted overrides; only
-    // source states and ordinary player blocks belong in saves.
-    if (isDerivedFluidState(id)) recordOverride = false;
     const BlockId previous = getBlock(worldX, worldY, worldZ);
     if (previous == id) return;
     if(redstoneTickPending())m_redstone.committedBefore.emplace(Redstone::Position{worldX,worldY,worldZ},previous);
@@ -582,7 +679,23 @@ void World::setBlockInternal(int worldX, int worldY, int worldZ, BlockId id,
     finishBlockChange(position,previous,id,recordOverride);
 }
 
+World::LeafSection World::leafSection(Redstone::Position p) {
+    return {worldToChunkX(p.x),worldToChunkZ(p.z),(p.y-Config::WORLD_MIN_Y)/16};
+}
+
+void World::invalidateCanopy(glm::ivec3 p) {
+    // Invalidate whole intersecting sections. Once erased, overlapping
+    // edits have no additional nodes to touch.
+    if(m_leafPaths.empty())return;
+    for(int x=worldToChunkX(p.x-6);x<=worldToChunkX(p.x+6);++x)
+        for(int z=worldToChunkZ(p.z-6);z<=worldToChunkZ(p.z+6);++z)
+            for(int y=(p.y-6-Config::WORLD_MIN_Y)/16;y<=(p.y+6-Config::WORLD_MIN_Y)/16;++y)
+                m_leafPaths.erase({x,z,y});
+}
+
 void World::finishBlockChange(const glm::ivec3& position,BlockId previous,BlockId id,bool recordOverride,uint64_t revision) {
+    if(isLeafBlock(previous) || isLeafBlock(id) || BlockBehaviorRegistry::trunk(previous) ||
+       BlockBehaviorRegistry::trunk(id))invalidateCanopy(position);
     const int worldX=position.x,worldY=position.y,worldZ=position.z;
     const int cx=worldToChunkX(worldX),cz=worldToChunkZ(worldZ);
     const int lx=worldX-cx*16,lz=worldZ-cz*16;
@@ -600,7 +713,9 @@ void World::finishBlockChange(const glm::ivec3& position,BlockId previous,BlockI
     } else {
         if (fluidMutation) chunk->markFluidMutation(m_currentFluidTick);
         else chunk->markNonFluidMutation();
-        m_lighting.updateLightingAt(position);
+        // A transaction has already relit its entire write set. Individual
+        // writes and the resumable circuit effect pass still own this work.
+        if(!revision || m_redstone.publishing)m_lighting.updateLightingAt(position);
     }
 
     auto markNeighbor = [&](int neighborX, int neighborZ) {
@@ -690,6 +805,7 @@ void World::finishBlockChange(const glm::ivec3& position,BlockId previous,BlockI
 bool World::generatedAt(int worldX, int worldZ) const {
     const int cx = worldToChunkX(worldX);
     const int cz = worldToChunkZ(worldZ);
+    if(m_limitSimulation && m_fluidBatchActive && !m_redstone.activeChunks.contains({cx,cz}))return false;
     return m_chunks.isGenerated(cx, cz);
 }
 
@@ -762,7 +878,10 @@ bool World::placeDoor(const glm::ivec3& p, DoorState state) {
     state.upper=false;
     const auto bottom=doorBlock(state);
     state.upper=true;
-    applyBlockTransaction({{Redstone::position(p),bottom},{{p.x,p.y+1,p.z},doorBlock(state)}});
+    auto batch=beginBlockEditBatch();
+    batch.setBlock(p,bottom);
+    batch.setBlock(p+glm::ivec3(0,1,0),doorBlock(state));
+    if(!batch.commit())return false;
     refreshDoorPower(p);
     return true;
 }
@@ -775,10 +894,11 @@ bool World::setDoorOpen(const glm::ivec3& target, bool open, bool villager) {
        !sameDoorFamily(upper,state)) return false;
     if(state.open==open) return true;
     state.upper=false;state.open=open;
-    m_pairMutation=true;
-    setBlock(bottom.x,bottom.y,bottom.z,doorBlock(state));
-    state.upper=true;setBlock(bottom.x,bottom.y+1,bottom.z,doorBlock(state));
-    m_pairMutation=false;
+    auto batch=beginBlockEditBatch();
+    batch.setBlock(bottom,doorBlock(state));
+    state.upper=true;
+    batch.setBlock(bottom+glm::ivec3(0,1,0),doorBlock(state));
+    if(!batch.commit())return false;
     m_interactionSounds.push_back({bottom,false,open,false});
     return true;
 }
@@ -833,17 +953,23 @@ void World::refreshDoorPower(const glm::ivec3& target) {
     if(powered==state.powered) return;
     const bool changed=state.open!=powered;
     state.powered=powered;state.open=powered;state.upper=false;
-    m_pairMutation=true;
-    setBlock(bottom.x,bottom.y,bottom.z,doorBlock(state));
-    state.upper=true;setBlock(bottom.x,bottom.y+1,bottom.z,doorBlock(state));
-    m_pairMutation=false;
+    auto batch=beginBlockEditBatch();
+    batch.setBlock(bottom,doorBlock(state));
+    state.upper=true;
+    batch.setBlock(bottom+glm::ivec3(0,1,0),doorBlock(state));
+    if(!batch.commit())return;
     if(changed) m_interactionSounds.push_back({bottom,state.material==DoorMaterial::Iron,powered,false});
 }
 void BlockBehaviorRegistry::onRemoved(World& world,glm::ivec3 p,BlockId id) {
+    world.touchTimerChunk(BlockUpdateScheduler::chunk(Redstone::position(p)));
+    world.m_dependencies.forget({Redstone::position(p),Redstone::EventKind::Water});
+    world.m_dependencies.forget({Redstone::position(p),Redstone::EventKind::Lava});
+    world.m_dependencies.forget({Redstone::position(p),Redstone::EventKind::Leaf});
+    world.m_dependencies.forget({Redstone::position(p),Redstone::EventKind::Support});
     if(isGravityBlock(id))std::erase(world.m_fallingBlocks,p);
     for(auto kind:{Redstone::EventKind::Button,Redstone::EventKind::Restore,Redstone::EventKind::Gravity,
                    Redstone::EventKind::Support,Redstone::EventKind::Leaf})
-        world.m_redstone.scheduler.cancelKind(Redstone::position(p),kind);
+        world.m_scheduler.cancelKind(Redstone::position(p),kind);
 }
 void BlockBehaviorRegistry::onPlaced(World& world,glm::ivec3 p,BlockId id) {
     ButtonState pressed;
@@ -861,7 +987,11 @@ void BlockBehaviorRegistry::onScheduledTick(World& world,const Redstone::Event& 
         if(world.getLoadedBlock(p.x,p.y,p.z)==id && below && !blockCollisionBoxes(*below).count)
             if(std::find(world.m_fallingBlocks.begin(),world.m_fallingBlocks.end(),p)==world.m_fallingBlocks.end())
                 world.m_fallingBlocks.push_back(p);
-    } else if(e.kind==Redstone::EventKind::Restore)world.setBlock(p.x,p.y,p.z,id);
+    } else if(e.kind==Redstone::EventKind::Restore) {
+        const auto* resource=static_cast<const World&>(world).getBlockEntity(p);
+        if(resource && resource->type==BlockEntityType::Resource && resource->resourceBlock==e.payload)
+            world.setBlock(p.x,p.y,p.z,id);
+    }
 }
 void World::validateInteractiveNeighbors(const glm::ivec3& p,BlockId previous,BlockId current) {
     for(int i=-1;i<6;++i) {
@@ -878,6 +1008,7 @@ void World::drainNeighbors() {
         --m_neighborBudget;
         const auto q=m_neighbors.front();m_neighbors.pop_front();
         m_notified.erase(Redstone::position(q.target));
+        ++m_naturalStats.supportChecks;
         BlockBehaviorRegistry::onNeighborChanged(*this,q);
     }
     m_draining=false;
@@ -897,7 +1028,8 @@ void World::checkSupport(const glm::ivec3& q) {
             const auto support=q-Redstone::vector(Redstone::offset(direction));
             const auto cell=getLoadedBlock(support.x,support.y,support.z);
             if(!cell) {
-                scheduleOrdinary(q,Redstone::EventKind::Support,id,20);
+                waitForBoundary(q,Redstone::EventKind::Support,id,
+                                {worldToChunkX(support.x),worldToChunkZ(support.z)});
                 return;
             }
             invalid=!blockSupportsFace(*cell,static_cast<FaceDir>(direction));
@@ -910,7 +1042,8 @@ void World::checkSupport(const glm::ivec3& q) {
             const auto support = q - outward;
             const auto loaded = getLoadedBlock(support.x,support.y,support.z);
             if (loaded) invalid = !isFullCollisionBlock(*loaded);
-            else scheduleOrdinary(q,Redstone::EventKind::Support,id,20);
+            else waitForBoundary(q,Redstone::EventKind::Support,id,
+                                {worldToChunkX(support.x),worldToChunkZ(support.z)});
         } else if (isGravityBlock(id)) {
             auto below=getLoadedBlock(q.x,q.y-1,q.z);
             if(below && !blockCollisionBoxes(*below).count)
@@ -919,7 +1052,8 @@ void World::checkSupport(const glm::ivec3& q) {
             const auto support=q-faceOffset(button.attachment);
             const auto cell=getLoadedBlock(support.x,support.y,support.z);
             if(!cell) {
-                scheduleOrdinary(q,Redstone::EventKind::Support,id,20);
+                waitForBoundary(q,Redstone::EventKind::Support,id,
+                                {worldToChunkX(support.x),worldToChunkZ(support.z)});
                 return;
             }
             invalid=!blockSupportsFace(*cell,button.attachment);
@@ -934,7 +1068,7 @@ void World::checkSupport(const glm::ivec3& q) {
         if(invalid || uprooted) {
             if(gameRules().boolean(GameRuleId::BlockDrops)) {
                 if(uprooted) {
-                    for(auto drop:getBlockDrops(id,{},uint32_t(WorldGenContext::hashPosition(Config::WORLD_SEED,q.x,q.y,q.z))))
+                    for(auto drop:getBlockDrops(id,{},uint32_t(WorldGenContext::hashPosition(m_generator.getSeed(),q.x,q.y,q.z))))
                         m_supportDrops.emplace_back(q,drop);
                 } else m_supportDrops.push_back({q,{itemForBlock(id),1,0}});
             }
@@ -952,20 +1086,112 @@ bool World::tickInteractiveBlocks(const std::function<bool(const glm::ivec3&)>& 
     m_runningInteractive=true;
     m_neighborBudget=Config::NEIGHBOR_BUDGET;
     if(!redstoneTickPending()) {
-        flushDeferredBlockEdits();
+        auto previous=std::move(m_redstone.activeChunks);
         m_redstone.activeChunks.clear();
-        for(const auto* chunk:getSimulationChunks())if(chunk->generated.load())m_redstone.activeChunks.emplace(chunk->cx,chunk->cz);
+        for(const auto* chunk:getSimulationChunks()) {
+            if(!chunk->generated.load() || chunk->generationInProgress.load() ||
+               chunk->lifecycle.load()==Chunk::LifecycleState::Generating ||
+               chunk->lifecycle.load()==Chunk::LifecycleState::LocalLighting)continue;
+            const auto key=std::pair{chunk->cx,chunk->cz};
+            m_redstone.activeChunks.insert(key);
+            if(!previous.contains(key))m_redstone.activationChanged(key);
+        }
+        // A visible chunk may remain resident after leaving the simulation disk.
+        // Only changed timer buckets and departing chunks need to be parked.
+        for(const auto& key:previous) {
+            if(m_redstone.activeChunks.contains(key))continue;
+            m_redstone.activationChanged(key);
+            if(!m_limitSimulation)continue;
+            m_changedTimerChunks.insert(key);
+            invalidateLeafColumn(key.first,key.second);
+        }
+        if(m_limitSimulation) {
+            for(const auto& key:m_changedTimerChunks) {
+                if(m_redstone.activeChunks.contains(key))continue;
+                auto events=m_scheduler.pauseChunk(key.first,key.second,m_currentFluidTick);
+                if(events.empty())continue;
+                for(auto& e:events)if(m_dependencies.targets.contains({e.position,e.kind})) {
+                    m_dependencies.forget({e.position,e.kind});
+                    e.due=1;
+                }
+                m_pausedUpdates.emplace(key,std::move(events));
+                m_persistence.markTimers(key.first,key.second);
+            }
+        }
+        m_changedTimerChunks.clear();
+        for(const auto& key:m_redstone.activeChunks) {
+            if(!m_pausedUpdates.empty()) {
+                auto parked=m_pausedUpdates.extract(key);
+                if(parked)m_scheduler.resumeChunk(parked.mapped(),m_currentFluidTick);
+            }
+            if(!m_dependencies.waiting.empty())activateBoundary(key);
+        }
+        flushDeferredBlockEdits();
         m_redstone.motionView=m_redstone.motions;
         m_redstone.motionRemaining=m_redstone.motions.size();
     }
     if(m_redstone.phase==RedstoneWorldState::Phase::Ready) {
-        tickOrdinary(arrowPresent);
+        if(!tickOrdinary(arrowPresent))return false;
         m_redstone.phase=RedstoneWorldState::Phase::Lifecycle;
+        if(budget.expired())return false;
     }
     return tickRedstone(budget);
 }
+World::QueryState World::queryState(int x,int y,int z) const {
+    if (!dimensionRules(dimension()).contains(y)) return QueryState::OutsideWorld;
+    return chunkState(worldToChunkX(x),worldToChunkZ(z));
+}
+
+World::QueryState World::chunkState(int cx,int cz) const {
+    const auto* chunk=m_chunks.find(cx,cz);
+    if (!chunk || chunk->lifecycle.load()==Chunk::LifecycleState::Warm) return QueryState::Unloaded;
+    if (!chunk->generated.load() || chunk->generationInProgress.load() ||
+        chunk->lifecycle.load()==Chunk::LifecycleState::Generating ||
+        chunk->lifecycle.load()==Chunk::LifecycleState::LocalLighting)
+        return QueryState::Loading;
+    return QueryState::Known;
+}
+
+void World::waitForBoundary(glm::ivec3 p,Redstone::EventKind kind,BlockId id,
+                            std::pair<int,int> missing,const Redstone::Event* event) {
+    const ChunkDependencyTracker::Target target{Redstone::position(p),kind};
+    m_dependencies.forget(target);
+    m_dependencies.targets.emplace(target,missing);
+    m_dependencies.waiting[missing].insert(target);
+    // Keep the instance indexed for cancellation and persistence while asleep.
+    m_scheduler.scheduleAt(target.first,kind,UINT64_MAX,uint16_t(id),true,
+                           event?event->sequence:0,event?event->identity:0);
+    m_persistence.markTimers(worldToChunkX(p.x),worldToChunkZ(p.z));
+}
+
+void World::activateBoundary(std::pair<int,int> key) {
+    auto group=m_dependencies.waiting.extract(key);
+    if(!group)return;
+    m_naturalStats.boundaryWakes+=group.mapped().size();
+    for(const auto& target:group.mapped()) {
+        m_dependencies.targets.erase(target);
+        const Redstone::EventKey lookup{target.first,0,target.second};
+        const auto* index=m_scheduler.indexFor(lookup);
+        if(!index || !index->count(lookup))continue;
+        const auto e=index->at(lookup);
+        if(e.due==UINT64_MAX)
+            m_scheduler.scheduleAt(e.position,e.kind,(e.phase()==2?m_currentFluidTick:m_scheduler.tick())+1,e.payload,true,e.sequence,e.identity);
+    }
+}
+
+void World::touchTimerChunk(std::pair<int,int> key) {
+    // An explicit edit may replace a parked instance before reactivation.
+    if(!m_pausedUpdates.empty()) {
+        auto paused=m_pausedUpdates.extract(key);
+        if(paused)m_scheduler.resumeChunk(paused.mapped(),m_currentFluidTick);
+    }
+    if(m_limitSimulation && !m_redstone.activeChunks.contains(key))m_changedTimerChunks.insert(key);
+}
+
 void World::scheduleOrdinary(glm::ivec3 p,Redstone::EventKind kind,BlockId id,uint32_t delay) {
-    auto& queue=m_redstone.scheduler;
+    touchTimerChunk(BlockUpdateScheduler::chunk(Redstone::position(p)));
+    m_dependencies.forget({Redstone::position(p),kind});
+    auto& queue=m_scheduler;
     queue.scheduleAt(Redstone::position(p),kind,queue.tick()+delay,static_cast<uint16_t>(id),
                      kind==Redstone::EventKind::Restore);
     m_persistence.markTimers(worldToChunkX(p.x),worldToChunkZ(p.z));
@@ -975,7 +1201,7 @@ void World::scheduleResource(const glm::ivec3& p,BlockId id,uint32_t ticks) {
     scheduleOrdinary(p,Redstone::EventKind::Restore,id,ticks);
 }
 void World::snapshotTimers(int cx,int cz,std::vector<PersistedBlockEntity>& entities,std::vector<SavedBlockTick>& ticks) {
-    auto& queue=m_redstone.scheduler;
+    auto& queue=m_scheduler;
     // The source still owns its voxel until EntityManager consumes the handoff.
     for(const auto p:m_fallingBlocks) {
         if(worldToChunkX(p.x)!=cx || worldToChunkZ(p.z)!=cz)continue;
@@ -991,9 +1217,9 @@ void World::snapshotTimers(int cx,int cz,std::vector<PersistedBlockEntity>& enti
         const auto p=e.position;
         const auto index=static_cast<uint32_t>(p.x-cx*16+(p.z-cz*16)*16+(p.y-Config::WORLD_MIN_Y)*256);
         const auto now=e.phase()==2?m_currentFluidTick:queue.tick();
-        const auto remaining=static_cast<uint32_t>(warm?e.due:e.due>now?e.due-now:0);
+        const auto remaining=static_cast<uint32_t>(e.due==UINT64_MAX?1:warm?e.due:e.due>now?e.due-now:0);
         if(e.kind==Redstone::EventKind::Support) {
-            ticks.push_back({index,remaining,static_cast<BlockId>(e.payload),true});
+            ticks.push_back({index,remaining,static_cast<BlockId>(e.payload),true,e.sequence,e.identity});
             continue;
         }
         if(e.kind==Redstone::EventKind::Gravity &&
@@ -1001,56 +1227,128 @@ void World::snapshotTimers(int cx,int cz,std::vector<PersistedBlockEntity>& enti
         if(e.phase()==2 || e.kind==Redstone::EventKind::Gravity || e.kind==Redstone::EventKind::Leaf) {
             const auto block=e.phase()==1?static_cast<BlockId>(e.payload):
                 e.kind==Redstone::EventKind::Water?BlockId::WATER:BlockId::LAVA;
-            ticks.push_back({index,remaining,block});
+            ticks.push_back({index,remaining,block,false,e.sequence,e.identity});
             continue;
         }
         auto it=std::find_if(entities.begin(),entities.end(),[&](const auto& v){return v.localIndex==index;});
         if(it!=entities.end()) {
+            it->value.timerSequence=e.sequence;
+            it->value.timerGeneration=e.identity;
             if(e.kind==Redstone::EventKind::Button)it->value.buttonRemaining=static_cast<uint16_t>(remaining);
             if(e.kind==Redstone::EventKind::Restore)it->value.resourceRemaining=remaining;
         }
     }
 }
-void World::tickOrdinary(const std::function<bool(const glm::ivec3&)>& arrowPresent) {
+bool World::tickOrdinary(const std::function<bool(const glm::ivec3&)>& arrowPresent) {
     using K=Redstone::EventKind;
-    auto& queue=m_redstone.scheduler;
+    auto& queue=m_scheduler;
     const auto start=std::chrono::steady_clock::now();
-    for(auto it=m_pausedUpdates.begin();it!=m_pausedUpdates.end();) {
-        const auto key=it->first;
-        if(!m_redstone.activeChunks.count(key)){++it;continue;}
-        for(auto e:it->second) {
-            queue.scheduleAt(e.position,e.kind,e.due+(e.phase()==2?m_currentFluidTick:queue.tick()),e.payload);
-
-        }
-        it=m_pausedUpdates.erase(it);
-    }
     drainNeighbors();
-    size_t work=Config::BLOCK_TICK_BUDGET, gravity=Config::GRAVITY_BUDGET, leaves=Config::LEAF_BUDGET;
+    if(!m_ordinary.pending) {
+        m_ordinary.remaining=Config::BLOCK_TICK_BUDGET;
+        m_ordinary.gravity=Config::GRAVITY_BUDGET;
+    }
+    size_t& work=m_ordinary.remaining;
+    size_t& gravity=m_ordinary.gravity;
+    size_t leaves=Config::LEAF_BUDGET;
     const auto now=queue.tick()+1;
-    std::vector<Redstone::Event> deferred;
-    while(work && queue.due(K::Gravity,now)) {
-        --work;
-        const auto e=queue.pop(K::Gravity);
+    LeafDistanceSystem canopy;
+    if(!m_ordinary.pending && m_threadPool && m_threadPool->threadCount()>1 &&
+       queue.due(K::Gravity,now) && gameRules().integer(GameRuleId::RandomTickSpeed)) {
+        std::map<LeafSection,std::vector<Redstone::Position>> targets;
+        queue.visitOrdinary(now,work,[&](const auto& event) {
+            if(event.kind!=K::Leaf)return;
+            const auto key=leafSection(event.position);
+            const auto cached=m_leafPaths.find(key);
+            if(cached==m_leafPaths.end() || !cached->second.contains(event.position))
+                targets[key].push_back(event.position);
+        });
+        std::vector<LeafSection> keys;
+        for(const auto& [key,cells]:targets) {
+            const auto [cx,cz,sy]=key;
+            if(cells.size()>=16 && m_redstone.activeChunks.contains({cx,cz}))keys.push_back(key);
+            if(keys.size()>=8)break;
+        }
+        if(keys.size()>=2) {
+            std::vector<LeafDistanceSystem::Region> regions(keys.size());
+            for(size_t i=0;i<keys.size();++i) {
+                const auto [cx,cz,sy]=keys[i];
+                const auto* chunk=m_chunks.find(cx,cz);
+                if(chunk)regions[i].revision=chunk->copySection(sy,regions[i].blocks);
+            }
+            const auto allowance=leaves/(2*keys.size());
+            ParallelRead::run(m_threadPool,keys.size(),1,[&](size_t i) {
+                if(regions[i].revision)regions[i].solve(allowance);
+            });
+            for(size_t i=0;i<keys.size();++i) {
+                const auto& result=regions[i];
+                leaves-=result.expanded;
+                m_naturalStats.leafNodes+=result.expanded;
+                const auto [cx,cz,sy]=keys[i];
+                const auto* chunk=m_chunks.find(cx,cz);
+                if(!chunk || chunk->blockRevision()!=result.revision)continue;
+                for(auto p:targets.at(keys[i])) {
+                    const int local=p.x-cx*16+(p.z-cz*16)*16+(p.y-Config::WORLD_MIN_Y-sy*16)*256;
+                    if(const auto distance=result.distance[local])m_leafPaths[keys[i]][p]=distance;
+                }
+            }
+        }
+    }
+    // Keep delayed work indexed while the rest of the phase runs. Replacing
+    // the cell later in this tick must still cancel its delayed checks.
+    const auto defer=[&](const Redstone::Event& e) {
+        queue.scheduleAt(e.position,e.kind,now+1,e.payload,false,e.sequence,e.identity);
+        ++queue.stats.deferred;
+    };
+    while(m_ordinary.current || (work && queue.due(K::Gravity,now))) {
+        if(!m_ordinary.current) {
+            --work;
+            m_ordinary.current=queue.pop(K::Gravity);
+        }
+        const auto e=*m_ordinary.current;
+        m_ordinary.current.reset();
         m_persistence.markTimers(worldToChunkX(e.position.x),worldToChunkZ(e.position.z));
         const auto p=Redstone::vector(e.position);
         const auto cell=getLoadedBlock(p.x,p.y,p.z);
-        if(!cell || pistonReserved(p) || (e.kind==K::Gravity && !gravity)){deferred.push_back(e);continue;}
+        if(!cell || pistonReserved(p) || (e.kind==K::Gravity && !gravity)){defer(e);continue;}
         const auto id=static_cast<BlockId>(e.payload);
         if(e.kind==K::Leaf) {
             if(*cell!=id || m_persistence.persistentLeaf(p) || !gameRules().integer(GameRuleId::RandomTickSpeed))continue;
-            const auto distance=leafDistance(*this,p,leaves);
+            const auto section=leafSection(e.position);
+            const auto paths=m_leafPaths.find(section);
+            if(paths!=m_leafPaths.end() && paths->second.contains(e.position)) {
+                ++m_naturalStats.leafHits;
+                continue;
+            }
+            const auto before=leaves;
+            const auto distance=canopy.distance(*this,p,leaves);
+            m_naturalStats.leafNodes+=before-leaves;
             if(!distance) {
-                if(!leaves)deferred.push_back(e);
-                else scheduleOrdinary(p,K::Leaf,id,20);
-            } else if(*distance==7) {
+                if(!leaves) {
+                    // Retry only this bounded six-step search in a fresh slice.
+                    // Never charge another ordinary event or advance logical time.
+                    m_ordinary.current=e;
+                    m_ordinary.pending=true;
+                    queue.stats.elapsedNs+=std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now()-start).count();
+                    return false;
+                }
+                if(canopy.dependency)waitForBoundary(p,K::Leaf,id,*canopy.dependency,&e);
+            } else if(*distance<=6) {
+                // Only retain a witnessed connection. Absence or an unloaded
+                // border is never reused as evidence for decay.
+                m_leafPaths[section][e.position]=static_cast<uint8_t>(*distance);
+            } else {
                 setBlock(p.x,p.y,p.z,BlockId::AIR);
-                const auto random=WorldGenContext::hashPosition(Config::WORLD_SEED^now,p.x,p.y,p.z);
+                const auto random=WorldGenContext::hashPosition(m_generator.getSeed()^now,p.x,p.y,p.z);
                 if(gameRules().boolean(GameRuleId::BlockDrops))
                     for(auto drop:getBlockDrops(id,{},uint32_t(random)))m_supportDrops.emplace_back(p,drop);
             }
         } else if(e.kind==K::Support) {
+            canopy.nodes.clear();
             if(*cell==id)checkSupport(p);
         } else if(e.kind==K::Gravity || e.kind==K::Restore) {
+            if(e.kind==K::Restore)canopy.nodes.clear();
             if(e.kind==K::Gravity)--gravity;
             BlockBehaviorRegistry::onScheduledTick(*this,e);
         } else if(e.kind==K::Button) {
@@ -1065,11 +1363,10 @@ void World::tickOrdinary(const std::function<bool(const glm::ivec3&)>& arrowPres
             m_interactionSounds.push_back({p,button.material==DoorMaterial::Iron,false,true});
         }
     }
-    for(const auto& e:deferred)queue.scheduleAt(e.position,e.kind,now+1,e.payload);
-    queue.stats.deferred+=deferred.size()+queue.due(K::Gravity,now);
-    for(const auto& entry:queue.timerChunks)
-        m_persistence.markTimers(entry.first.first,entry.first.second);
+    if(queue.due(K::Gravity,now))++queue.stats.deferred;
     queue.stats.elapsedNs+=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count();
+    m_ordinary.pending=false;
+    return true;
 }
 void World::activateButtonsAtArrow(const glm::dvec3& arrow) {
     const glm::ivec3 cell(glm::floor(arrow));

@@ -1,4 +1,6 @@
 #include "world/WorldSimulation.h"
+#include "threading/ThreadPool.h"
+#include "threading/ParallelRead.h"
 
 #include "Config.h"
 #include "game/SurvivalBlockLogic.h"
@@ -10,6 +12,7 @@
 #include "world/WorldPersistence.h"
 
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include <tuple>
 
@@ -20,132 +23,151 @@ void WorldSimulation::tickSurvival(const glm::dvec3& playerPosition,
 
 void WorldSimulation::tickSurvival(const std::vector<glm::dvec3>& playerPositions,
                                    uint64_t tick, bool raining) {
-    m_playerPositions = playerPositions;
-    if (m_playerPositions.empty()) return;
-    size_t leafBudget=Config::LEAF_BUDGET;
-    const int64_t speed = m_world.gameRules().integer(GameRuleId::RandomTickSpeed);
-    if (speed == 0) return;
-    // Generated farms must enter the same random-tick path as planted crops.
-    // Discover a bounded slice of surface columns, including sheltered fields.
-    const auto& active=m_world.getSimulationChunks();
-    if(!active.empty())for(size_t scan=0;scan<Config::GENERATED_CROP_COLUMNS_PER_TICK;++scan) {
-        const size_t cursor=m_cropScanCursor++%(active.size()*256);
-        const auto* chunk=active[cursor/256];
-        if(!chunk->generated.load())continue;
-        const int lx=static_cast<int>(cursor%16),lz=static_cast<int>((cursor%256)/16);
-        const int top=chunk->getColumnMaxY(lx,lz);
-        for(int y=top;y>=std::max(Config::WORLD_MIN_Y,top-6);--y) {
-            const auto block=chunk->getBlock(lx,y,lz);
-            if(!isFarmland(block) && !(block>=BlockId::WHEAT_0 && block<=BlockId::WHEAT_7))continue;
-            const uint32_t index=static_cast<uint32_t>(lx+lz*16+(y-Config::WORLD_MIN_Y)*256);
-            m_persistence.recordOverride(chunk->cx,chunk->cz,index,block);
+    while (!stepRandomTicks(playerPositions,tick,raining,Config::RANDOM_TICK_DRAWS_PER_TICK)) {}
+}
+
+bool WorldSimulation::stepRandomTicks(const std::vector<glm::dvec3>& players,
+                                      uint64_t tick,bool raining,size_t budget) {
+    if (m_sections.empty()) {
+        m_playerPositions=players;
+        m_speed=static_cast<uint32_t>(std::min<int64_t>(Config::RANDOM_TICK_SPEED_LIMIT,
+            m_world.gameRules().integer(GameRuleId::RandomTickSpeed)));
+        if (!m_speed || players.empty()) return true;
+        std::vector<const Chunk*> eligible,missing;
+        for (const auto* chunk:m_world.getSimulationChunks()) {
+            if (!chunk->generated.load()) continue;
+            if (std::none_of(players.begin(),players.end(),[&](const auto& p) {
+                const double dx=chunk->worldX()+8.0-p.x,dz=chunk->worldZ()+8.0-p.z;
+                return dx*dx+dz*dz<=Config::RANDOM_TICK_RADIUS*Config::RANDOM_TICK_RADIUS;
+            })) continue;
+            eligible.push_back(chunk);
+            if(chunk->needsSectionCounts())missing.push_back(chunk);
         }
-    }
-    // Only sections containing modeled random-tick blocks need sampling. Every
-    // draw still selects uniformly from all 4096 positions, including empty ones.
-    // Sorted section keys and an independent hash domain avoid iteration-order RNG.
-    struct Candidate { glm::ivec3 position; BlockId block; uint32_t index; };
-    std::map<std::tuple<int,int,int>, std::vector<Candidate>> sections;
-    m_persistence.forEachOverride(
-        [&](const std::pair<int,int>& key, uint32_t index, BlockId block) {
-            if (!isFarmland(block) && !isSapling(block) && !Redstone::litOre(block) &&
-                !(block >= BlockId::WHEAT_0 && block < BlockId::WHEAT_7)&&!(isNetherWart(block)&&block!=BlockId::NETHER_WART)) return;
-            if (!m_chunks.isGenerated(key.first, key.second)) return;
-            const bool nearPlayer = std::any_of(m_playerPositions.begin(), m_playerPositions.end(),
-                [&](const glm::dvec3& position) {
-                    const double dx = key.first * 16.0 + 8.0 - position.x;
-                    const double dz = key.second * 16.0 + 8.0 - position.z;
-                    return dx * dx + dz * dz <= Config::RANDOM_TICK_RADIUS * Config::RANDOM_TICK_RADIUS;
-                });
-            if (!nearPlayer) return;
-            int x = 0, z = 0, y = 0;
-            decodeChunkIndex(index, x, z, y);
-            sections[{key.first, key.second, (y + 64) / 16}].push_back({
-                {key.first * 16 + x, y, key.second * 16 + z}, block,
-                static_cast<uint32_t>(x + z * 16 + ((y + 64) % 16) * 256)});
+        // Chunk retirement and edit publication are main-thread operations.
+        // The read lock pins a single revision during each count.
+        std::vector<Chunk::CountResult> countsByChunk(missing.size());
+        ParallelRead::run(m_world.m_threadPool,missing.size(),1,[&](size_t i) {
+            countsByChunk[i]=missing[i]->readSectionCounts();
         });
-    constexpr uint32_t maxDraws = Config::RANDOM_TICK_DRAWS_PER_TICK;
-    const uint32_t draws = static_cast<uint32_t>(std::min<int64_t>(speed, maxDraws));
-    // Leave a bounded share for unedited canopy cells even with extreme speeds.
-    uint32_t remaining = active.empty()?maxDraws:maxDraws*3/4;
-    const uint32_t reserved=maxDraws-remaining;
-    const size_t start = sections.empty() ? 0 : static_cast<size_t>(tick % sections.size());
-    std::vector<decltype(sections)::iterator> order;
-    for (auto it = sections.begin(); it != sections.end(); ++it) {
-        std::sort(it->second.begin(), it->second.end(), [](const Candidate& a, const Candidate& b) { return a.index < b.index; });
-        order.push_back(it);
-    }
-    for (size_t offset = 0; offset < order.size() && remaining > 0; ++offset) {
-        auto& section = *order[(start + offset) % order.size()];
-        const auto [cx, cz, sy] = section.first;
-        const uint64_t domain = WorldGenContext::hashPosition(Config::WORLD_SEED ^ 0x72616e646f6dULL, cx, sy, cz);
-        const auto count=std::min(draws,remaining);
-        remaining -= count;
-        for (uint32_t draw = 0; draw < count; ++draw) {
-            const uint64_t random = WorldGenContext::hashPosition(domain, static_cast<int>(tick & 0x7fffffff),
-                static_cast<int>(tick >> 32), static_cast<int>(draw));
-            const uint32_t selected = static_cast<uint32_t>(random & 4095);
-            const auto found = std::lower_bound(section.second.begin(), section.second.end(), selected,
-                [](const Candidate& candidate, uint32_t index) { return candidate.index < index; });
-            if (found != section.second.end() && found->index == selected) {
-                const auto& p = found->position;
-                const BlockId block = m_world.getBlock(p.x, p.y, p.z);
-                if(Redstone::litOre(block)) {
-                    m_world.setBlock(p.x,p.y,p.z,static_cast<BlockId>(unsigned(block)-2));
-                } else if(isNetherWart(block)&&block!=BlockId::NETHER_WART) {
-                    if(m_world.getBlock(p.x,p.y-1,p.z)==BlockId::SOUL_SAND&&(random>>12)%10==0)
-                        m_world.setBlock(p.x,p.y,p.z,block==BlockId::NETHER_WART_CROP_2?BlockId::NETHER_WART:static_cast<BlockId>(static_cast<uint16_t>(block)+1));
-                } else if (isFarmland(block)) {
-                    const BlockId next = nextFarmlandState(block, m_world.getBlock(p.x,p.y+1,p.z),
-                        hasWaterForFarmland(p, raining), random - random % 20);
-                    if (next != block) m_world.setBlock(p.x,p.y,p.z,next);
-                } else if (block >= BlockId::WHEAT_0 && block < BlockId::WHEAT_7) {
-                    if (std::max(m_world.getSkyLight(p.x,p.y+1,p.z), m_world.getBlockLight(p.x,p.y+1,p.z)) < 9) continue;
-                    float growth = 1.0f;
-                    for (int dx=-1; dx<=1; ++dx) for (int dz=-1; dz<=1; ++dz) {
-                        const BlockId soil = m_world.getBlock(p.x+dx,p.y-1,p.z+dz);
-                        if (isFarmland(soil)) growth += (farmlandMoisture(soil) ? 3.0f : 1.0f) /
-                            (dx == 0 && dz == 0 ? 1.0f : 4.0f);
-                    }
-                    auto wheat = [&](int dx, int dz) {
-                        const BlockId adjacent = m_world.getBlock(p.x+dx,p.y,p.z+dz);
-                        return adjacent >= BlockId::WHEAT_0 && adjacent <= BlockId::WHEAT_7;
-                    };
-                    if (((wheat(-1,0) || wheat(1,0)) && (wheat(0,-1) || wheat(0,1))) ||
-                        wheat(-1,-1) || wheat(-1,1) || wheat(1,-1) || wheat(1,1)) growth /= 2;
-                    if (isFarmland(m_world.getBlock(p.x,p.y-1,p.z)) &&
-                        (random >> 12) % (static_cast<uint32_t>(25.0f / growth) + 1) == 0)
-                        m_world.setBlock(p.x,p.y,p.z,static_cast<BlockId>(static_cast<uint16_t>(block)+1));
-                } else if (isSapling(block) && (random >> 12) % 7 == 0 &&
-                           std::max(m_world.getSkyLight(p.x,p.y+1,p.z),m_world.getBlockLight(p.x,p.y+1,p.z)) >= 9) {
-                    growSapling(p, block);
-                }
-            }
+        for(size_t i=0;i<missing.size();++i)missing[i]->publishSectionCounts(countsByChunk[i]);
+        for(const auto* chunk:eligible) {
+            const auto counts=chunk->randomTickCounts();
+            for (size_t sy=0;sy<counts.size();++sy)
+                if (counts[sy]) m_sections.emplace_back(chunk->cx,int(sy),chunk->cz);
         }
     }
-    // Canopy cells need no override entry. Read only sampled positions from
-    // active chunks and rotate the starting chunk under a saturated budget.
-    remaining+=reserved;
-    for(size_t n=0;n<active.size() && remaining && leafBudget;++n) {
-        const auto* chunk=active[(tick+n)%active.size()];
-        if(!chunk->generated.load())continue;
-        if(std::none_of(playerPositions.begin(),playerPositions.end(),[&](const auto& p) {
-            const auto dx=chunk->cx*16+8-p.x,dz=chunk->cz*16+8-p.z;
-            return dx*dx+dz*dz<=Config::RANDOM_TICK_RADIUS*Config::RANDOM_TICK_RADIUS;
-        }))continue;
-        const int top=(chunk->getGlobalMaxY()-Config::WORLD_MIN_Y)/16;
-        for(int sy=top;sy>=0 && remaining && leafBudget;--sy) {
-            const auto domain=WorldGenContext::hashPosition(Config::WORLD_SEED^0x6c656166ULL,chunk->cx,sy,chunk->cz);
-            const auto count=std::min(remaining,draws);
-            remaining-=count;
-            for(uint32_t draw=0;draw<count && leafBudget;++draw) {
-                const auto random=WorldGenContext::hashPosition(domain,int(tick&0x7fffffff),int(tick>>32),int(draw));
-                const int x=int(random&15),z=int((random>>4)&15),y=Config::WORLD_MIN_Y+sy*16+int((random>>8)&15);
-                const auto leaf=chunk->getBlock(x,y,z);
-                if(isLeafBlock(leaf))BlockBehaviorRegistry::onRandomTick(m_world,
-                    {chunk->worldX()+x,y,chunk->worldZ()+z},leaf,uint32_t(random>>12),leafBudget);
-            }
+    // A job owns only seed, section coordinates and draw ranges. No world
+    // references cross threads. Keep at most one execution slice in flight.
+    const auto seed=m_world.generator().getSeed() ^ 0x72616e646f6dULL ^ (uint64_t(m_world.dimension())<<48);
+    const auto domainFor=[seed](glm::ivec3 section) {
+        return WorldGenContext::hashPosition(seed,section.x,section.y,section.z);
+    };
+    const auto drawAt=[tick](uint64_t domain,uint32_t draw) {
+        return WorldGenContext::hashPosition(domain,int(uint32_t(tick)),int(tick>>32),int(draw));
+    };
+    std::vector<std::future<std::vector<uint64_t>>> jobs;
+    auto* pool=m_world.m_threadPool;
+    if (pool && pool->threadCount()>1 && m_speed>=1024 && budget>=4096 && pool->idle()) {
+        size_t left=std::min<size_t>(budget,Config::RANDOM_TICK_DRAWS_PER_TICK);
+        for (size_t i=m_section;i<m_sections.size() && left && jobs.size()<pool->threadCount();++i) {
+            const auto begin=i==m_section?m_draw:0;
+            const auto count=std::min<size_t>(m_speed-begin,left);
+            left-=count;
+            const auto domain=domainFor(m_sections[i]);
+            jobs.push_back(pool->enqueue([domain,drawAt,begin,count] {
+                std::vector<uint64_t> values(count);
+                for (uint32_t j=0;j<count;++j) values[j]=drawAt(domain,begin+j);
+                return values;
+            }));
         }
+    }
+    const auto firstSection=m_section;
+    size_t leafBudget=budget;
+    for (;m_section<m_sections.size();++m_section) {
+        const auto section=m_sections[m_section];
+        const auto domain=domainFor(section);
+        const auto index=m_section-firstSection;
+        const auto begin=m_draw;
+        // A late worker owns only pure draws. Recompute on the main thread
+        // instead of blocking the host behind unrelated streaming jobs.
+        const bool available=index<jobs.size() &&
+            jobs[index].wait_for(std::chrono::seconds::zero())==std::future_status::ready;
+        const auto ready=available?jobs[index].get():std::vector<uint64_t>{};
+        while (m_draw<m_speed) {
+            if (!budget) return false;
+            --budget;
+            ++m_draws;
+            const auto offset=m_draw-begin;
+            const auto random=offset<ready.size()?ready[offset]:drawAt(domain,m_draw);
+            ++m_draw;
+            const glm::ivec3 p{section.x*16+int(random&15),
+                Config::WORLD_MIN_Y+section.y*16+int((random>>8)&15),
+                section.z*16+int((random>>4)&15)};
+            const auto block=m_world.getBlock(p.x,p.y,p.z);
+            BlockBehaviorRegistry::onRandomTick(m_world,p,block,random,leafBudget,raining);
+        }
+        m_draw=0;
+    }
+    m_sections.clear();
+    m_section=0;
+    return true;
+}
+
+void BlockBehaviorRegistry::onRandomTick(World& world,glm::ivec3 p,BlockId block,
+                                           uint64_t random,size_t& leafBudget,bool raining) {
+    const auto behavior=randomBehavior(block);
+    if(behavior==Random::None || world.pistonReserved(p) ||
+       world.getLoadedBlock(p.x,p.y,p.z)!=block)return;
+    switch(behavior) {
+    case Random::Leaf:
+        if(world.m_persistence.persistentLeaf(p))return;
+        // Recheck connectivity at execution so a restored trunk protects the leaf.
+        world.scheduleOrdinary(p,Redstone::EventKind::Leaf,block,1);
+        if(leafBudget)--leafBudget;
+        return;
+    case Random::Lava:
+        world.randomTickLava(p,random);
+        return;
+    case Random::LitOre:
+        world.setBlock(p.x,p.y,p.z,static_cast<BlockId>(unsigned(block)-2));
+        return;
+    case Random::Wart:
+        if(world.getBlock(p.x,p.y-1,p.z)==BlockId::SOUL_SAND && (random>>12)%10==0)
+            world.setBlock(p.x,p.y,p.z,block==BlockId::NETHER_WART_CROP_2?
+                BlockId::NETHER_WART:static_cast<BlockId>(static_cast<uint16_t>(block)+1));
+        return;
+    case Random::Farmland: {
+        const auto next=nextFarmlandState(block,world.getBlock(p.x,p.y+1,p.z),
+            world.m_simulation.hasWaterForFarmland(p,raining),random-random%20);
+        if(next!=block)world.setBlock(p.x,p.y,p.z,next);
+        return;
+    }
+    case Random::Wheat: {
+        if (std::max(world.getSkyLight(p.x,p.y+1,p.z), world.getBlockLight(p.x,p.y+1,p.z)) < 9) return;
+        float growth = 1.0f;
+        for (int dx=-1; dx<=1; ++dx) for (int dz=-1; dz<=1; ++dz) {
+            const BlockId soil = world.getBlock(p.x+dx,p.y-1,p.z+dz);
+            if (isFarmland(soil)) growth += (farmlandMoisture(soil) ? 3.0f : 1.0f) /
+                (dx == 0 && dz == 0 ? 1.0f : 4.0f);
+        }
+        auto wheat = [&](int dx, int dz) {
+            const BlockId adjacent = world.getBlock(p.x+dx,p.y,p.z+dz);
+            return adjacent >= BlockId::WHEAT_0 && adjacent <= BlockId::WHEAT_7;
+        };
+        if (((wheat(-1,0) || wheat(1,0)) && (wheat(0,-1) || wheat(0,1))) ||
+            wheat(-1,-1) || wheat(-1,1) || wheat(1,-1) || wheat(1,1)) growth /= 2;
+        if (isFarmland(world.getBlock(p.x,p.y-1,p.z)) &&
+            (random >> 12) % (static_cast<uint32_t>(25.0f / growth) + 1) == 0)
+            world.setBlock(p.x,p.y,p.z,static_cast<BlockId>(static_cast<uint16_t>(block)+1));
+        return;
+    }
+    case Random::Sapling:
+        if((random>>12)%7==0 &&
+           std::max(world.getSkyLight(p.x,p.y+1,p.z),world.getBlockLight(p.x,p.y+1,p.z))>=9)
+            world.m_simulation.growSapling(p,block);
+        return;
+    case Random::None:
+        return;
     }
 }
 
@@ -163,7 +185,7 @@ void WorldSimulation::tickWeather(const WeatherSystem& weather, bool daytime,
         value ^= static_cast<uint64_t>(static_cast<uint32_t>(p.z)) << 32;
         value ^= static_cast<uint64_t>(static_cast<uint32_t>(p.y)) *
                  0x9e3779b97f4a7c15ULL;
-        return hash(value ^ Config::WORLD_SEED ^ tick * 37ULL ^ salt);
+        return hash(value ^ m_world.generator().getSeed() ^ tick * 37ULL ^ salt);
     };
 
     // One deterministic precipitation candidate per active chunk per second.
@@ -171,7 +193,7 @@ void WorldSimulation::tickWeather(const WeatherSystem& weather, bool daytime,
     for (const Chunk* chunk : m_world.getSimulationChunks()) {
         if (!chunk->generated.load()) continue;
         const uint64_t random = hash(
-            Config::WORLD_SEED ^ tick * 131ULL ^
+            m_world.generator().getSeed() ^ tick * 131ULL ^
             static_cast<uint64_t>(static_cast<uint32_t>(chunk->cx)) ^
             (static_cast<uint64_t>(static_cast<uint32_t>(chunk->cz)) << 32));
         const int x = chunk->worldX() + static_cast<int>(random % 16);
@@ -194,21 +216,8 @@ void WorldSimulation::tickWeather(const WeatherSystem& weather, bool daytime,
         }
     }
 
-    struct FireCell { glm::ivec3 position; };
-    std::vector<FireCell> fires;
-    fires.reserve(256);
-    m_persistence.forEachOverride(
-        [&](const std::pair<int,int>& key, uint32_t index, BlockId block) {
-            if (block != BlockId::FIRE || fires.size() >= 256) return;
-            int x = 0, z = 0, y = 0;
-            decodeChunkIndex(index, x, z, y);
-            fires.push_back({{key.first * Config::CHUNK_SIZE_X + x, y,
-                              key.second * Config::CHUNK_SIZE_Z + z}});
-        });
-
     const int64_t fireRadius = m_world.gameRules().integer(GameRuleId::FireSpreadRadiusAroundPlayer);
-    for (const FireCell& cell : fires) {
-        const glm::ivec3 p = cell.position;
+    for (const auto p : m_persistence.activeFires(tick/20,Config::FIRE_CHECKS_PER_SECOND)) {
         if (fireRadius == 0 || (fireRadius > 0 && std::none_of(
                 m_playerPositions.begin(), m_playerPositions.end(), [&](const glm::dvec3& position) {
                     return glm::distance(glm::dvec3(p), position) <= static_cast<double>(fireRadius);
@@ -304,7 +313,7 @@ bool WorldSimulation::growSapling(const glm::ivec3& p, BlockId sapling) {
                              BlockId::JUNGLE_WOOD, BlockId::ACACIA_WOOD};
     const BlockId leaves[] = {BlockId::LEAVES, BlockId::BIRCH_LEAVES, BlockId::SPRUCE_LEAVES,
                               BlockId::JUNGLE_LEAVES, BlockId::ACACIA_LEAVES};
-    uint64_t h = WorldGenContext::hashPosition(Config::WORLD_SEED, p.x, p.y, p.z);
+    uint64_t h = WorldGenContext::hashPosition(m_world.generator().getSeed(), p.x, p.y, p.z);
     const int heights[] = {4 + static_cast<int>(h % 3), 5 + static_cast<int>(h % 3),
                            6 + static_cast<int>(h % 5), 8 + static_cast<int>(h % 5),
                            5 + static_cast<int>(h % 3)};
@@ -352,10 +361,11 @@ bool WorldSimulation::growSapling(const glm::ivec3& p, BlockId sapling) {
             current == BlockId::ACACIA_LEAVES;
         if (!replaceable && !(q == p)) return false;
     }
+    auto batch=m_world.beginBlockEditBatch();
     for (const auto& placement : placements) {
         const BlockId current = m_world.getBlock(placement.position.x, placement.position.y, placement.position.z);
         if (placement.trunk || current == BlockId::AIR || isSapling(current))
-            m_world.setBlock(placement.position.x, placement.position.y, placement.position.z, placement.block);
+            batch.setBlock(placement.position,placement.block);
     }
-    return true;
+    return batch.commit();
 }

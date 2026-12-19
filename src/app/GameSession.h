@@ -87,6 +87,10 @@ public:
         std::function<void()> sleepEnded;
         std::function<void()> sleepBlocked;
         std::function<void()> dimensionLoading;
+        std::function<void(bool,ButtonAction)> gameplayAction;
+        std::function<void()> tickCommitted;
+        // A zero slice yields after each resumable stage, including in replay.
+        std::optional<std::chrono::nanoseconds> simulationSlice;
     };
     struct CommandResult {
         std::vector<std::string> messages;
@@ -150,7 +154,8 @@ public:
                         RuntimeClock::Tick loadingStarted);
     bool advanceLoading(IGameRenderer* renderer, RuntimeClock::Tick now);
     void updatePlaying(float dt, IGameRenderer* renderer,
-                       const Feedback& feedback, bool localControl = true);
+                       const Feedback& feedback, bool localControl = true,
+                       std::optional<RuntimeClock::Tick> elapsedNs = std::nullopt);
     bool beginSleepAtBed(const glm::ivec3& bed);
     enum class RestInteraction { Handled, SpawnSet, Sleeping, Blocked };
     RestInteraction interactRestBlock(const glm::ivec3& position);
@@ -175,15 +180,33 @@ public:
 
     const World& worldState() const { return world(); }
     const Player& playerState() const { return player; }
+    const Player& presentedPlayer() const {
+        return coordinator.running ? coordinator.scene->actor : player;
+    }
     const EntityManager& entityState() const { return entities(); }
     const EntityPresenter* entityPresenter() const;
-    const DayNightCycle& daylightState() const { return dayNightCycle(); }
-    const FishingView& fishingState() const { return lanJoining ? replicaFishing : fishing.view(); }
-    const WeatherSystem& weatherState() const { return weather(); }
+    const DayNightCycle& daylightState() const { return coordinator.running ? coordinator.scene->day : dayNightCycle(); }
+    const FishingView& fishingState() const { return coordinator.running ? coordinator.scene->line : lanJoining ? replicaFishing : fishing.view(); }
+    const WeatherSystem& weatherState() const { return coordinator.running ? coordinator.scene->sky : weather(); }
     const ParticleSystem& particleState() const { return particles; }
     const std::vector<LightningEvent>& lightningState() const { return lightningEvents; }
     const WorldMetadata& metadata() const { return worldMetadata; }
     bool isPlayerDead() const { return playerDead; }
+    struct SimulationStats {
+        double tps=0,mspt=0,p95=0,p99=0;
+        int64_t debt=0;
+        uint64_t continuations=0;
+    };
+    SimulationStats simulationStats() const;
+    bool showSimulationStats=false;
+    void simulationDebugKey(int key,int modifiers=0);
+    bool tickInProgress() const { return coordinator.running; }
+    bool simulationPaused() const { return coordinator.paused && !hostingLan() && !lanJoining; }
+    glm::dvec3 cameraOffset() const;
+    glm::vec2 cameraAngles() const;
+    void queueGameplayAction(bool use,ButtonAction action);
+    void queueSlot(int slot);
+    int64_t randomTickSpeed() const {return worldMetadata.gameRules.integer(GameRuleId::RandomTickSpeed);}
     bool hasWorldStore() const { return saveStore != nullptr; }
     LoadingSnapshot loadingSnapshot() const;
     std::vector<WorldSummary> listWorlds() const;
@@ -281,6 +304,8 @@ private:
     std::map<uint64_t, std::unique_ptr<LanPlayerRuntime>> guests;
     std::unique_ptr<Lan::Host> ownedLanHost;
     Lan::Host& lanHost;
+    Lan::SessionEvents deferredLan;
+    std::map<uint64_t,size_t> deferredLanBytes;
     Lan::ChunkJournal chunkJournal;
     InventoryTransaction hostWindow;
     InventoryWindowView hostWindowView, replicaWindow;
@@ -352,6 +377,7 @@ private:
     void removeLanPlayer(uint64_t id);
     void saveLanPlayer(LanPlayerRuntime& guest);
     void updateLanInterests();
+    void publishBlockTransactions(DimensionId id);
     void sendLanChunks();
     void sendLanStates();
     void sendLanEntities();
@@ -376,13 +402,14 @@ private:
     void updateSleepState(float dt, const Feedback& feedback);
     void updateRainExposure(const Feedback& feedback);
     void processFishingFeedback(const Feedback& feedback);
-    void updateDimensions(float dt, const Feedback& feedback);
+    bool updateDimensions(const Feedback& feedback, size_t& fluidRemaining,
+                          std::chrono::steady_clock::time_point deadline);
     void processGuestDeaths();
     void processWorldEvents(const Feedback& feedback);
     void processPlayerDeath(const Feedback& feedback);
     void updateAutosave(float dt, const Feedback& feedback);
-    void simulateDimension(DimensionId id, const std::vector<EntityPlayerView>& views,
-                           float dt, const Feedback& feedback, size_t& fluidRemaining,
+    bool simulateDimension(DimensionId id, const std::vector<EntityPlayerView>& views,
+                           const Feedback& feedback, size_t& fluidRemaining,
                            std::chrono::steady_clock::time_point fluidDeadline);
 
     DimensionSimulation& simulation() { return *simulations[static_cast<size_t>(dimension)]; }
@@ -396,7 +423,41 @@ private:
     WeatherSystem& weather() { return simulation().weather; }
     const WeatherSystem& weather() const { return simulation().weather; }
     uint64_t& survivalTicks() { return simulation().ticks; }
-    float& survivalWorldTickRemainder() { return simulation().tickRemainder; }
+    struct LocalAction {
+        enum class Kind { Look, Slot, Attack, Use } kind;
+        glm::vec2 angles{};
+        int slot=0;
+        ButtonAction action=ButtonAction::Press;
+    };
+    void applyLocalInput(const Feedback& feedback);
+    struct TickCoordinator {
+        // Owned copies are only read by presentation while a tick is suspended.
+        struct Scene {
+            Player actor;
+            DayNightCycle day;
+            WeatherSystem sky;
+            FishingView line;
+        };
+        std::unique_ptr<Scene> scene;
+        std::vector<LocalAction> actions;
+        std::optional<glm::vec2> preview;
+        bool paused=false,advanceOne=false;
+        int64_t debtNs = 0;
+        bool running = false;
+        size_t cursor = 0;
+        InputState movement;
+        bool hasMovement = false;
+        glm::dvec3 previous{0},current{0},tickOrigin{0};
+        bool hasPose=false;
+        using Clock=std::chrono::steady_clock;
+        struct Sample { Clock::time_point end; double milliseconds=0; };
+        std::array<Sample,600> history{};
+        size_t samples=0;
+        double workMs=0;
+        uint64_t continuations=0;
+    } coordinator;
+    void finishPendingTick();
+    bool commitHostTick(const Feedback& feedback);
     DimensionSimulation& ensureDimension(DimensionId target);
     std::optional<glm::dvec3> dimensionLanding(DimensionId, std::optional<glm::dvec3> preferred = {}, std::optional<glm::ivec3> bed = {});
     DimensionId deathDimension(DimensionId) const;
@@ -421,9 +482,9 @@ private:
     WorldCatalog worldCatalog;
     WorldMetadata worldMetadata;
     float autosaveSeconds = 0.0f;
-    bool autosavePending = false;
-    bool autosaveEntityTurn = true;
-    size_t autosaveDimensionCursor = 0;
+    std::function<bool()> autosaveStep;
+    void captureSave();
+    void finishSave();
     bool playerDead = false;
     LoadingReason loadingReason = LoadingReason::World;
     SleepVisualState sleepState = SleepVisualState::Awake;

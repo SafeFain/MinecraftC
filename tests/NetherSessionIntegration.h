@@ -42,12 +42,23 @@ inline void checkFrameOrder(const std::filesystem::path& saves) {
         }
     };
     GameSession::Feedback feedback;
+    feedback.simulationSlice=std::chrono::nanoseconds::zero();
+    const auto resume=[&] {
+        for(int i=0;i<512 && session.tickInProgress();++i)
+            session.updatePlaying(0,nullptr,feedback,true,0);
+        check(!session.tickInProgress(),"plugin tick failed to finish");
+    };
     feedback.setRainVolume = [&](float) { events.emplace_back("rain"); };
     feedback.dimensionLoading = [&] { events.emplace_back("loading"); };
 
-    session.updatePlaying(.05f, nullptr, feedback);
+    session.updatePlaying(.01f, nullptr, feedback, true, 10000000);
+    check(events.empty(),"idle render frame dispatched a simulation callback");
+    session.updatePlaying(.04f, nullptr, feedback, true, 40000000);
+    check(session.tickInProgress() && events==std::vector<std::string>{"pre","rain"},
+          "post ran before the suspended tick committed");
+    resume();
     check(events == std::vector<std::string>{"pre", "rain", "post"},
-          "plugin callbacks must bracket the frame");
+          "plugin callbacks must bracket the logical tick");
 
     events.clear();
     failPre = true;
@@ -59,6 +70,12 @@ inline void checkFrameOrder(const std::filesystem::path& saves) {
     failPre = false;
     player.setPosition({-7.5,65.01,-7.5});
     session.updatePlaying(.05f, nullptr, feedback);
+    resume();
+    if (events != std::vector<std::string>{"pre", "rain", "loading"}) {
+        std::cerr<<"portal callback sequence";
+        for (const auto& event:events) std::cerr<<" "<<event;
+        std::cerr<<" continuations="<<session.simulationStats().continuations<<" debt="<<session.simulationStats().debt<<'\n';
+    }
     check(session.activeDimension() == DimensionId::Nether && session.worldLoadingPending() &&
           events == std::vector<std::string>{"pre", "rain", "loading"},
           "portal transfer must stop the frame before the post callback");

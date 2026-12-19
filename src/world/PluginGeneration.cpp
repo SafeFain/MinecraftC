@@ -1,4 +1,6 @@
 #include "world/WorldGenerator.h"
+#include <set>
+#include <tuple>
 #include "world/BiomeBlockLogic.h"
 #include "plugins/ContentQueries.h"
 #include <algorithm>
@@ -208,22 +210,29 @@ std::vector<MC_DecorationBlock> WorldGenerator::pluginModifierBlocks(int x,int z
     return result;
 }
 void WorldGenerator::applyPluginModifiers(Chunk& chunk) const {
-    // This chunk is exclusively owned by generation. Avoid taking
-    // a mutex and rescanning column maxima for each structural AIR overwrite;
-    // publication rebuilds maxima after the complete validated edit.
+    std::vector<BlockEdit> writes;
     const auto write=[&](int x,int y,int z,BlockId id){
-        chunk.blockAt(x-chunk.worldX(),y,z-chunk.worldZ())=static_cast<uint16_t>(id);
+        writes.push_back({{x-chunk.worldX(),y,z-chunk.worldZ()},id});
     };
     const auto modifiers=pluginModifierBlocks(chunk.worldX(),chunk.worldZ(),16,16,false);
     chunk.pluginStructures=pluginStructureBlocks(chunk.worldX(),chunk.worldZ());
     if(modifiers.empty()&&chunk.pluginStructures.empty())return;
     for(const auto& b:modifiers)write(b.x,b.y,b.z,static_cast<BlockId>(b.block));
     for(const auto& b:chunk.pluginStructures)write(b.worldX,b.worldY,b.worldZ,b.id);
+    chunk.installBlockBatch(BlockEditMode::Generation,writes);
+    writes.clear();
     // Structural overwrites can remove a plant's substrate or a hanging
     // decoration's attachment. Reconcile only the touched neighborhoods.
+    std::set<std::tuple<int,int,int>> cleared;
     reconcileStructureSupport(chunk.pluginStructures,
-        [&](int x,int y,int z){return Config::isValidWorldY(y)?static_cast<BlockId>(chunk.blockAt(x-chunk.worldX(),y,z-chunk.worldZ())):BlockId::AIR;},write);
-    chunk.finishBulkBlockEdit();
+        [&](int x,int y,int z) {
+            if(!Config::isValidWorldY(y) || cleared.contains({x,y,z}))return BlockId::AIR;
+            return static_cast<BlockId>(chunk.blockAt(x-chunk.worldX(),y,z-chunk.worldZ()));
+        },[&](int x,int y,int z,BlockId id) {
+            cleared.emplace(x,y,z);
+            write(x,y,z,id);
+        });
+    chunk.installBlockBatch(BlockEditMode::Generation,writes);
     // Native terrain also uses this path; retain its column maxima after edits.
     for(int z=0;z<16;++z)for(int x=0;x<16;++x) {
         int y=Config::WORLD_MAX_Y-1;

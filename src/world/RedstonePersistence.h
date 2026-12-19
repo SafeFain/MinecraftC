@@ -5,7 +5,7 @@ namespace Redstone {
 struct CircuitSnapshot {
     TorchBurnout burnout;
     bool observerPending=false;
-    struct Delayed {EventKind kind;uint16_t remaining;uint8_t value;};
+    struct Delayed {EventKind kind;uint16_t remaining;uint8_t value;uint64_t sequence=0;};
     std::vector<Delayed> events;
 };
 inline std::vector<uint8_t> encodeSnapshot(const CircuitSnapshot& state) {
@@ -17,10 +17,13 @@ inline std::vector<uint8_t> encodeSnapshot(const CircuitSnapshot& state) {
     bytes.push_back(state.observerPending?1:0);bytes.push_back(static_cast<uint8_t>(state.events.size()));
     std::set<EventKind> kinds;
     for(const auto& event:state.events) {
-        if(event.kind>EventKind::Retry || event.remaining>160 || event.value>15 || !kinds.insert(event.kind).second)
+        if(event.kind>EventKind::Retry || event.remaining>160 || event.value>15 ||
+           event.sequence==UINT64_MAX || !kinds.insert(event.kind).second)
             throw std::invalid_argument("Invalid circuit delayed event");
         bytes.push_back(static_cast<uint8_t>(event.kind));bytes.push_back(static_cast<uint8_t>(event.remaining));
         bytes.push_back(static_cast<uint8_t>(event.remaining>>8));bytes.push_back(event.value);
+        for(unsigned shift=0;shift<64;shift+=8)
+            bytes.push_back(static_cast<uint8_t>(event.sequence>>shift));
     }
     return bytes;
 }
@@ -39,7 +42,9 @@ inline CircuitSnapshot decodeSnapshot(const std::vector<uint8_t>& bytes) {
     for(size_t i=0;i<count;++i) {
         const auto kind=static_cast<EventKind>(read());const auto a=read();
         const auto remaining=static_cast<uint16_t>(a|(uint16_t(read())<<8));const auto value=read();
-        state.events.push_back({kind,remaining,value});
+        uint64_t sequence=0;
+        for(unsigned shift=0;shift<64;shift+=8)sequence|=uint64_t(read())<<shift;
+        state.events.push_back({kind,remaining,value,sequence});
     }
     if(cursor!=bytes.size())throw std::invalid_argument("Trailing circuit snapshot data");
     encodeSnapshot(state);return state;

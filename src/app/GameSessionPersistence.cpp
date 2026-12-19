@@ -4,6 +4,8 @@
 #include "debug/Log.h"
 #include "game/EntityTransferJournal.h"
 #include "game/SaveStore.h"
+#include "game/SimulationCheckpoint.h"
+#include "threading/ParallelRead.h"
 #include "plugins/Runtime.h"
 
 #include <algorithm>
@@ -16,14 +18,12 @@ SaveStore* GameSession::activeDataStore() const {
 
 void GameSession::flushDimensions(bool synchronous) {
     if(saveStore && EntityTransferJournal::exists(saveStore->worldDirectory()))return;
+    if (synchronous) finishPendingTick();
     for (auto& runtime : simulations) {
         if (!runtime || !runtime->initialized) continue;
         runtime->entities.beginChunkEntityAutosave();
         runtime->world.beginModifiedChunkAutosave();
         if (synchronous) {
-            const bool finishingTick=runtime->world.redstoneTickPending();
-            while(runtime->world.redstoneTickPending())runtime->world.tickInteractiveBlocks([&](const glm::ivec3& p){return runtime->entities.arrowTouchesButton(p);},{});
-            if(finishingTick)runtime->tickRemainder=std::max(0.f,runtime->tickRemainder-1.f);
             runtime->world.flushDeferredBlockEdits();
             for(const auto& sweep:runtime->world.takePistonSweeps()) {
                 runtime->entities.pushPiston(sweep);
@@ -109,6 +109,14 @@ void GameSession::loadActiveDimensionState() {
 
 void GameSession::updateSaveMetadata() {
     saveActiveDimensionState();
+    auto& host=worldMetadata.hostSimulation;
+    player.captureSimulation(host);
+    host.fishing=fishing.capture(fishingSlot,fishingRodDamage);
+    const auto portal=portalStates.find(0);
+    const auto travel=portal==portalStates.end()?PortalState{}:portal->second;
+    host.portalInside=travel.inside;
+    host.portalCooldown=travel.cooldown;
+    host.portalRetry=travel.retry;
     worldMetadata.inventory = player.inventory();
     worldMetadata.heldItems[0] = hostWindow.cursor();
     for (size_t i = 0; i < 9; ++i) worldMetadata.heldItems[i+1] = hostWindow.crafting()[i];
@@ -129,61 +137,56 @@ void GameSession::updateSaveMetadata() {
         worldMetadata.heaven.worldTicks = simulations[1]->ticks;
         worldMetadata.heaven.dayPhase = simulations[1]->daylight.phase();
     }
-    for(size_t id=0;id<simulations.size();++id)if(simulations[id]&&simulations[id]->initialized){auto& state=worldMetadata.dimensions[static_cast<uint32_t>(id)];state.worldTicks=simulations[id]->ticks;state.dayPhase=simulations[id]->daylight.phase();state.weather=simulations[id]->weather.saveState();}
+    for(size_t id=0;id<simulations.size();++id) {
+        const auto& runtime=simulations[id];
+        if(!runtime || !runtime->initialized) continue;
+        auto& state=worldMetadata.dimensions[static_cast<uint32_t>(id)];
+        state.population=runtime->entities.populationState();
+        state.schedulerSequence=runtime->world.schedulerSequence();
+        state.worldTicks=runtime->ticks;
+        state.dayPhase=runtime->daylight.phase();
+        state.weather=runtime->weather.saveState();
+    }
     worldMetadata.entities.clear();
 }
 
-void GameSession::requestAutosave(const std::function<void()>& onError) {
-    if(saveStore && EntityTransferJournal::exists(saveStore->worldDirectory()))return;
-    if (!saveStore || !terrainGenerated || autosavePending) return;
-    try {
+void GameSession::finishSave() {
+    if (!autosaveStep) return;
+    while (!autosaveStep()) {}
+    autosaveStep={};
+}
+
+void GameSession::captureSave() {
+    finishSave();
+    finishPendingTick();
+    autosaveStep=captureSimulationCheckpoint(saveStore->worldDirectory(),survivalTicks(),[this] {
+        flushDimensions(true);
+        saveActiveDimensionState();
         updateSaveMetadata();
-        for (auto& entry : guests) saveLanPlayer(*entry.second);
         saveStore->saveMetadata(worldMetadata);
-        flushDimensions(false);
-        autosavePending = false;
-        for (const auto& runtime : simulations)
-            if (runtime) autosavePending = autosavePending ||
-                runtime->world.hasPendingModifiedChunkSaves() ||
-                runtime->entities.hasPendingChunkEntitySaves();
-        autosaveEntityTurn = true;
+    },[this](size_t count,const auto& encode) {
+        ParallelRead::run(&threadPool,count,2,encode);
+    });
+    for (auto& entry : guests) saveLanPlayer(*entry.second);
+}
+
+void GameSession::requestAutosave(const std::function<void()>& onError) {
+    if (!saveStore || !terrainGenerated || autosaveStep ||
+        EntityTransferJournal::exists(saveStore->worldDirectory())) return;
+    try {
+        captureSave();
     } catch (const std::exception& error) {
-        LOG_ERROR("Autosave metadata failed: " << error.what());
+        LOG_ERROR("Autosave snapshot failed: " << error.what());
         if (onError) onError();
     }
 }
 
 void GameSession::advanceAutosave(const std::function<void()>& onError) {
-    if(saveStore && EntityTransferJournal::exists(saveStore->worldDirectory()))return;
-    if (!autosavePending) return;
+    if(!autosaveStep || (saveStore && EntityTransferJournal::exists(saveStore->worldDirectory())))return;
     try {
-        // One file per call, alternating dimensions and entity/terrain queues.
-        bool flushed = false;
-        for (size_t offset = 0; offset < simulations.size(); ++offset) {
-            const size_t index = (autosaveDimensionCursor + offset) % simulations.size();
-            auto& runtime = simulations[index];
-            if (!runtime) continue;
-            if (autosaveEntityTurn && runtime->entities.hasPendingChunkEntitySaves()) {
-                runtime->entities.flushChunkEntities(1);
-                flushed = true;
-            } else if (runtime->world.hasPendingModifiedChunkSaves()) {
-                runtime->world.flushModifiedChunks(1);
-                flushed = true;
-            } else if (runtime->entities.hasPendingChunkEntitySaves()) {
-                runtime->entities.flushChunkEntities(1);
-                flushed = true;
-            }
-            if (flushed) { autosaveDimensionCursor = (index + 1) % simulations.size(); break; }
-        }
-        autosaveEntityTurn = !autosaveEntityTurn;
-        autosavePending = false;
-        for (const auto& runtime : simulations)
-            if (runtime) autosavePending = autosavePending ||
-                runtime->world.hasPendingModifiedChunkSaves() ||
-                runtime->entities.hasPendingChunkEntitySaves();
+        if (autosaveStep()) autosaveStep={};
     } catch (const std::exception& error) {
-        autosavePending = false;
-        LOG_ERROR("Autosave chunk flush failed: " << error.what());
+        LOG_ERROR("Autosave publication failed: " << error.what());
         if (onError) onError();
     }
 }
@@ -193,12 +196,8 @@ void GameSession::saveNow(const std::function<void()>& onError) {
     if (!Plugins::runtimeFault().empty()) return;
     if (!saveStore || (!terrainGenerated && !hostingLan())) return;
     try {
-        updateSaveMetadata();
-        flushDimensions(true);
-        for (auto& entry : guests) saveLanPlayer(*entry.second);
-        saveActiveDimensionState();updateSaveMetadata();
-        saveStore->saveMetadata(worldMetadata);
-        autosavePending = false;
+        captureSave();
+        finishSave();
     } catch (const std::exception& error) {
         LOG_ERROR("Could not save world: " << error.what());
         if (onError) onError();

@@ -13,9 +13,11 @@ bool NetherPortal::ignite(World& world,const glm::ivec3& p) {
         missing=false;
         const auto frame=find(read,p,alongZ);
         if(!frame||missing)continue;
+        auto activation=world.beginBlockEditBatch();
         for(int y=0;y<frame->height;++y)for(int x=0;x<frame->width;++x) {
-            const auto q=frame->at(x,y);world.setBlock(q.x,q.y,q.z,frame->block());
+            activation.setBlock(frame->at(x,y),frame->block());
         }
+        if(!activation.commit())return false;
         world.indexNetherPortal(frame->origin);
         return true;
     }
@@ -23,6 +25,7 @@ bool NetherPortal::ignite(World& world,const glm::ivec3& p) {
 }
 
 void NetherPortal::invalidateAround(World& world,const glm::ivec3& p) {
+    auto removal=world.beginBlockEditBatch();
     std::queue<glm::ivec3> queue;
     std::set<std::tuple<int,int,int>> visited;
     for(const auto& d:FACE_OFFSETS)queue.push(p+d);
@@ -34,9 +37,10 @@ void NetherPortal::invalidateAround(World& world,const glm::ivec3& p) {
         bool missing=false;
         const auto frame=find([&](glm::ivec3 r){const auto b=world.getLoadedBlock(r.x,r.y,r.z);if(!b)missing=true;return b.value_or(BlockId::AIR);},q,block==BlockId::NETHER_PORTAL_Z,true);
         if(frame||missing)continue;
-        world.setBlock(q.x,q.y,q.z,BlockId::AIR);
+        removal.setBlock(q,BlockId::AIR);
         for(const auto& d:FACE_OFFSETS)queue.push(q+d);
     }
+    removal.commit();
 }
 
 

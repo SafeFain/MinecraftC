@@ -222,6 +222,18 @@ void ApplicationInputRouter::handleKeyEvent(
         return;
     }
 
+    if (action==ButtonAction::Press && key>=Key::F6 && key<=Key::F9 &&
+        m_session.showSimulationStats && m_flow.state()==GameState::Playing &&
+        !m_ui.inventoryOpen && !m_ui.activeMenu && !m_session.hostingLan() && !m_session.joiningLan()) {
+        m_session.simulationDebugKey(key,mods);
+        return;
+    }
+    if (action==ButtonAction::Press && key==Key::F3 && m_flow.state()==GameState::Playing &&
+        !m_ui.inventoryOpen && !m_session.joiningLan()) {
+        m_session.showSimulationStats=!m_session.showSimulationStats;
+        return;
+    }
+
     // E key — toggle creative inventory (Playing only, no menu active)
     if (action == ButtonAction::Press && keyBound(InputAction::Inventory)) {
         if (m_flow.state() == GameState::Playing && !m_ui.activeMenu &&
@@ -304,7 +316,7 @@ void ApplicationInputRouter::handleKeyEvent(
         if (m_flow.state() == GameState::Playing && !m_ui.activeMenu &&
             !m_ui.inventoryOpen && !m_ui.commandOpen) {
             m_ui.hotbar.selectSlot(slot);
-            m_session.setSelectedSlot(m_ui.hotbar.getSelectedSlot());
+            m_session.queueSlot(m_ui.hotbar.getSelectedSlot());
         }
         break;
     }
@@ -404,7 +416,7 @@ void ApplicationInputRouter::handleMouseButtonEvent(
         for (int slot = 0; slot < 9; ++slot) if (mouseBound(static_cast<InputAction>(
             static_cast<int>(InputAction::Hotbar1) + slot))) {
             m_ui.hotbar.selectSlot(slot);
-            m_session.setSelectedSlot(slot);
+            m_session.queueSlot(slot);
         }
     }
     if (m_ui.inventoryOpen && (m_ui.tradeOpen ||
@@ -502,7 +514,7 @@ void ApplicationInputRouter::handleScrollEvent(double, double yoffset) {
         !m_ui.inventoryOpen && !m_ui.commandOpen) {
         if (m_inputs.state.pressed(InputAction::PreviousSlot)) m_ui.hotbar.onScroll(1.0);
         if (m_inputs.state.pressed(InputAction::NextSlot)) m_ui.hotbar.onScroll(-1.0);
-        m_session.setSelectedSlot(m_ui.hotbar.getSelectedSlot());
+        m_session.queueSlot(m_ui.hotbar.getSelectedSlot());
     }
 }
 
@@ -540,7 +552,7 @@ void ApplicationInputRouter::dispatchTouchCommands(
             case TouchCommand::ChangePerspective: cyclePerspective(); break;
             case TouchCommand::SelectHotbar:
                 m_ui.hotbar.selectSlot(command.value);
-                m_session.setSelectedSlot(command.value);
+                m_session.queueSlot(command.value);
                 break;
         }
     }
@@ -702,6 +714,13 @@ void ApplicationInputRouter::handleTouch(const TouchEvent& event) {
 }
 
 void ApplicationInputRouter::handleGameplayAction(bool use, ButtonAction action) {
+    if (m_ui.activeMenu) return;
+    if (m_session.joiningLan()) dispatchGameplayAction(use,action);
+    else m_session.queueGameplayAction(use,action);
+}
+
+void ApplicationInputRouter::dispatchGameplayAction(bool use, ButtonAction action) {
+    if (m_ui.inventoryOpen && action==ButtonAction::Press) return;
     if (m_ui.activeMenu) return;
     const int logicalButton = use ? MouseButton::Right : MouseButton::Left;
     const bool pluginUse=use&&action==ButtonAction::Press&&!m_session.playerState().isSpectator();

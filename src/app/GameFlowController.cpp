@@ -58,6 +58,9 @@ void GameFlowController::startGame(const std::string& worldId, bool newWorld) {
 }
 
 void GameFlowController::completeLoading() {
+    if (!m_session.joiningLan() && m_session.randomTickSpeed()>Config::RANDOM_TICK_SPEED_LIMIT)
+        showCommandMessage(m_ui.localization.format("message.random_tick_effective",{
+            std::to_string(m_session.randomTickSpeed()),std::to_string(Config::RANDOM_TICK_SPEED_LIMIT)}));
     m_state = GameState::Playing;
     m_session.setLocalControl(true);
     m_window.setCursorLocked(true);
@@ -179,7 +182,7 @@ void GameFlowController::executeCommand() {
 
     const auto commandName=submitted.substr(0,submitted.find(' '));
     if(m_session.joiningLan() && commandName.find(':')!=std::string::npos){if(!m_session.sendPluginCommand(submitted))showCommandMessage(m_ui.localization.text("lan.chat_failed"));return;}
-    if(!m_session.joiningLan() && Plugins::commandDispatcher() && Plugins::commandDispatcher()(submitted))return;
+    if(!m_session.joiningLan() && m_session.sendPluginCommand(submitted))return;
     const CommandParseResult result = parseCommand(submitted);
     if (result.error) {
         showCommandError(submitted, *result.error);

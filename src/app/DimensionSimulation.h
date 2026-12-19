@@ -23,6 +23,9 @@ struct DimensionSimulation {
     DayNightCycle daylight;
     WeatherSystem weather;
     uint64_t ticks = 0;
-    float tickRemainder = 0;
+    enum class Phase { Idle, Weather, BlockEntities, Interactive, Reactions, Fluid, Random, Environment, Complete };
+    Phase phase = Phase::Idle;
+    size_t fluidExamined=0;
+    std::vector<glm::dvec3> tickPositions;
     bool initialized = false;
 };

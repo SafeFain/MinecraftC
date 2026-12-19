@@ -15,6 +15,9 @@
 GameSession::CommandResult GameSession::executeCommand(
     const ParsedCommand& command, const Localization& localization,
     RuntimeClock::Tick now) {
+    // Synchronous callers expect a result before changing the active UI.
+    // Fence a suspended tick before reading or mutating its authority state.
+    finishPendingTick();
     const bool feedbackEnabled = worldMetadata.gameRules.boolean(GameRuleId::SendCommandFeedback);
     CommandResult result = executeCommandImpl(command, localization, now);
     const bool query = (command.type == CommandType::GameRule && !command.gameRuleValue) ||
@@ -151,6 +154,14 @@ GameSession::CommandResult GameSession::executeCommandImpl(
     if (command.type == CommandType::Teleport) {
         const auto& target = command.teleport;
         player.teleport({target.x, target.y, target.z});
+        coordinator.hasPose=false;
+        if (!world().isGeneratedAt(static_cast<int>(std::floor(target.x)),static_cast<int>(std::floor(target.z)))) {
+            // The local actor enters the same loading gate as the UI. Other
+            // LAN actors can continue in their already active chunks.
+            terrainGenerated=false;
+            loadingGenerationComplete=false;
+            loadingNewWorld=false;
+        }
         world().update(player.getPosition());
         world().enqueueGeneration();
         worldLoadingStarted = now;
@@ -184,6 +195,10 @@ GameSession::CommandResult GameSession::executeCommandImpl(
                 ref.adapter == GameRuleAdapter::FireAway ? "allowFireTicksAwayFromPlayer" :
                 ref.adapter == GameRuleAdapter::Inverted ? rule.legacyName : rule.name),
             gameRuleValueText(gameRuleQueryValue(ref, value))}));
+        if (ref.id==GameRuleId::RandomTickSpeed)
+            message(localization.format("message.random_tick_effective",{
+                std::to_string(value.number),
+                std::to_string(std::min<int64_t>(value.number,Config::RANDOM_TICK_SPEED_LIMIT))}));
         if (rule.support != GameRuleSupport::Implemented)
             message(localization.text(rule.support == GameRuleSupport::Partial
                 ? "message.gamerule_partial" : "message.gamerule_unavailable"));

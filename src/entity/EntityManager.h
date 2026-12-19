@@ -130,6 +130,8 @@ public:
 
     const EntityAiStats& aiStats() const { return m_aiStats; }
     void clear();
+    EntityPopulationState populationState() const;
+    void restorePopulationState(const EntityPopulationState& state);
     void spawnItem(const glm::dvec3& position, ItemStack stack,
                    const glm::vec3& velocity = glm::vec3(0.0f),
                    float pickupDelaySeconds = 0.0f);
@@ -276,7 +278,7 @@ private:
     bool poiAvailable(const Entity& entity, const glm::ivec3& poi, bool bed) const;
 
     std::vector<EntityPlayerView> m_framePlayers;
-    size_t m_spawnPlayerCursor = 0;
+    uint64_t m_spawnPlayerCursor = 0;
     bool m_pvpEnabled = false;
     std::vector<EntityPlayerView> m_pvpPlayers;
     World& m_world;
@@ -347,7 +349,7 @@ private:
     static glm::vec3 renderSize(EntityType type);
     void tickVillageLife(float dt, uint64_t worldTick);
     void changeVillageReputation(Entity& victim, int amount);
-    size_t m_villageLifeCursor = 0;
+    uint64_t m_villageLifeCursor = 0;
     float m_villageLifeTimer = 0;
 
     void refreshVillageClaims();

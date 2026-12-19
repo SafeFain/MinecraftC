@@ -67,7 +67,7 @@ struct LanSmokeScenario {
 #include "NetherLanScene.h"
 
 int main(int argc, char** argv) try {
-    if (argc != 4 && argc != 5 && argc != 6 && argc != 7) { std::cerr << "Usage: vulkan_lan_smoke --host|--client <assets> <isolated-run-directory> [width height] [--plugins]\n"; return 2; }
+    if (argc != 4 && argc != 5 && argc != 6 && argc != 7) { std::cerr << "Usage: vulkan_lan_smoke --host|--client|--debug <assets> <isolated-run-directory> [width height] [--plugins]\n"; return 2; }
     try {
         const bool pluginMode=(argc==5||argc==7)&&std::string(argv[argc-1])=="--plugins";
         const bool netherMode=(argc==5||argc==7)&&std::string(argv[argc-1])=="--nether";
@@ -107,8 +107,12 @@ int main(int argc, char** argv) try {
             require(std::filesystem::exists(root / "client-done") && moved,"separate client did not complete authoritative movement/rendering");
             if(netherMode)require(transferred&&session.activeDimension()==DimensionId::Overworld,"native guest travel changed host dimension");
             session.closeLanRoom(); session.leaveWorld(); if(plugins)plugins->shutdown(); std::cout << "Separate host accepted and simulated client movement\n";
-        } else if (role == "--client") {
-            uint16_t port = 0; { std::ifstream input(root / "port"); input >> port; } require(port != 0,"missing host port");
+        } else if (role == "--client" || role == "--debug") {
+            uint16_t port = 0;
+            if (role=="--client") {
+                std::ifstream input(root / "port"); input >> port;
+                require(port != 0,"missing host port");
+            }
             Window window(width,height,"MinecraftC LAN smoke",Window::SurfaceMode::Vulkan,false,false);
             VulkanRenderer renderer; renderer.initialize(window,assets); renderer.setVisualQuality(VisualQuality::Medium); renderer.setEnhancedVisuals(false);
             std::cout << VulkanDiagnostics::deviceDescription(renderer) << '\n';
@@ -123,6 +127,60 @@ int main(int argc, char** argv) try {
             ClientSettings settings; settings.renderClouds = netherMode; settings.guiScale = 1;
             if(plugins)plugins->operations.hudText=[&](float x,float y,const std::string& text,const glm::vec4& color){ui.renderer.renderTextAlpha(text,x,y,1,glm::vec3(color),color.a);};
             ApplicationInputController inputs;
+            if (role=="--debug") {
+                LanSmokeScenario::scene(session);
+                auto& terrain=SessionScenario::world(session);
+                auto& workers=SessionScenario::context(session)->workers;
+                terrain.setThreadPool(&workers);
+                terrain.setBlock(3,10,4,BlockId::SAND);
+                const auto start=std::chrono::steady_clock::now();
+                const auto& simulation=SessionScenario::runtime(session,session.activeDimension());
+                const auto target=simulation.ticks+20;
+                for (int i=1;i<=20;++i) {
+                    std::this_thread::sleep_until(start+std::chrono::milliseconds(50*i));
+                    session.updatePlaying(.05f,&renderer,{},false);
+                }
+                while(simulation.ticks<target && std::chrono::steady_clock::now()-start<std::chrono::seconds(60)) {
+                    session.updatePlaying(0,&renderer,{},false);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                require(simulation.ticks==target,"debug panel did not receive 20 committed simulation samples");
+                const auto timing=session.simulationStats();
+                require(timing.tps>0 && timing.tps<=20 && timing.p99>=timing.p95 &&
+                        timing.p99>=timing.mspt,"invalid debug timing summary after streaming");
+                workers.waitIdle();
+                terrain.processCompletedMeshes(&renderer,64);
+                for (int z=-1;z<=1;++z) for(int x=-1;x<=1;++x)
+                    terrain.setBlock(16*x+4,4,16*z+2,BlockId::WATER);
+                auto capture=[&](bool overlay) {
+                    session.showSimulationStats=overlay;
+                    window.finishEventFrame();
+                    presenter.updateCamera(session.worldState(),session.playerState(),0,false);
+                    VulkanDiagnostics::requestCapture(renderer);
+                    presenter.render(session,renderer,settings,window,ui.localization,GameState::Playing,true,0,RuntimeClock{}.now());
+                    ui.render(session,settings,inputs,window,GameState::Playing,true);
+                    renderer.endFrame();
+                    return VulkanDiagnostics::readCapture(renderer);
+                };
+                const auto hidden=capture(false);
+                const auto shown=capture(true);
+                require(shown.size()==size_t(width)*height*4 && hidden.size()==shown.size(),"debug readback failed");
+                size_t changed=0;
+                for (int y=10;y<100;++y) for (int x=10;x<std::min(480,width-10);++x) {
+                    const auto i=size_t(y*width+x)*4;
+                    if (std::abs(int(shown[i])-int(hidden[i]))>12) ++changed;
+                }
+                require(changed>5000,"simulation overlay was not visible");
+                std::ofstream output(root/"simulation.ppm",std::ios::binary);
+                output<<"P6\n"<<width<<' '<<height<<"\n255\n";
+                for (size_t i=0;i<shown.size();i+=4)
+                    output.write(reinterpret_cast<const char*>(shown.data()+i),3);
+                require(bool(output),"simulation capture write failed");
+                renderer.waitIdle(); ui.renderer.resetGraphics(); presenter.resetGraphics();
+                session.invalidateGpuMeshes(); session.leaveWorld();
+                std::cout<<"Simulation overlay changed "<<changed<<" pixels in the panel area\n";
+                return 0;
+            }
             require(session.joinLanRoom("::1",port,now()),"replica could not connect");
             int frames = 0; double previous = now(); bool loaded = false;
             while (now() < 75 && frames < 100) {

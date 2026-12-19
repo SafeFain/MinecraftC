@@ -1,4 +1,5 @@
 #pragma once
+#include <exception>
 
 #include <atomic>
 #include <condition_variable>
@@ -166,7 +167,8 @@ public:
 
     // Update chunk loading/unloading around the player position.
     void update(const glm::dvec3& playerPosition, int loadBudgetOverride = 0,
-                const glm::dvec3& playerVelocity = glm::dvec3(0.0));
+                const glm::dvec3& playerVelocity = glm::dvec3(0.0),
+                int simulationDistance = -1);
 
     // Enqueue terrain generation. Groups ungenerated chunks into N×N regions
     // for perfect cross-chunk continuity; remaining singletons use the old
@@ -236,6 +238,8 @@ private:
     std::vector<std::pair<int,int>> m_desiredChunks;
     std::unordered_set<uint64_t> m_desiredChunkSet;
     std::unordered_set<uint64_t> m_visibleChunkSet;
+    int m_simulationDistance=-1;
+    std::unordered_set<uint64_t> m_simulationSet;
     size_t m_visibleChunkCount = 0;
     std::unordered_set<uint64_t> m_warmChunkSet;
     std::unordered_set<uint64_t> m_boundaryLightingChunks;
@@ -251,6 +255,7 @@ private:
     ChunkIoQueue m_cacheIo;
     std::mutex m_cacheCompletionMutex;
     std::mutex m_generationCompletionMutex;
+    std::exception_ptr m_generationError;
     std::deque<std::pair<int, int>> m_generationCompletions;
 
     struct CacheCompletion {

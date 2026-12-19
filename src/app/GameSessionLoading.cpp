@@ -63,22 +63,19 @@ bool GameSession::deleteWorld(const std::string& id) {
 }
 
 void GameSession::leaveWorld() {
+    if (Plugins::runtimeFault().empty()) finishPendingTick();
     closeLanRoom();
     if (terrainGenerated) { const Plugins::ActorScope scope(pluginContext());auto e=Plugins::event(MC_WORLD_CLOSE);Plugins::dispatch(e); }
     if (!Plugins::runtimeFault().empty()) { abortPluginWorld(); return; }
-    fishing.cancel(); fishingFeedback.clear();
     if (terrainGenerated || saveStore) {
         saveActiveDimensionState();
         updateSaveMetadata();
-        // Keep direct callers of leaveWorld() as safe as the normal flow
-        // controller path: persist the active dimension's loaded entities
-        // and block edits before detaching its store.
-        if (saveStore) {
-            flushDimensions(true);
-            saveActiveDimensionState();updateSaveMetadata();
-            saveStore->saveMetadata(worldMetadata);
+        if (saveStore && !EntityTransferJournal::exists(saveStore->worldDirectory())) {
+            captureSave();
+            finishSave();
         }
     }
+    fishing.cancel(); fishingFeedback.clear();
     detachSaveStore();
     terrainGenerated = false;
     dimension = DimensionId::Overworld;
@@ -131,6 +128,15 @@ GameMode GameSession::startWorld(
     resetTransientState(
         newWorld, survivalTicks(), loadingStarted);
     loadingRecoverySpawn=!newWorld&&dimension==DimensionId::Overworld&&std::filesystem::exists(saveStore->worldDirectory()/SaveStore::RECOVERY_SPAWN_MARKER);
+    if (!newWorld && !loadingRecoverySpawn) {
+        const auto& state=worldMetadata.hostSimulation;
+        player.restoreSimulation(state);
+        fishing.restore(state.fishing);
+        fishingSlot=state.fishing.slot;
+        fishingRodDamage=state.fishing.rodDamage;
+        validateFishingRod();
+        portalStates[0]={state.portalInside,state.portalCooldown,state.portalRetry};
+    }
     if (newWorld) {
         worldMetadata.activeDimension = dimension;
         const glm::dvec3 spawn = world().findSafeSpawn();
@@ -150,6 +156,9 @@ GameMode GameSession::startWorld(
 void GameSession::recoverPlayerSpawn() {
     const int px = static_cast<int>(std::floor(player.getPosition().x));
     const int pz = static_cast<int>(std::floor(player.getPosition().z));
+    // Missing terrain cannot establish that the spawn column is empty.
+    if(world().chunkState(World::worldToChunkX(px),World::worldToChunkZ(pz))!=World::QueryState::Known)
+        return;
     for (int wy = Config::WORLD_MAX_Y - 1; wy >= Config::WORLD_MIN_Y; --wy) {
         const BlockId id = world().getBlock(px, wy, pz);
         if (!getBlockProps(id).solid) continue;
@@ -160,9 +169,11 @@ void GameSession::recoverPlayerSpawn() {
         return;
     }
     LOG_INFO("No ground found at spawn, creating platform");
+    auto platform=world().beginBlockEditBatch();
     for (int y = Config::SEA_LEVEL - 4; y <= Config::SEA_LEVEL - 1; ++y)
-        world().setBlock(px, y, pz, BlockId::STONE);
-    world().setBlock(px, Config::SEA_LEVEL, pz, BlockId::GRASS);
+        platform.setBlock({px,y,pz},BlockId::STONE);
+    platform.setBlock({px,Config::SEA_LEVEL,pz},BlockId::GRASS);
+    if(!platform.commit())throw std::runtime_error("Spawn platform is unavailable");
     auto position = player.getPosition();
     position.y = Config::SEA_LEVEL + 1.01f;
     player.setPosition(position);
@@ -191,6 +202,13 @@ bool GameSession::advanceLoading(
         const auto generation = world().generationProgress();
         if (world().streamingTargetReady() && generation.total > 0 &&
             generation.completed == generation.total && (hostingLan() || threadPool.idle())) {
+            // A worker can finish between polling and the progress read.
+            // Require the main-thread handoff before saving or probing spawn.
+            world().processCompletedGenerations(false);
+            const auto& active=world().getActiveChunks();
+            if(std::any_of(active.begin(),active.end(),[&](const Chunk* chunk) {
+                return world().chunkState(chunk->cx,chunk->cz)!=World::QueryState::Known;
+            }))return false;
             if (loadingNewWorld) {
                 world().persistGeneratedChunks();
                 recoverPlayerSpawn();
@@ -215,7 +233,11 @@ bool GameSession::advanceLoading(
                     }
                     if(!found) {
                         const int y=std::clamp(worldMetadata.worldSpawn.y,Config::WORLD_MIN_Y+1,Config::WORLD_MAX_Y-3);
-                        world().setBlock(x,y-1,z,BlockId::STONE);world().setBlock(x,y,z,BlockId::AIR);world().setBlock(x,y+1,z,BlockId::AIR);
+                        auto landing=world().beginBlockEditBatch();
+                        landing.setBlock({x,y-1,z},BlockId::STONE);
+                        landing.setBlock({x,y,z},BlockId::AIR);
+                        landing.setBlock({x,y+1,z},BlockId::AIR);
+                        if(!landing.commit())throw std::runtime_error("Recovery landing is unavailable");
                         candidate={x+.5,y+.01,z+.5};
                     }
                     player.setPosition(candidate);
@@ -277,12 +299,12 @@ void GameSession::resetTransientState(
     loadingGenerationComplete = false;
     worldLoadingStarted = loadingStarted;
     autosaveSeconds = 0.0f;
-    autosavePending = false;
-    autosaveEntityTurn = true;
+    finishSave();
     playerDead = false;
     pendingRespawn = false;
     survivalTicks() = worldTicks;
-    if (newWorld) survivalWorldTickRemainder() = 0.0f;
+    world().restoreFluidClock(worldTicks);
+    coordinator = {};
     lightningEvents.clear();
     particles.clear();
     fishing.reset(worldMetadata.seed ^ worldTicks ^ 0xf1571a9ULL);

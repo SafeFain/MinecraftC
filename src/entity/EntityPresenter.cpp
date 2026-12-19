@@ -64,16 +64,53 @@ void EntityPresenter::shareAssetsFrom(const EntityPresenter& source) {
     m_modelRegistry.shareAssets(source.m_modelRegistry);
 }
 
+void EntityPresenter::beginTick(const EntityManager& entities) const {
+    // Never reuse a position that was interpolated for an earlier draw.
+    m_alpha=1;
+    capture(entities);
+    m_origins.clear();
+    m_origins.reserve(entities.entities().size());
+    for(const auto& e:entities.entities())m_origins.emplace(e.id,Origin{e.type,e.position});
+}
+
+void EntityPresenter::setInterpolation(double alpha) const {
+    m_alpha=glm::clamp(alpha,0.,1.);
+}
+
+void EntityPresenter::capture(const EntityManager& entities) const {
+    auto& frame=m_frame;
+    frame.actors.clear();
+    frame.drops.clear();
+    frame.orbs.clear();
+    frame.dead=entities.deadEntityRenders();
+    for(const auto& e:entities.entities()) {
+        auto position=e.position;
+        if(m_alpha<1) {
+            const auto previous=m_origins.find(e.id);
+            if(previous!=m_origins.end() && previous->second.type==e.type) {
+                const auto& origin=previous->second.position;
+                const auto delta=e.position-origin;
+                if(glm::dot(delta,delta)<=16.)position=glm::mix(origin,e.position,m_alpha);
+            }
+        }
+        if(e.type==EntityType::Item) {
+            frame.drops.push_back({position,e.ageSeconds,e.behaviorSeed,e.item,e.pluginState});
+        } else if(e.type==EntityType::ExperienceOrb) {
+            if(e.health>0)frame.orbs.push_back({position,e.ageSeconds,e.experienceOrb.value});
+        } else {
+            frame.actors.push_back({e.id,e.type,position,e.facing,EntityManager::entitySize(e),
+                e.behaviorSeed,e.ageSeconds,e.hurtFlashSeconds,e.burningSeconds,
+                EntityManager::visualScale(e),e.sleeping,entityAppearance(e)});
+        }
+    }
+}
+
 void EntityPresenter::render(IGameRenderer& renderer,
                              const glm::mat4& viewProjection,
                              const glm::dvec3& renderOrigin,
-                             const EntityManager& entities,
                              const World& world) const {
     m_modelRegistry.beginFrame();
-    for (const auto& entity : entities.entities()) {
-        // Item geometry/materials are drawn by the scene presenter's shared
-        // item cache.
-        if (entity.type == EntityType::Item || entity.type==EntityType::ExperienceOrb) continue;
+    for (const auto& entity : m_frame.actors) {
         glm::vec3 color = renderColor(entity.type);
         glm::vec3 visualTint(1.0f);
         if (entity.type == EntityType::PrimedTnt) {
@@ -91,7 +128,7 @@ void EntityPresenter::render(IGameRenderer& renderer,
         }
         const glm::vec3 position(
             glm::dvec3(entity.position) - renderOrigin);
-        const glm::vec3 size = EntityManager::entitySize(entity);
+        const glm::vec3 size = entity.size;
         const SmoothLightSample light = world.sampleLight(
             entity.position + glm::dvec3(0.0, size.y * 0.5, 0.0));
         if (m_modelRegistry.hasModel(entity.type) &&
@@ -100,7 +137,7 @@ void EntityPresenter::render(IGameRenderer& renderer,
                 entity.facing, entity.behaviorSeed,
                 renderOrigin, glm::vec3(0.0f), renderer.modelRenderer(),
                 visualTint, light, entity.sleeping,
-                EntityManager::visualScale(entity), entityAppearance(entity));
+                entity.scale, entity.appearance);
             continue;
         }
         const float facingLength = std::hypot(entity.facing.x, entity.facing.z);
@@ -111,7 +148,7 @@ void EntityPresenter::render(IGameRenderer& renderer,
             position, size, color, compatibilityTexture(entity.type), yaw,
             viewProjection, light);
     }
-    for (const auto& dead : entities.deadEntityRenders()) {
+    for (const auto& dead : m_frame.dead) {
         if (!m_modelRegistry.hasModel(dead.type) ||
             !renderer.capabilities().gameplay) continue;
         m_modelRegistry.queue(dead.type, dead.id, dead.position,
@@ -122,10 +159,9 @@ void EntityPresenter::render(IGameRenderer& renderer,
     }
     m_modelRegistry.endFrame();
     std::vector<uint64_t> liveModels;
-    liveModels.reserve(entities.entities().size() +
-                       entities.deadEntityRenders().size());
-    for (const auto& entity : entities.entities()) liveModels.push_back(entity.id);
-    for (const auto& entity : entities.deadEntityRenders())
+    liveModels.reserve(m_frame.actors.size()+m_frame.dead.size());
+    for (const auto& entity : m_frame.actors) liveModels.push_back(entity.id);
+    for (const auto& entity : m_frame.dead)
         liveModels.push_back(entity.id);
     m_modelRegistry.retainInstances(liveModels);
     renderer.flushModels(viewProjection);
@@ -135,7 +171,7 @@ bool EntityPresenter::hasVisual(EntityType type) const {
     return m_modelRegistry.hasModel(type);
 }
 
-void EntityPresenter::clearInstances() { m_modelRegistry.clearInstances(); }
+void EntityPresenter::clearInstances() { m_frame={}; m_origins.clear(); m_alpha=1; m_modelRegistry.clearInstances(); }
 
 bool EntityPresenter::play(EntityType type, uint64_t id,
                            std::string_view action) {

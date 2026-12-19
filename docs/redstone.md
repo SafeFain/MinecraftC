@@ -69,7 +69,7 @@ redstone signal. Underground slime chunks provide the three slime sizes and
 slimeballs; Peaceful suppresses spawning/splitting. Sticky pistons and all circuit
 components have survival recipes; redstone blocks can be packed/unpacked.
 
-IDs are appended. World format 26 and LAN 12 carry circuit state; generation23 is
+IDs are appended. World format 27 and LAN 12 carry circuit state; generation23 is
 required for play. Profile7, plugin ABI1, Heaven9 and Nether terrain1 are unchanged.
 Older generation worlds remain inspectable and incompatible; refusal does not
 write or migrate their files.
@@ -77,6 +77,24 @@ write or migrate their files.
 The behavior target is common Java1.21.11 circuits. Quasi-connectivity, zero-tick
 or duplication exploits, update-order tricks, sticky short-pulse block spitting,
 slime-block structures and swamp/moon slime spawning are outside this feature.
+
+## Same-tick feedback
+
+While processing due events, each device has frozen inputs and can schedule
+transitions for its own instance. The host keeps output private while further
+events for that instance are due. Brent's cycle detection retains one comparison
+point across slices. A hash match requires equality of the device state, inputs,
+burnout history, pending observer pulse and local event list.
+
+A repeated state restores the device and its original timers. Due work retries
+on the next tick and future deadlines stay unchanged. The host logs the tick
+and position. Other devices continue. A slice ending never counts as a cycle.
+Normal clocks schedule follow-up transitions on later ticks.
+
+A coordinate-ordered work set tracks new components and components in
+chunks entering or leaving simulation. Input sampling and timer snapshots
+use the device index. Lamp and piston output uses a separate actuator index.
+Dust, levers and constant power sources still participate in propagation.
 
 ## Validation
 

@@ -27,6 +27,8 @@ struct SessionScenarioContext : std::enable_shared_from_this<SessionScenarioCont
     static inline std::map<const GameSession*,std::weak_ptr<SessionScenarioContext>> sessions;
     GameSessionServices services() {
         auto self=shared_from_this();GameSessionServices result;
+        // One-column fixtures explicitly request a single simulation column.
+        if(Config::RENDER_DISTANCE==0)result.simulationDistance=0;
         result.workers=&workers;result.host=&host;result.client=&client;
         result.fishingRandom=[]{return 0.0f;};
         result.dimension=[self](DimensionId id) {
@@ -128,7 +130,12 @@ struct SessionScenario {
     static void tickDaylight(GameSession& s,float dt) {s.updateDaylight(dt,true);}
     static void tickWeather(GameSession& s) {runtime(s,s.activeDimension()).weather.tick(s.metadata().gameRules.boolean(GameRuleId::AdvanceWeather));}
     static void tickLanPlayers(GameSession& s,float dt) {s.updatePlaying(dt,nullptr,{},false);}
-    static void tickLanSleep(GameSession& s,float dt) {tickLanPlayers(s,dt);}
+    static void tickLanSleep(GameSession& s,float dt) {
+        tickLanPlayers(s,dt);
+        // A network-only pump cannot commit a suspended simulation tick.
+        for (int i=0;i<512 && s.simulationStats().debt;++i) tickLanPlayers(s,0);
+        if (s.simulationStats().debt) throw std::runtime_error("LAN sleep tick did not commit");
+    }
     static void waitLanWorkers(GameSession& s) {context(s)->workers.waitIdle();}
     static void processCompletedGenerations(GameSession& s) {world(s).processCompletedGenerations();}
     static bool backgroundWorkIdle(const GameSession& s) {return context(s)->workers.idle();}
@@ -141,12 +148,25 @@ struct SessionScenario {
     static uint64_t replicaPeer(GameSession& s) {return s.playerState().roomPlayerId();}
     static void disconnectReplica(GameSession& s) {s.leaveWorld();}
     static size_t particleCount(const GameSession& s) {return s.particleState().size();}
+    static void finishLeavingBed(GameSession& s) {
+        s.cancelSleep({});
+        // The fixture loads only one column. The first playing tick may need
+        // additional terrain. Retain the original 400 ms of input time.
+        s.updatePlaying(.4f,nullptr,{},false);
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+        while(s.isSleeping() && std::chrono::steady_clock::now()<deadline) {
+            s.updatePlaying(0,nullptr,{},false);
+            std::this_thread::yield();
+        }
+        if(s.isSleeping())throw std::runtime_error("leaving bed did not complete in eight ticks");
+    }
     static void dimensionBed(GameSession& s,uint32_t id,std::optional<glm::ivec3> bed) {
         if(uint32_t(s.activeDimension())!=id)throw std::runtime_error("bed fixture needs its active dimension");
         if(!bed)return; // The caller removed the bed; normal respawn rejects the stale record.
         const auto phase=s.daylightState().phase();setNight(s);
         if(s.interactRestBlock(*bed)!=GameSession::RestInteraction::Sleeping)throw std::runtime_error("bed fixture could not register through sleep");
-        s.cancelSleep({});s.updatePlaying(.4f,nullptr,{},false);runtime(s,s.activeDimension()).daylight.setPhase(phase);
+        finishLeavingBed(s);
+        runtime(s,s.activeDimension()).daylight.setPhase(phase);
     }
     static glm::dvec3 setHeavenSafePosition(GameSession& s,glm::ivec3 p) {
         auto& actor=player(s);actor.setPosition(glm::dvec3(p)+glm::dvec3(.5,.01,.5));actor.update(.05f);
@@ -255,7 +275,7 @@ struct SessionScenario {
     }
     static void sleepChoice(GameSession& s,GameSession::Feedback feedback) {
         ensureWorld(s);const auto phase=s.daylightState().phase();
-        if(s.isSleeping()){s.cancelSleep({});s.updatePlaying(.4f,nullptr,{},false);}
+        if(s.isSleeping())finishLeavingBed(s);
         const glm::ivec3 bed{0,1,2};world(s).setBlock(0,0,2,BlockId::STONE);world(s).setBlock(0,0,1,BlockId::STONE);
         world(s).setBlock(0,1,2,bedBlock(BedPart::Foot,BedDirection::North));world(s).setBlock(0,1,1,bedBlock(BedPart::Head,BedDirection::North));
         if(!s.isSleeping()) {
@@ -274,7 +294,11 @@ struct SessionScenario {
         actor.handleMouseButton(MouseButton::Right,ButtonAction::Press);actor.handleMouseButton(MouseButton::Right,ButtonAction::Release);
         return g.sleep!=0;
     }
-    static bool skipLanNight(GameSession& s,DimensionId) {const bool night=s.isNight();tickLanPlayers(s,0);return night&&!s.isNight();}
+    static bool skipLanNight(GameSession& s,DimensionId) {
+        const bool night=s.isNight();
+        tickLanSleep(s,.05f);
+        return night&&!s.isNight();
+    }
     static void pumpExtra(GameSession& s) {
         auto ctx=context(s);ctx->networkTime+=.005;s.pollLan(ctx->networkTime);
         for(auto& client:ctx->extraClients)client->poll(ctx->networkTime);

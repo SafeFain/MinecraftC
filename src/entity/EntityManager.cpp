@@ -1,3 +1,4 @@
+#include "game/SimulationCheckpoint.h"
 #include "entity/EntityManager.h"
 #include "entity/SlimeRules.h"
 #include "game/FallingBlockState.h"
@@ -22,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <queue>
+#include <set>
 #include <tuple>
 
 namespace {
@@ -47,8 +49,30 @@ IEntityPresentation& EntityManager::presentation() {
     return m_presentation ? *m_presentation : nullPresentation();
 }
 
+EntityPopulationState EntityManager::populationState() const {
+    const auto host=m_experiencePickupCooldown.find(0);
+    return {m_spawnSequence,m_experienceRandom,m_spawnPlayerCursor,m_villageLifeCursor,
+            m_spawnTimer,m_spawnerTimer,m_villageLifeTimer,m_experienceMergeTimer,
+            host==m_experiencePickupCooldown.end()?0.f:host->second};
+}
+
+void EntityManager::restorePopulationState(const EntityPopulationState& state) {
+    if(!state.valid())throw std::runtime_error("Invalid entity population state");
+    m_spawnSequence=state.spawnSequence;
+    m_experienceRandom=state.experienceRandom;
+    m_spawnPlayerCursor=state.spawnPlayerCursor;
+    m_villageLifeCursor=state.villageLifeCursor;
+    m_spawnTimer=state.spawn;
+    m_spawnerTimer=state.spawner;
+    m_villageLifeTimer=state.villageLife;
+    m_experienceMergeTimer=state.experienceMerge;
+    if(state.hostPickup>0)m_experiencePickupCooldown[0]=state.hostPickup;
+    else m_experiencePickupCooldown.erase(0);
+}
+
 void EntityManager::clear() {
-    m_experiencePickupCooldown.clear();m_experienceMergeTimer=0;
+    m_experiencePickupCooldown.clear();
+    restorePopulationState({});
     m_entities.clear(); m_replicaTargets.clear(); m_pvpPlayers.clear(); m_pvpEnabled = false;
     m_navigation.clear();
     m_openedVillageDoors.clear();
@@ -62,9 +86,6 @@ void EntityManager::clear() {
     m_searchCursor = 0;
     m_aiStats = {};
     m_deadEntityRenders.clear();
-    m_spawnTimer = 0.0f;m_spawnerTimer=0;
-    m_villageLifeTimer=0; m_villageLifeCursor=0;
-    m_spawnSequence = 0;
     m_lastPopulationEnabled = false;
     m_loadedChunks.clear();
     m_dirtyEntityChunks.clear();
@@ -77,18 +98,27 @@ void EntityManager::clear() {
     presentation().clearInstances();
 }
 
+namespace {
+EntityRecord captureEntity(const Entity& entity) {
+    EntityRecord record{static_cast<uint16_t>(entity.type),entity.position,entity.velocity,
+        entity.health,entity.ageSeconds,entity.item,entity.behaviorSeed,
+        static_cast<uint8_t>((entity.inGround?1:0)|(entity.playerOwned?2:0)),
+        entity.projectileDamage,entity.villager,entity.pluginState,entity.pluginStateVersion,
+        entity.nether,entity.effects.active(),entity.experienceOrb};
+    using S=EntitySimulationState;
+    record.simulation={entity.actionCooldown,entity.stuckSeconds,entity.burningSeconds,entity.burnDamageSeconds,
+        entity.hurtImmunity.remaining,entity.hurtImmunity.lastDamage,entity.nativeTickAccumulator,
+        entity.portalCooldown,entity.portalRetry,entity.attackElapsed,entity.attackTiming,
+        static_cast<uint8_t>((entity.spiderProvoked?S::Provoked:0)|(entity.sleeping?S::Sleeping:0)|
+            (entity.attackPending?S::Attacking:0)|(entity.attackImpactResolved?S::ImpactResolved:0))};
+    return record;
+}
+}
+
 std::vector<EntityRecord> EntityManager::saveEntities() const {
     std::vector<EntityRecord> saved;
     saved.reserve(m_entities.size());
-    for (const auto& entity : m_entities) {
-        saved.push_back({
-            static_cast<uint16_t>(entity.type), entity.position, entity.velocity,
-            entity.health, entity.ageSeconds, entity.item, entity.behaviorSeed,
-            static_cast<uint8_t>((entity.inGround ? 1 : 0) |
-                                 (entity.playerOwned ? 2 : 0)), entity.projectileDamage
-            , entity.villager, entity.pluginState,entity.pluginStateVersion,entity.nether,entity.effects.active(),entity.experienceOrb
-        });
-    }
+    for(const auto& entity:m_entities)saved.push_back(captureEntity(entity));
     return saved;
 }
 
@@ -109,6 +139,22 @@ void EntityManager::loadEntities(
         entity.projectileDamage = source.projectileDamage;
         entity.villager = source.villager;
         entity.experienceOrb=source.experienceOrb;
+        const auto& sim=source.simulation;
+        if(!sim.valid())throw std::runtime_error("Invalid entity simulation state");
+        entity.actionCooldown=sim.actionCooldown;
+        entity.stuckSeconds=sim.stuckSeconds;
+        entity.burningSeconds=sim.burningSeconds;
+        entity.burnDamageSeconds=sim.burnDamageSeconds;
+        entity.hurtImmunity={sim.immunity,sim.lastDamage};
+        entity.nativeTickAccumulator=sim.nativeAccumulator;
+        entity.portalCooldown=sim.portalCooldown;
+        entity.portalRetry=sim.portalRetry;
+        entity.attackElapsed=sim.attackElapsed;
+        entity.attackTiming=sim.attack;
+        entity.spiderProvoked=sim.flags & EntitySimulationState::Provoked;
+        entity.sleeping=sim.flags & EntitySimulationState::Sleeping;
+        entity.attackPending=sim.flags & EntitySimulationState::Attacking;
+        entity.attackImpactResolved=sim.flags & EntitySimulationState::ImpactResolved;
         entity.nether=source.nether;entity.effects.restore(source.effects);
         entity.pluginState=source.pluginState;entity.pluginStateVersion=source.pluginStateVersion;
         m_entities.push_back(entity);
@@ -135,10 +181,7 @@ void EntityManager::syncChunks() {
             m_pendingEntitySaves.count(key) != 0) {
             std::vector<EntityRecord> saved;
             for (const auto& entity : m_entities) if (entityChunk(entity.position)==key) {
-                saved.push_back({static_cast<uint16_t>(entity.type),entity.position,entity.velocity,
-                    entity.health,entity.ageSeconds,entity.item,entity.behaviorSeed,
-                    static_cast<uint8_t>((entity.inGround?1:0)|(entity.playerOwned?2:0)),
-                    entity.projectileDamage, entity.villager, entity.pluginState, entity.pluginStateVersion,entity.nether,entity.effects.active(),entity.experienceOrb});
+                saved.push_back(captureEntity(entity));
             }
             m_saveStore->saveChunkEntities(key.first,key.second,saved);
         }
@@ -198,12 +241,7 @@ void EntityManager::syncChunks() {
                 std::vector<EntityRecord> populated;
                 for (const Entity& entity : m_entities) {
                     if (entityChunk(entity.position) != key) continue;
-                    populated.push_back({static_cast<uint16_t>(entity.type),
-                        entity.position,entity.velocity,entity.health,
-                        entity.ageSeconds,entity.item,entity.behaviorSeed,
-                        static_cast<uint8_t>((entity.inGround?1:0) |
-                                             (entity.playerOwned?2:0)),
-                        entity.projectileDamage,entity.villager,entity.pluginState,entity.pluginStateVersion,entity.nether,entity.effects.active(),entity.experienceOrb});
+                    populated.push_back(captureEntity(entity));
                 }
                 // Persist the merged entities first. If a crash interrupts this
                 // sequence, the absent revision marker safely retries and merges
@@ -232,7 +270,9 @@ void EntityManager::beginChunkEntityAutosave() {
 bool EntityManager::flushChunkEntities(size_t maxFiles, bool includeAllLoaded) {
     if (!m_saveStore) return true;
     if (includeAllLoaded) {
-        m_pendingEntitySaves.insert(m_loadedChunks.begin(), m_loadedChunks.end());
+        // Movement records both old and new owners. An emptied dirty chunk
+        // still requires a tombstone, but untouched empty chunks need no file.
+        m_pendingEntitySaves.insert(m_dirtyEntityChunks.begin(),m_dirtyEntityChunks.end());
         // Manual entities can be created before the next streaming sync (for
         // example, immediately after a dimension load). Include their owning
         // chunks so a dimension switch cannot strand them in memory.
@@ -245,10 +285,10 @@ bool EntityManager::flushChunkEntities(size_t maxFiles, bool includeAllLoaded) {
         const auto key = *m_pendingEntitySaves.begin();
         std::vector<EntityRecord> saved;
         for(const auto& entity:m_entities) if(entityChunk(entity.position)==key)
-            saved.push_back({static_cast<uint16_t>(entity.type),entity.position,entity.velocity,
-                entity.health,entity.ageSeconds,entity.item,entity.behaviorSeed,
-                static_cast<uint8_t>((entity.inGround?1:0)|(entity.playerOwned?2:0)),
-                entity.projectileDamage, entity.villager, entity.pluginState, entity.pluginStateVersion,entity.nether,entity.effects.active(),entity.experienceOrb});
+            saved.push_back(captureEntity(entity));
+        SimulationCheckpoint::Encoding::onFailure([this,key] {
+            m_pendingEntitySaves.insert(key);
+        });
         m_saveStore->saveChunkEntities(key.first,key.second,saved);
         m_pendingEntitySaves.erase(key);
         ++savedFiles;
@@ -1503,6 +1543,8 @@ void EntityManager::explode(const glm::dvec3& center,
     const int radius = destroysBlocks ? static_cast<int>(std::ceil(power)) : -1;
     const ItemStack diamondPick{ItemId::DIAMOND_PICKAXE, 1, 0};
     const glm::ivec3 blockCenter(glm::floor(center));
+    auto destruction=m_world.beginBlockEditBatch(BlockEditMode::Explosion);
+    std::set<Redstone::Position> paired;
     for (int dy = -radius; dy <= radius; ++dy) {
         for (int dz = -radius; dz <= radius; ++dz) {
             for (int dx = -radius; dx <= radius; ++dx) {
@@ -1510,7 +1552,9 @@ void EntityManager::explode(const glm::dvec3& center,
                 if (!Config::isValidWorldY(p.y)) continue;
                 const float distance = glm::length(glm::vec3(dx, dy, dz));
                 if (distance > power) continue;
-                const BlockId block = m_world.getBlock(p.x, p.y, p.z);
+                const auto loaded=m_world.getLoadedBlock(p.x,p.y,p.z);
+                if (!loaded || m_world.pistonReserved(p)) continue;
+                const BlockId block=*loaded;
                 if (block == BlockId::AIR || block == BlockId::BEDROCK ||
                     block == BlockId::OBSIDIAN || isFluid(block)) continue;
                 uint32_t random = hash32(eventSeed ^
@@ -1519,12 +1563,35 @@ void EntityManager::explode(const glm::dvec3& center,
                     static_cast<uint32_t>(p.z) * 438289u);
                 const float resistance = std::max(0.0f, getBlockSurvivalProps(block).hardness);
                 const float strength = power * (0.75f + (random & 255u) / 512.0f);
-                if (distance + resistance * .18f > strength) continue;
+                if (distance + resistance * .18f > strength || paired.contains(Redstone::position(p))) continue;
+                // One blast roll and one loot evaluation per affected structure.
+                // The transaction adds its partner, even outside the blast sphere.
+                BlockId lootBlock=block;
+                DoorState door;
+                BedPart part;
+                BedDirection direction;
+                const bool bed=decodeBed(block,part,direction);
+                const bool flower=block==BlockId::SUNFLOWER_TOP || block==BlockId::SUNFLOWER_BOTTOM;
+                if(bed || flower || decodeDoor(block,door)) {
+                    const bool upper=flower?block==BlockId::SUNFLOWER_TOP:door.upper;
+                    const auto other=p+(bed?bedPartnerOffset(block):glm::ivec3(0,upper?-1:1,0));
+                    const auto cell=m_world.getLoadedBlock(other.x,other.y,other.z);
+                    if(!cell || m_world.pistonReserved(other))continue;
+                    DoorState second;
+                    const bool matching=bed?
+                        *cell==bedBlock(part==BedPart::Head?BedPart::Foot:BedPart::Head,direction):
+                        flower?*cell==(upper?BlockId::SUNFLOWER_BOTTOM:BlockId::SUNFLOWER_TOP):
+                        decodeDoor(*cell,second) && sameDoorFamily(door,second) && door.upper!=second.upper;
+                    if(matching) {
+                        paired.insert(Redstone::position(other));
+                        if(flower)lootBlock=BlockId::SUNFLOWER_BOTTOM;
+                    }
+                }
                 if (block == BlockId::TNT) {
                     chain.push_back(p);
                 } else if (m_world.gameRules().boolean(GameRuleId::BlockDrops) && spawnedDrops < 32 &&
                            explosionDropSurvives(random, power, decay)) {
-                    for (const ItemStack& drop : getBlockDrops(block, diamondPick, random)) {
+                    for (const ItemStack& drop : getBlockDrops(lootBlock, diamondPick, random)) {
                         if (spawnedDrops >= 32) break;
                         const glm::vec3 velocity(
                             (static_cast<int>((random >> 8) & 15) - 7) * .05f,
@@ -1536,10 +1603,11 @@ void EntityManager::explode(const glm::dvec3& center,
                 }
                 if(block==BlockId::FURNACE && m_world.gameRules().boolean(GameRuleId::BlockDrops))
                     if(auto* furnace=m_world.getBlockEntity(p)) {settleFurnaceExperience(glm::dvec3(p)+glm::dvec3(.5),furnace->furnaceExperience);furnace->furnaceExperience.clear();}
-                m_world.setBlock(p.x, p.y, p.z, BlockId::AIR);
+                destruction.setBlock(p,BlockId::AIR);
             }
         }
     }
+    if (!destruction.commit()) throw std::logic_error("Explosion targets changed before commit");
     for (const glm::ivec3& p : chain) {
         // The TNT block was already cleared in the destruction loop above;
         // prime it now so a chain reaction actually propagates instead of

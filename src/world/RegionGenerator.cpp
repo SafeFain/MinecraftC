@@ -547,6 +547,7 @@ void RegionGenerator::placeStructures(
     const auto needsEntity = [](BlockId id) {
         return id == BlockId::CHEST || id == BlockId::FURNACE;
     };
+    std::vector<std::vector<BlockEdit>> writes(chunks.size());
     StructureLootProfile activeLoot = StructureLootProfile::None;
     uint64_t activeLootSeed = 0;
     const auto write = [&](int worldX, int worldY, int worldZ, BlockId id) {
@@ -564,7 +565,7 @@ void RegionGenerator::placeStructures(
             const int inZ = worldZ - target->worldZ();
             if (inX >= 0 && inX < Config::CHUNK_SIZE_X &&
                 inZ >= 0 && inZ < Config::CHUNK_SIZE_Z)
-                target->setBlock(inX, worldY, inZ, id);
+                writes[size_t(chunkCZ)*regionSize+chunkCX].push_back({{inX,worldY,inZ},id});
             // Work blocks need a runtime block entity.  Route them through
             // the pending channel as an entity registration request even
             // though the block itself was already written above.
@@ -591,6 +592,8 @@ void RegionGenerator::placeStructures(
                 return m_heightPipeline.sampleColumn(worldX,worldZ).height;
             });
     }
+    for(size_t i=0;i<writes.size();++i)
+        if(!writes[i].empty())chunks[i]->installBlockBatch(BlockEditMode::Generation,writes[i]);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

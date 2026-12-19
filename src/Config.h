@@ -5,6 +5,13 @@
 #include <glm/glm.hpp>
 
 namespace Config {
+    constexpr int64_t GAME_TICK_NS = 50000000;
+    constexpr unsigned MAX_TICK_STARTS = 4;
+    constexpr int SIMULATION_SLICE_MS = 4;
+    constexpr unsigned RANDOM_TICK_SPEED_LIMIT = 4096;
+    constexpr size_t SIMULATION_TRACE_LIMIT = 8192;
+    constexpr size_t FIRE_CHECKS_PER_SECOND = 256;
+    constexpr size_t BULK_EDIT_SLICE = 8192;
     // Bound door-power/mesh work when many pulses finish together.
     constexpr size_t BUTTON_TRANSITIONS_PER_TICK = 256;
 constexpr size_t REDSTONE_EVENTS_PER_TICK = 4096;
@@ -19,6 +26,7 @@ constexpr size_t REDSTONE_PROPAGATION_PER_TICK = 8192;
     constexpr float FISHING_CAST_SPEED = 12.0f;
     constexpr float FISHING_GRAVITY = 9.8f;
     constexpr uint32_t RANDOM_TICK_DRAWS_PER_TICK = 16384;
+    constexpr int SIMULATION_DISTANCE = 8;
     constexpr double RANDOM_TICK_RADIUS = 128.0;
     constexpr float FISHING_MAX_DISTANCE = 32.0f;
     constexpr float FISHING_BITE_SECONDS = 1.0f;

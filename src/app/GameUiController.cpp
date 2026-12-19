@@ -100,7 +100,7 @@ void GameUiController::render(
             containerScreen.render(
                 renderer, uiWidth, uiHeight, static_cast<int>(mouseScreenX),
                 static_cast<int>(mouseScreenY));
-        } else if (playerInventoryViewOpen(session.playerState())) {
+        } else if (playerInventoryViewOpen(session.presentedPlayer())) {
             survivalInventory.render(renderer, uiWidth, uiHeight,
                 static_cast<int>(mouseScreenX), static_cast<int>(mouseScreenY));
         } else {
@@ -121,12 +121,54 @@ void GameUiController::render(
     // Phase 2: Hotbar HUD (Playing, no inventory, no menu)
     if (state == GameState::Playing && !inventoryOpen && !activeMenu) {
         renderer.beginUIFrame(uiWidth, uiHeight);
-        if (!session.playerState().isSpectator()) {
+        if (session.showSimulationStats && !session.joiningLan() &&
+            !session.metadata().gameRules.boolean(GameRuleId::ReducedDebugInfo)) {
+            const auto stats=session.simulationStats();
+            const auto& world=session.worldState();
+            const auto& counts=world.updateStats();
+            const auto decimal=[](double v) {
+                const auto s=std::to_string(v);
+                return s.substr(0,s.find('.')+3);
+            };
+            const auto& natural=world.naturalStats();
+            const auto& trace=world.simulationTrace();
+            const std::array<std::string,7> lines{
+                std::string(session.simulationPaused()?"[II] ":"")+
+                    (trace.position?"[XYZ] ":trace.region?"[XZ] ":trace.enabled?"[*] ":"")+"TPS "+decimal(stats.tps)+"   MSPT "+decimal(stats.mspt)+
+                    "   P95 "+decimal(stats.p95)+"   P99 "+decimal(stats.p99),
+                localization.format("simulation.work",{std::to_string(stats.debt),
+                    std::to_string(stats.continuations),std::to_string(world.queuedUpdates())}),
+                localization.format("simulation.events",{std::to_string(counts.executed),
+                    std::to_string(counts.duplicates),std::to_string(counts.canceled)}),
+                localization.format("simulation.samples",{std::to_string(world.randomDraws()),
+                    std::to_string(world.circuitGraphVisits())}),
+                localization.format("simulation.canopy",{std::to_string(natural.leafNodes),
+                    std::to_string(natural.leafHits),std::to_string(world.boundaryWaitCount())}),
+                localization.format("simulation.topology",{std::to_string(world.topologyBuilds()),
+                    std::to_string(world.topologyHits()),std::to_string(counts.deferred)}),
+                localization.format("simulation.batch",{std::to_string(natural.batchChanges),
+                    std::to_string(natural.batchWrites),std::to_string(natural.batchSkipped)})};
+            const float w=std::min(480.f,float(uiWidth)-16);
+            renderer.drawRect(8,float(uiHeight)-170.f,w,162,glm::vec4(.025f,.045f,.065f,.88f));
+            for(size_t i=0;i<lines.size();++i) {
+                const auto scale=UiTheme::fittedScale(renderer,lines[i],1.f,w-16);
+                UiTheme::textWithShadow(renderer,lines[i],16,float(uiHeight)-30.f-22.f*float(i),
+                    scale,i?glm::vec4(1):glm::vec4(.48f,1,.77f,1));
+            }
+            const auto pos=session.presentedPlayer().getPosition();
+            for(int z=-4;z<=4;++z)for(int x=-4;x<=4;++x) {
+                const auto pressure=world.timerPressure(World::worldToChunkX(pos.x)+x,World::worldToChunkZ(pos.z)+z);
+                const float t=std::min(1.f,std::log2(1.f+float(pressure))/8);
+                renderer.drawRect(8.f+(x+4)*9,float(uiHeight)-180.f-(z+4)*9,8,8,
+                    glm::vec4(.1f+.9f*t,.23f+.42f*t,.36f*(1-t),.85f));
+            }
+        }
+        if (!session.presentedPlayer().isSpectator()) {
             hotbar.render(renderer, uiWidth, uiHeight);
-            if (session.playerState().isSurvival()) renderSurvivalHud(session.playerState(), uiWidth);
+            if (session.presentedPlayer().isSurvival()) renderSurvivalHud(session.presentedPlayer(), uiWidth);
             if (showCrosshair)
-                renderCrosshairAndMiningProgress(session.playerState(), uiWidth, uiHeight);
-            renderAttackIndicator(session.playerState(), settings.attackIndicator,
+                renderCrosshairAndMiningProgress(session.presentedPlayer(), uiWidth, uiHeight);
+            renderAttackIndicator(session.presentedPlayer(), settings.attackIndicator,
                                   uiWidth, uiHeight);
             if (session.fishingState().phase == FishingPhase::Bite) {
                 const std::string hint = localization.text("message.fishing_bite");
@@ -135,7 +177,7 @@ void GameUiController::render(
                 UiTheme::textWithShadow(renderer,hint,(uiWidth-size.x)*.5f,
                     uiHeight*.5f+28,scale,glm::vec4(1,.9f,.5f,1));
             }
-            if (itemNameSeconds > 0.0f) renderSelectedItemName(session.playerState(), uiWidth);
+            if (itemNameSeconds > 0.0f) renderSelectedItemName(session.presentedPlayer(), uiWidth);
         }
         if ((settings.controlMode == ControlMode::Touch || (settings.controlMode == ControlMode::Auto && inputs.touchHudVisible)))
             inputs.touchControls.render(renderer);

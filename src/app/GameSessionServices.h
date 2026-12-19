@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Config.h"
 #include "app/DimensionSimulation.h"
 #include "app/LanPlayerRuntime.h"
 #include "game/FishingSystem.h"
@@ -18,4 +19,6 @@ struct GameSessionServices {
     std::function<std::unique_ptr<DimensionSimulation>(DimensionId)> dimension;
     std::function<std::unique_ptr<LanPlayerRuntime>(World&,EntityManager&,Lan::PlayerProfile)> guest;
     FishingSystem::Random fishingRandom;
+    int simulationDistance=Config::SIMULATION_DISTANCE;
+    std::function<void()> flushPluginOperations;
 };

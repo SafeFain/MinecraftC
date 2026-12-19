@@ -86,7 +86,9 @@ struct BlockBehaviorRegistry {
     static void onRemoved(World&,glm::ivec3,BlockId);
     static void onNeighborChanged(World&,const NeighborChange&);
     static void onScheduledTick(World&,const Redstone::Event&);
-    static void onRandomTick(World&,glm::ivec3,BlockId,uint32_t,size_t&);
+    enum class Random { None, Leaf, Lava, LitOre, Wart, Farmland, Wheat, Sapling };
+    static Random randomBehavior(BlockId id);
+    static void onRandomTick(World&,glm::ivec3,BlockId,uint64_t,size_t&,bool raining=false);
     static bool trunk(BlockId id) {
         return id==BlockId::WOOD || id==BlockId::BIRCH_WOOD || id==BlockId::JUNGLE_WOOD ||
                id==BlockId::ACACIA_WOOD || id==BlockId::SPRUCE_WOOD || id==BlockId::SKYROOT_WOOD;

@@ -2,7 +2,7 @@
 
 Current gameplay reference. Version numbers in section titles identify when content
 was introduced; they do not expand the set of loadable saves. Current requirements
-are save **v26**, global generation **v23**, native Nether **v1**, optional Heaven **v9**. See
+are save **v27**, global generation **v23**, native Nether **v1**, optional Heaven **v9**. See
 [save compatibility](saves-and-commands.md), [controls](controls.md) and [documentation index](README.md).
 
 - Infinite chunk loading around the player with a runtime-selectable render distance.
@@ -267,7 +267,7 @@ below uses provider generation v9. Save compatibility is documented centrally in
 - Existing Heaven loot gains shards, berries and bricks while the origin shrine
   retains its guaranteed Starstep Scepter. No new mobs, tool tiers or growth timers.
 - Day/night duration is world-wide (default 1200 seconds), changed with
-  `/gamerule DayNightDuration <seconds>` when cheats are enabled. Current save v26
+  `/gamerule DayNightDuration <seconds>` when cheats are enabled. Current save v27
   uses 16-bit block IDs; packed light remains derived byte-sized runtime data.
 
 ## Overworld structures (generation v18)
@@ -370,14 +370,17 @@ stay consumed across unload and reload. Commands also accept `minecraftc:` names
   audio initialization failure does not affect fishing.
 - Pausing freezes fishing. Opening inventory follows normal world ticking.
   Switching slots, dropping/losing the rod, sleeping, death, Spectator mode,
-  dimension changes, world exit, unloaded water and excess distance cancel it.
-  Rods and fish persist in save v22; bobbers and timers are transient. Successful catches also award 1–6 experience points. No enchantments, bait or entity hooking.
+  dimension changes, unloaded water and excess distance cancel it.
+  A v27 save captures the local host's bobber, timers, rod binding and random
+  stream before clearing the session. Reopening the world checks the equipped
+  rod before continuing the cast. LAN guest casts remain session-owned.
+  Successful catches also award 1–6 experience points.
 
 ### GameRule commands
 
 Complete Java 1.21.11 GameRule registry (59 rules plus DayNightDuration), typed
 query/set, old/new names, Tab completion and `/help gamerule [<rule>]`. Rules
-are world-wide and persisted in save v22 (introduced in v15); opening worlds requires storage v26 and generation v23. Missing/partial mechanics are explicit in feedback.
+are world-wide and persisted in save v22 (introduced in v15); opening worlds requires storage v27 and generation v23. Missing/partial mechanics are explicit in feedback.
 See [game-rules.md](game-rules.md) for the full table and limits.
 
 ### Plugin loader
@@ -432,7 +435,7 @@ floor and ceiling placement and do not block movement. Stone pulses last
 
 Buttons feed the directional redstone network, including conductive support
 blocks, wires, logic components and pistons. Multiple inputs combine without
-premature releases. Save v26 retains remaining button ticks (introduced in v18)
+premature releases. Save v27 retains remaining button ticks (introduced in v18)
 and circuit delays; unloaded chunks pause and resume simulation.
 Simultaneous pulse releases have a 256-transition tick budget; excess due
 releases remain queued for following ticks.

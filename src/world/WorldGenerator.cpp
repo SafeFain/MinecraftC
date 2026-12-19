@@ -378,6 +378,7 @@ void WorldGenerator::generate(Chunk& chunk,
     // ── Phase 4b: Structures ──────────────────────────────────────────────
     const std::vector<StructurePlacement> structures =
         m_structureGenerator.generateStructures(wxBase, wzBase);
+    std::vector<BlockEdit> structureWrites;
     for (const StructurePlacement& placement : structures) {
         StructureGenerator::build(placement, [&](int worldX, int worldY,
                                                  int worldZ, BlockId id) {
@@ -386,7 +387,7 @@ void WorldGenerator::generate(Chunk& chunk,
                 worldX >= wxBase && worldX < wxBase + Config::CHUNK_SIZE_X &&
                 worldZ >= wzBase && worldZ < wzBase + Config::CHUNK_SIZE_Z;
             if (inChunk) {
-                chunk.setBlock(worldX - wxBase, worldY, worldZ - wzBase, id);
+                structureWrites.push_back({{worldX-wxBase,worldY,worldZ-wzBase},id});
                 // Chest/furnace blocks also need a runtime block entity.
                 // Reuse the structure setter as the entity-registration
                 // channel; the streamer keys it off the block id.
@@ -410,6 +411,7 @@ void WorldGenerator::generate(Chunk& chunk,
             return m_heightPipeline.sampleColumn(worldX,worldZ).height;
         });
     }
+    chunk.installBlockBatch(BlockEditMode::Generation,structureWrites);
 
     // ── Phase 5: Recompute column max Y ─────────────────────────────────
     for (int x = 0; x < Config::CHUNK_SIZE_X; ++x) {

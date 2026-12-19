@@ -23,6 +23,7 @@ struct SavedBlockTick {
     uint32_t index=0, remaining=0;
     BlockId block=BlockId::AIR;
     bool support=false;
+    uint64_t sequence=0, generation=0;
 };
 
 // One asynchronous read unit for a resident chunk. The generated terrain is

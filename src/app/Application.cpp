@@ -85,7 +85,11 @@ public:
           m_plugins(m_paths,m_modelAssets),m_safeMode(safeMode),
           m_window(Config::WINDOW_WIDTH, Config::WINDOW_HEIGHT, "MinecraftC"),
           m_renderer(std::make_unique<VulkanRenderer>()),
-          m_session(m_paths.savesDirectory()),
+          m_session(m_paths.savesDirectory(), [this] {
+              GameSessionServices sessionServices;
+              sessionServices.flushPluginOperations=[this] { m_plugins.flushOperations(); };
+              return sessionServices;
+          }()),
           m_ui(m_session.inventory(), m_clipboard),
           m_flow(m_session, m_ui, m_scene, m_audio, m_window, m_runtimeClock,
                  m_clientSettings, m_clipboard),
@@ -376,6 +380,9 @@ private:
                     outcome.shieldBroken ? 220 : 120,
                     m_clientSettings.gamepadRumble);
             });
+        m_sessionFeedback.gameplayAction = [this](bool use,ButtonAction action) {
+            m_router.dispatchGameplayAction(use,action);
+        };
         m_sessionFeedback.setRainVolume =
             [this](float volume) { m_audio.setRainVolume(volume); };
         m_sessionFeedback.playBlockInteraction=[this](bool metal,bool opening,bool button) {
@@ -622,23 +629,24 @@ private:
         RuntimeClock::Tick started = 0;
         RuntimeClock::Tick now = 0;
         float dt = 0.0f;
+        RuntimeClock::Tick elapsed = 0;
     };
 
     FrameContext beginFramePhases() {
         const RuntimeClock::Tick frameStarted = m_runtimeClock.now();
         m_frameTimer.beginFrame();
         const RuntimeClock::Tick now = m_runtimeClock.now();
-        float dt = static_cast<float>(RuntimeClock::seconds(
-            RuntimeClock::elapsed(m_lastFrameTick, now)));
+        const auto elapsed = RuntimeClock::elapsed(m_lastFrameTick, now);
+        float dt = static_cast<float>(RuntimeClock::seconds(elapsed));
         m_lastFrameTick = now;
         dt = std::min(dt, 0.1f);
         m_ui.tick(dt);
         m_router.beginFrame(now, m_ui.commandOpen || (m_ui.containerOpen && m_ui.containerScreen.wantsTextInput()) ||
             (m_ui.activeMenu && m_ui.activeMenu->wantsTextInput()));
-        return {frameStarted, now, dt};
+        return {frameStarted, now, dt, elapsed};
     }
 
-    void updateFrameState(float dt, RuntimeClock::Tick now) {
+    void updateFrameState(float dt, RuntimeClock::Tick now, RuntimeClock::Tick elapsed) {
         // ── Update ────────────────────────────────────────────────
         const auto oldEpoch = m_session.lanStreamEpoch();
         const bool wasReady = m_session.lanWorldReady();
@@ -658,7 +666,7 @@ private:
             m_ui.survivalInventory.setCreativeAccess(m_session.playerState().gameMode() == GameMode::Creative);
             if (!wasReady || oldEpoch != m_session.lanStreamEpoch()) m_flow.onWorldChanged();
         }
-        m_session.updateDaylight(dt, m_flow.state() == GameState::Playing || m_session.hostingLan());
+        if (m_window.isMinimized() && !m_session.hostingLan()) elapsed = 0;
         if (m_flow.state() != GameState::Playing || m_ui.inventoryOpen ||
             m_ui.commandOpen || m_session.isPlayerDead())
             m_session.cancelBowCharge();
@@ -669,15 +677,15 @@ private:
                     m_session.playerState().getForward()))
                 m_flow.closeInventory();
             m_session.updatePlaying(
-                dt, m_renderer.get(), m_sessionFeedback, !m_window.isMinimized());
+                dt, m_renderer.get(), m_sessionFeedback, !m_window.isMinimized(), elapsed);
             if (m_session.handleVoidFall(now, m_sessionFeedback)) return;
             m_scene.updateCamera(
-                m_session.worldState(), m_session.playerState(), dt, m_session.isPlayerDead(),
+                m_session.worldState(), m_session.presentedPlayer(), dt, m_session.isPlayerDead(),
                 m_session.isSleeping(), m_session.sleepingBed(),
-                m_session.sleepFacing(), m_session.sleepAnimationProgress());
+                m_session.sleepFacing(), m_session.sleepAnimationProgress(),m_session.cameraOffset(),m_session.cameraAngles());
         } else {
             if (m_session.hostingLan() || (m_session.joiningLan() && m_flow.state() == GameState::Paused))
-                m_session.updatePlaying(dt, m_renderer.get(), m_sessionFeedback, false);
+                m_session.updatePlaying(dt, m_renderer.get(), m_sessionFeedback, false, elapsed);
             if (m_flow.state() == GameState::LoadingWorld) {
                 const auto before = m_session.activeDimension();
                 const bool ready = m_session.advanceLoading(m_renderer.get(), now);
@@ -715,18 +723,18 @@ private:
         const FrameContext frame = beginFramePhases();
         if (m_window.isMinimized()) {
             m_session.setLocalControl(false);
-            if (Plugins::runtimeFault().empty()) updateFrameState(frame.dt, frame.now);
+            if (Plugins::runtimeFault().empty()) updateFrameState(frame.dt, frame.now, frame.elapsed);
             RuntimeClock::sleepMilliseconds(100);
             m_window.finishEventFrame();
             return !m_window.shouldClose() && m_running;
         }
         m_plugins.pollFaults();
         if (m_startup == Startup::Playing) m_router.handleFrameInput(frame.dt);
-        if(Plugins::runtimeFault().empty())updateFrameState(frame.dt, frame.now);
+        if(Plugins::runtimeFault().empty())updateFrameState(frame.dt, frame.now, frame.elapsed);
         if(!Plugins::runtimeFault().empty()) {
             if(m_flow.state()!=GameState::MainMenu)m_flow.abortPluginSession(Plugins::runtimeFault());
             m_plugins.discardOperations();
-        } else m_plugins.flushOperations();
+        } else if (!m_session.tickInProgress()) m_plugins.flushOperations();
         renderFrameScene(frame.dt, frame.now);
         renderFrameUi();
         if(!Plugins::runtimeFault().empty()&&m_flow.state()!=GameState::MainMenu)m_flow.abortPluginSession(Plugins::runtimeFault());

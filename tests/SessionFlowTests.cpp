@@ -176,7 +176,7 @@ int main(int argc, char** argv) try {
     if (argc > 2 && std::string(argv[1]) == "--lan-simulation-tests")
         return MultiplayerSimulationIntegration::run(argv[2]);
     if(argc>2&&std::string(argv[1])=="--plugin-tests")return PluginSessionIntegration::run(argv[2]);
-    if (argc > 2 && std::string(argv[1]) == "--gamerule-tests") return GameRuleIntegration::run(argv[2]);
+    if (argc > 2 && std::string(argv[1]) == "--gamerule-tests") return GameRuleIntegration::run(argv[2],argc>3?argv[3]:"");
     if (argc > 2 && std::string(argv[1]) == "--projectile-tests")
         return ProjectileIntegration::run(argv[2]);
     if (argc > 2 && std::string(argv[1]) == "--ai-demo")
@@ -188,6 +188,7 @@ int main(int argc, char** argv) try {
     if (argc > 2 && std::string(argv[1]) == "--ai-benchmark")
         return EntityAiScenarios::benchmark(argv[2]);
     if(argc!=1){std::cerr<<"Unknown session test arguments\n";return 2;}
+    const EntityPopulationState continuation{47,12345678,31,23,3.95f,.95f,.7f,.65f,.05f};
     const auto root = std::filesystem::temp_directory_path() /
                       "minecraftc-session-flow-test";
     std::filesystem::remove_all(root);
@@ -409,13 +410,86 @@ int main(int argc, char** argv) try {
                     shortTeleport.error->kind == CommandErrorKind::Expected,
                 "short teleport reports an expected-argument error");
 
-        // Safe spawn on untouched terrain falls back to a platform.
+        // Missing terrain must not be confused with a loaded empty column.
         SessionScenario::setPlayerPosition(session, {100000.0, 64.0, 100000.0});
+        auto& spawnWorld=SessionScenario::world(session);
         SessionScenario::safeSpawn(session);
+        require(spawnWorld.chunkState(6250,6250)==World::QueryState::Unloaded &&
+                session.playerState().getPosition().y==64.0,
+                "spawn recovery wrote into an unloaded chunk");
+        auto* emptyColumn=spawnWorld.getChunk(6250,6250);
+        emptyColumn->generated=true;
+        emptyColumn->lifecycle=Chunk::LifecycleState::Renderable;
+        SessionScenario::safeSpawn(session);
+        for(int depth=0;depth<=4;++depth)
+            require(spawnWorld.getBlock(100000,Config::SEA_LEVEL-depth,100000)==
+                        (depth?BlockId::STONE:BlockId::GRASS),
+                    "spawn recovery published an incomplete platform");
         require(session.playerState().getPosition().y ==
                     Config::SEA_LEVEL + 1.01f,
                 "safe spawn creates a platform without ground");
 
+        {
+            ScenarioSession host(root/"autosave-saves");
+            SessionScenario::ensureWorld(host,2167,GameMode::Creative);
+            auto& runtime=SessionScenario::runtime(host,host.activeDimension());
+            // Streaming may legitimately save tick zero while activation is pending.
+            // Commit a warm-up tick before injecting the time debt.
+            const auto initial=runtime.ticks;
+            host.updatePlaying(.05f,nullptr,{},true,RuntimeClock::fromSeconds(.05));
+            for(int i=0;i<2000 && runtime.ticks==initial;++i)
+                host.updatePlaying(0,nullptr,{},true,0);
+            require(runtime.ticks==initial+1,"autosave fixture did not finish activation");
+            // Request a checkpoint progressively deeper into the same phase chain.
+            // Every synchronous drain must finish precisely the tick that started.
+            GameSession::Feedback sliced;
+            sliced.simulationSlice=std::chrono::nanoseconds::zero();
+            SaveStore checkpoints(host.pluginWorldDirectory());
+            bool reachedCommit=false;
+            for(int depth=1;depth<=48;++depth) {
+                const auto before=runtime.ticks;
+                const auto selected=host.playerState().selectedSlot();
+                host.queueSlot((selected+1)%9);
+                host.updatePlaying(.05f,nullptr,sliced,true,50000000);
+                for(int step=1;step<depth && host.tickInProgress();++step)
+                    host.updatePlaying(0,nullptr,sliced,true,0);
+                if(!host.tickInProgress()) {
+                    require(runtime.ticks==before+1 && depth>18,"missing staged continuation");
+                    reachedCommit=true;
+                    break;
+                }
+                require(runtime.ticks==before && host.presentedPlayer().selectedSlot()==selected &&
+                        host.playerState().selectedSlot()==(selected+1)%9,
+                        "partial tick leaked inventory or replayed input");
+                bool error=false;
+                if(depth%2)host.saveNow([&]{error=true;});
+                else {
+                    host.requestAutosave([&]{error=true;});
+                    for(int i=0;i<2048 && checkpoints.loadMetadata().worldTicks==before;++i)
+                        host.advanceAutosave([&]{error=true;});
+                }
+                require(!error && !host.tickInProgress() && runtime.ticks==before+1 &&
+                        checkpoints.loadMetadata().worldTicks==before+1 &&
+                        host.presentedPlayer().selectedSlot()==(selected+1)%9,
+                        "checkpoint skipped or duplicated a partially completed tick");
+            }
+            require(reachedCommit,"zero execution slice stalled simulation");
+            const auto start=runtime.ticks;
+            int commits=0;
+            GameSession::Feedback feedback;
+            feedback.tickCommitted=[&] { ++commits; };
+            // The visual frame is clamped, but active time crossed the save interval.
+            host.updatePlaying(.1f,nullptr,feedback,true,RuntimeClock::fromSeconds(31));
+            for(int i=0;i<2000 && !commits;++i)
+                host.updatePlaying(0,nullptr,feedback,true,0);
+            require(commits==1,"overdue save missed the first catch-up commit");
+            SaveStore snapshot(host.pluginWorldDirectory());
+            bool failed=false;
+            for(int i=0;i<2048 && snapshot.loadMetadata().worldTicks<start+1;++i)
+                SessionScenario::processAutosave(host,[&] { failed=true; });
+            require(!failed && snapshot.loadMetadata().worldTicks==start+1 && runtime.ticks==start+1,
+                    "autosave did not persist exactly the first completed tick");
+        }
         // Autosave begin/process round trips without error.
         bool autosaveError = false;
         SessionScenario::beginAutosave(session,
@@ -429,6 +503,7 @@ int main(int argc, char** argv) try {
         // Explicit save persists session metadata.
         bool saveError = false;
         SessionScenario::markTerrainReady(session);
+        SessionScenario::runtime(session,session.activeDimension()).entities.restorePopulationState(continuation);
         session.saveNow([&saveError] { saveError = true; });
         require(!saveError, "save completes without error");
         require(session.metadata().playerPosition ==
@@ -483,6 +558,8 @@ int main(int argc, char** argv) try {
         require(mode == GameMode::Survival,
                 "existing world restores its saved mode");
         require(reopened.playerState().experience().level()==31&&reopened.playerState().experience().points()==30,"session save/reopen restores host experience");
+        require(SessionScenario::runtime(reopened,reopened.activeDimension()).entities.populationState()==continuation,
+                "session reload reset dimension spawn and experience clocks");
         require(reopened.metadata().dayNightDurationSeconds == 180,
                 "world duration survives save and reopen");
         require(!SessionScenario::newWorldLoading(reopened),

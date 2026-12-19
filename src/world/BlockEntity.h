@@ -33,6 +33,8 @@ struct BlockEntity {
     std::array<uint8_t,3> offerFailure{};
     std::array<uint8_t, 3> offerRequired{}, offerClue{}, offerClueLevel{};
     std::optional<std::string> rename;
+    // Only buttons and resource restorations own an ordinary timer.
+    uint64_t timerSequence=0, timerGeneration=0;
     uint16_t buttonRemaining = 0;
     std::vector<uint8_t> circuitState;
     std::string lootKey, lootRevision, structureKey, structureRevision;

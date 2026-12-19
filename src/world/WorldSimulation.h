@@ -18,6 +18,7 @@ class WorldPersistence;
 // access goes through
 // the owning World; override iteration uses the persistence component.
 class WorldSimulation {
+    friend struct BlockBehaviorRegistry;
 public:
     WorldSimulation(World& world, WorldPersistence& persistence,
                     ChunkStore& chunks)
@@ -27,6 +28,8 @@ public:
                       bool raining = false);
     void tickSurvival(const std::vector<glm::dvec3>& playerPositions, uint64_t tick,
                       bool raining = false);
+    bool stepRandomTicks(const std::vector<glm::dvec3>& players,uint64_t tick,bool raining,size_t budget);
+    uint64_t randomDraws() const { return m_draws; }
     void tickWeather(const WeatherSystem& weather, bool daytime, uint64_t tick);
 
     // Drain the TNT ignition list accumulated since the last call.
@@ -36,7 +39,7 @@ public:
     void clear() {
         m_playerPositions.clear();
         m_fireAges.clear();
-        m_cropScanCursor=0;
+        m_sections.clear(); m_section=0; m_draw=0; m_draws=0;
         m_tntIgnitions.clear();
     }
 
@@ -53,7 +56,10 @@ private:
     bool growSapling(const glm::ivec3& p, BlockId sapling);
     bool hasWaterForFarmland(const glm::ivec3& position, bool raining) const;
 
-    size_t m_cropScanCursor=0;
+    std::vector<glm::ivec3> m_sections;
+    size_t m_section=0;
+    uint32_t m_draw=0, m_speed=0;
+    uint64_t m_draws=0;
     std::vector<glm::dvec3> m_playerPositions;
     World& m_world;
     WorldPersistence& m_persistence;

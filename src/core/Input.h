@@ -50,6 +50,14 @@ float normalizeGamepadAxis(float value, float deadzone);
 class InputState {
 public:
     void beginFrame();
+    void accumulate(const InputState& next) {
+        for(size_t i=0;i<INPUT_ACTION_COUNT;++i) {
+            m_pressed[i] = m_pressed[i] || next.m_pressed[i];
+            m_released[i] = m_released[i] || next.m_released[i];
+        }
+        m_held = next.m_held;
+        m_values = next.m_values;
+    }
     void keyEvent(int key, ButtonAction action);
     void mouseEvent(int button, ButtonAction action);
     void scrollEvent(double yOffset);

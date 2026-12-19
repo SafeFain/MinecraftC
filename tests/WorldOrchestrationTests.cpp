@@ -95,6 +95,10 @@ void generateTarget(World& world, ThreadPool& pool) {
         const auto progress = world.generationProgress();
         if (progress.total > 0 && progress.completed == progress.total &&
             pool.idle()) {
+            world.processCompletedGenerations(true,0.0);
+            for(const auto* chunk:world.getSimulationChunks())
+                require(world.chunkState(chunk->cx,chunk->cz)==World::QueryState::Known,
+                        "worker completed without main-thread simulation handoff");
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));

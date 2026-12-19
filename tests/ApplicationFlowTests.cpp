@@ -424,7 +424,11 @@ void checkDroppedItems(const std::filesystem::path& assets) {
     World world;EntityManager entities(world);
     entities.spawnItem(glm::dvec3(position),{ItemId::DIAMOND,1,0});
     EntityPresenter presentation;
-    presentation.render(renderer,glm::mat4(1),{0,0,0},entities,world);
+    presentation.capture(entities);
+    require(presentation.frame().drops.size()==1 &&
+            presentation.frame().drops.front().item.id==ItemId::DIAMOND,
+            "committed item missing from the drop pass");
+    presentation.render(renderer,glm::mat4(1),{0,0,0},world);
     require(renderer.cubes==0,"item entities must not draw a duplicate placeholder cube");
     std::cout<<"PASS dropped item models, bounds, lighting, use isolation and cache lifecycle\n";
 }

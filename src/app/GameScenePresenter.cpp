@@ -1,7 +1,6 @@
 #include "renderer/NetherEnvironment.h"
 #include "plugins/Runtime.h"
 #include "app/GameScenePresenter.h"
-#include "game/FallingBlockState.h"
 #include "plugins/EnvironmentPresentation.h"
 
 #include "Config.h"
@@ -10,6 +9,7 @@
 #include "core/Window.h"
 #endif
 #include "entity/EntityPresenter.h"
+#include "game/FallingBlockState.h"
 #include "entity/ProjectileCollision.h"
 #include "game/ClientSettings.h"
 #include "game/Localization.h"
@@ -55,7 +55,7 @@ void GameScenePresenter::render(
 
         bool renderClouds=settings.renderClouds;
         if(session.activeDimension()==DimensionId::Nether) {
-            environment=netherEnvironment(session.worldState().generator().nether(),session.playerState().getPosition());
+            environment=netherEnvironment(session.worldState().generator().nether(),session.presentedPlayer().getPosition());
             renderClouds=false;
         }
         environment=Plugins::applyEnvironment(environment,static_cast<uint32_t>(session.activeDimension()),renderClouds);
@@ -77,7 +77,7 @@ void GameScenePresenter::render(
         renderer.setViewProjection(vp);
         renderer.setFrustum(frustum);
 
-        const glm::dvec3 playerPosition = session.playerState().getPosition();
+        const glm::dvec3 playerPosition = session.presentedPlayer().getPosition();
         const glm::dvec3 renderOrigin(
             playerPosition.x, 0.0, playerPosition.z);
         uint64_t giSceneId=session.metadata().seed;
@@ -199,15 +199,16 @@ void GameScenePresenter::render(
         }
         renderer.endTranslucent();
 
-        if (const auto* presenter = session.entityPresenter())
-            presenter->render(renderer, vp, renderOrigin,
-                              session.entityState(), session.worldState());
-        for (const auto& entity : session.entityState().entities()) {
-            if (entity.type!=EntityType::Item) continue;
-            const auto falling=FallingBlockState::decode(entity.pluginState);
-            heldItemRenderer.renderDropped(entity.item,vp,
-                glm::vec3(entity.position-renderOrigin),entity.ageSeconds,entity.behaviorSeed,
-                session.worldState().sampleLight(entity.position+glm::dvec3(0,.25,0)), falling ? falling->block : BlockId::AIR);
+        const auto* presenter=session.entityPresenter();
+        if (presenter) {
+            if(!session.tickInProgress())presenter->capture(session.entityState());
+            presenter->render(renderer,vp,renderOrigin,session.worldState());
+            for(const auto& entity:presenter->frame().drops) {
+                const auto falling=FallingBlockState::decode(entity.pluginState);
+                heldItemRenderer.renderDropped(entity.item,vp,
+                    glm::vec3(entity.position-renderOrigin),entity.ageSeconds,entity.behaviorSeed,
+                    session.worldState().sampleLight(entity.position+glm::dvec3(0,.25,0)),falling?falling->block:BlockId::AIR);
+            }
         }
         std::set<uint64_t> moving;
         for(const auto& motion:session.worldState().pistonMotions()) {
@@ -252,26 +253,26 @@ void GameScenePresenter::render(
         glm::vec3 fishingTip(0);
         bool fishingTipVisible=false;
         if (perspective != CameraPerspective::FirstPerson &&
-            !session.playerState().isSpectator()) {
+            !session.presentedPlayer().isSpectator()) {
             const PlayerHandTransforms hands = playerRenderer.renderThirdPerson(
-                renderer, session.playerState().getPosition(), renderOrigin,
-                session.playerState().getYaw(), session.playerState().getPitch(), vp,
-                session.worldState().sampleLight(session.playerState().getEyePosition()),
+                renderer, session.presentedPlayer().getPosition(), renderOrigin,
+                session.presentedPlayer().getYaw(), session.presentedPlayer().getPitch(), vp,
+                session.worldState().sampleLight(session.presentedPlayer().getEyePosition()),
                 session.sleepFacing());
-            if (hands.right && session.playerState().activeItem().id==ItemId::FISHING_ROD) {
+            if (hands.right && session.presentedPlayer().activeItem().id==ItemId::FISHING_ROD) {
                 fishingTip=HeldItemRenderer::thirdPersonFishingTip(*hands.right);
                 fishingTipVisible=true;
             }
             if (!session.isSleeping())
                 heldItemRenderer.renderThirdPerson(
-                    session.playerState().activeItem(), vp,
-                    session.playerState().inventory().offhand(),hands);
+                    session.presentedPlayer().activeItem(), vp,
+                    session.presentedPlayer().inventory().offhand(),hands);
         }
         if (perspective==CameraPerspective::FirstPerson && showFirstPersonItem &&
-            session.playerState().activeItem().id==ItemId::FISHING_ROD) {
+            session.presentedPlayer().activeItem().id==ItemId::FISHING_ROD) {
             fishingTip=heldItemRenderer.firstPersonFishingTip(
-                session.playerState().visualState().swingProgress,
-                session.playerState().attackStrength(),window.aspectRatio(),
+                session.presentedPlayer().visualState().swingProgress,
+                session.presentedPlayer().attackStrength(),window.aspectRatio(),
                 cameraEffects.viewModelTransform(),vp);
             fishingTipVisible=true;
         }
@@ -279,20 +280,20 @@ void GameScenePresenter::render(
             heldItemRenderer.renderFishing(session.fishingState(),renderOrigin,fishingTip,vp);
         session.particleState().buildRenderData(renderOrigin, particleRenderData);
         // Reserve room for gameplay entities even when weather fills the particle budget.
-        size_t orbCount=0;for(const auto& entity:session.entityState().entities())if(entity.type==EntityType::ExperienceOrb&&entity.health>0)++orbCount;
+        const size_t orbCount=presenter?presenter->frame().orbs.size():0;
         const size_t reserved=std::min<size_t>(orbCount,ParticleSystem::MAX_PARTICLES);
         if(particleRenderData.size()>ParticleSystem::MAX_PARTICLES-reserved)particleRenderData.resize(ParticleSystem::MAX_PARTICLES-reserved);
-        for(const auto& entity:session.entityState().entities()) {
-            if(entity.type!=EntityType::ExperienceOrb||entity.health<=0||particleRenderData.size()>=ParticleSystem::MAX_PARTICLES)continue;
-            const float size=.24f+.035f*std::log2(float(entity.experienceOrb.value)+1);
+        if(presenter)for(const auto& entity:presenter->frame().orbs) {
+            if(particleRenderData.size()>=ParticleSystem::MAX_PARTICLES)break;
+            const float size=.24f+.035f*std::log2(float(entity.value)+1);
             particleRenderData.push_back({glm::vec3(entity.position-renderOrigin)+glm::vec3(0,.15f,0),
                 float(ParticleKind::ExperienceOrb),entity.ageSeconds,0,size,0,glm::vec4(1)});
         }
         appendBowTrajectory(session, renderOrigin);
-        const auto* activeBehavior=Plugins::itemBehavior(session.playerState().activeItem().id);
+        const auto* activeBehavior=Plugins::itemBehavior(session.presentedPlayer().activeItem().id);
         const auto activeAction=activeBehavior?Plugins::content().extensions.actions.find(activeBehavior->action):Plugins::content().extensions.actions.end();
         const bool markedAction=activeAction!=Plugins::content().extensions.actions.end()&&activeAction->second.invalidMarker;
-        const auto actionPreview=session.playerState().pluginTarget();
+        const auto actionPreview=session.presentedPlayer().pluginTarget();
         if (!markedAction && particleRenderData.size() < ParticleSystem::MAX_PARTICLES) {
             if (const auto target = actionPreview) {
                 particleRenderData.push_back({glm::vec3(*target-renderOrigin)+glm::vec3(0,.05f,0),
@@ -308,7 +309,7 @@ void GameScenePresenter::render(
             particleIntensity);
 
         // Wireframe highlight
-        auto highlighted = session.playerState().getHighlightedBlock();
+        auto highlighted = session.presentedPlayer().getHighlightedBlock();
         if (highlighted) {
             glm::vec3 pos(
                 static_cast<float>(highlighted->x - renderOrigin.x),
@@ -334,9 +335,9 @@ void GameScenePresenter::render(
                 static_cast<float>(target->z - 0.4 - renderOrigin.z));
             renderer.renderWireframe(marker, glm::vec3(0.8f, 0.08f, 0.8f), vp,
                                      glm::vec3(0.15f, 0.9f, 0.95f));
-        } else if (markedAction && session.playerState().pluginCooldown(activeAction->first)<=0.0f) {
+        } else if (markedAction && session.presentedPlayer().pluginCooldown(activeAction->first)<=0.0f) {
             const auto invalid = session.worldState().raycast(
-                session.playerState().getEyePosition(), session.playerState().getForward(), activeAction->second.range);
+                session.presentedPlayer().getEyePosition(), session.presentedPlayer().getForward(), activeAction->second.range);
             if (invalid) {
                 const glm::vec3 marker(
                     static_cast<float>(invalid->blockPos.x - renderOrigin.x),
@@ -348,14 +349,14 @@ void GameScenePresenter::render(
         }
 
         const SmoothLightSample eyeLight =
-            session.worldState().sampleLight(session.playerState().getEyePosition());
+            session.worldState().sampleLight(session.presentedPlayer().getEyePosition());
         if (perspective == CameraPerspective::FirstPerson &&
-            showFirstPersonItem && !session.playerState().isSpectator() &&
+            showFirstPersonItem && !session.presentedPlayer().isSpectator() &&
             !session.isPlayerDead() && !session.isSleeping())
             heldItemRenderer.renderFirstPerson(playerRenderer,
-                session.playerState().activeItem(),session.playerState().inventory().offhand(),
-                session.playerState().visualState().swingProgress,
-                session.playerState().attackStrength(),
+                session.presentedPlayer().activeItem(),session.presentedPlayer().inventory().offhand(),
+                session.presentedPlayer().visualState().swingProgress,
+                session.presentedPlayer().attackStrength(),
                 window.aspectRatio(),
                 cameraEffects.viewModelTransform(), eyeLight);
 
@@ -367,7 +368,7 @@ void GameScenePresenter::render(
         postProcess.sceneId = giSceneId;
         postProcess.exposure = visualExposure.update(
             eyeLight.sky, eyeLight.block, environment, dt);
-        postProcess.underwater = session.playerState().underwater() ? 1.0f : 0.0f;
+        postProcess.underwater = session.presentedPlayer().underwater() ? 1.0f : 0.0f;
         postProcess.hurt = cameraEffects.trauma();
         renderer.finishScene(postProcess);
 
@@ -384,13 +385,13 @@ void GameScenePresenter::render(
                         "% | GI queue: " + std::to_string(gi.pendingSlices) +
                         " | GI chunks: " + std::to_string(gi.sourceChunks);
                 window.setTitle(
-                    "MinecraftC" + (session.playerState().isFlying()
+                    "MinecraftC" + (session.presentedPlayer().isFlying()
                         ? " [" + localization.text("window.fly") + "]" : "") +
                     " | FPS: " + std::to_string(fps) +
                     (session.metadata().gameRules.boolean(GameRuleId::ReducedDebugInfo) ? std::string{} :
-                    " | XYZ: " + std::to_string(static_cast<int>(std::floor(session.playerState().getPosition().x))) +
-                    "," + std::to_string(static_cast<int>(std::floor(session.playerState().getPosition().y))) +
-                    "," + std::to_string(static_cast<int>(std::floor(session.playerState().getPosition().z))) +
+                    " | XYZ: " + std::to_string(static_cast<int>(std::floor(session.presentedPlayer().getPosition().x))) +
+                    "," + std::to_string(static_cast<int>(std::floor(session.presentedPlayer().getPosition().y))) +
+                    "," + std::to_string(static_cast<int>(std::floor(session.presentedPlayer().getPosition().z))) +
                     " | " + localization.text("window.chunks") + ": " +
                     std::to_string(rendered) +
                     "/" + std::to_string(session.worldState().getActiveChunks().size()) + giInfo)
@@ -409,7 +410,7 @@ void GameScenePresenter::render(
 
 void GameScenePresenter::appendBowTrajectory(
     const GameSession& session, const glm::dvec3& renderOrigin) {
-    const auto launch = session.playerState().bowLaunchPreview();
+    const auto launch = session.presentedPlayer().bowLaunchPreview();
     if (!launch || particleRenderData.size() >= ParticleSystem::MAX_PARTICLES) return;
     constexpr double stepSeconds = 0.10;
     constexpr int pointCount = 32;
@@ -472,7 +473,12 @@ void GameScenePresenter::resetPlayerFeedback(
 void GameScenePresenter::updateCamera(
     const World& world, const Player& player, float dt, bool playerDead,
     bool sleeping, const glm::ivec3& sleepBed,
-    const glm::vec3& sleepFacing, float sleepProgress) {
+    const glm::vec3& sleepFacing, float sleepProgress, glm::dvec3 interpolation,
+    std::optional<glm::vec2> angles) {
+    const auto view=angles.value_or(glm::vec2(player.getYaw(),player.getPitch()));
+    const float yawRad=glm::radians(view.x),pitchRad=glm::radians(view.y);
+    const glm::vec3 forward{std::cos(pitchRad)*std::sin(yawRad),std::sin(pitchRad),
+                            std::cos(pitchRad)*std::cos(yawRad)};
     const PlayerVisualState visual = player.visualState();
     PlayerVisualState renderVisual=visual;
     if(playerDead || player.isSpectator() || sleeping) {
@@ -487,7 +493,7 @@ void GameScenePresenter::updateCamera(
         playerDead ? 0.0f : player.bowCharge()), dt);
     cameraEffects.update(player.getPosition(), player.onGround(),
         player.isFlying(), player.velocity().y, player.landingSpeed(), dt);
-    glm::dvec3 eye = player.getEyePosition();
+    glm::dvec3 eye = player.getEyePosition()+interpolation;
     if (sleeping) {
         const glm::vec3 facing = glm::length(sleepFacing) > 0.01f
             ? glm::normalize(sleepFacing) : glm::vec3(0.0f, 0.0f, -1.0f);
@@ -505,7 +511,7 @@ void GameScenePresenter::updateCamera(
         cameraWorldPosition = eye;
     } else {
         cameraWorldPosition = resolveThirdPersonCamera(
-            world, eye, player.getForward(), perspective);
+            world, eye, forward, perspective);
     }
     const glm::dvec3 cameraLocal = cameraWorldPosition -
         glm::dvec3(player.getPosition().x, 0.0, player.getPosition().z);
@@ -514,9 +520,9 @@ void GameScenePresenter::updateCamera(
         const float yaw = glm::degrees(std::atan2(sleepFacing.x, sleepFacing.z));
         camera.updateVectors(yaw, -18.0f);
     } else if (perspective == CameraPerspective::ThirdPersonFront)
-        camera.updateVectors(player.getYaw() + 180.0f, -player.getPitch());
+        camera.updateVectors(view.x + 180.0f, -view.y);
     else
-        camera.updateVectors(player.getYaw(), player.getPitch());
+        camera.updateVectors(view.x, view.y);
 }
 
 void GameScenePresenter::onPlayerDamaged(float amount) {

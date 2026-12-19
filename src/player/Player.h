@@ -14,6 +14,7 @@
 #include "game/InventoryModel.h"
 #include "game/SurvivalStats.h"
 #include "game/Experience.h"
+#include "game/HostSimulationState.h"
 #include "game/EquipmentRules.h"
 #include "core/Input.h"
 #include "player/PlayerPhysics.h"
@@ -37,6 +38,8 @@ public:
     uint64_t roomPlayerId() const {return m_roomPlayerId;}
     void setRoomPlayerId(uint64_t id) { m_roomPlayerId = id; }
     void setOrientation(float yaw, float pitch);
+    void captureSimulation(HostSimulationState& state) const;
+    void restoreSimulation(const HostSimulationState& state);
     void setAuthority(bool enabled) { m_authority = enabled; cancelBowCharge(); m_mining = false; }
     void reconcileReplica(const glm::dvec3& position, const glm::vec3& velocity,
                           bool grounded, bool flying, PlayerPhysics::Pose pose, bool initial);

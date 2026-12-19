@@ -104,7 +104,6 @@ void ChunkStore::rebuildActiveChunks(
                   const int64_t bdz = static_cast<int64_t>(b->cz) - pcz;
                   return adx * adx + adz * adz < bdx * bdx + bdz * bdz;
               });
-    if (simulation == visible) m_simulationChunks = m_activeChunks;
 }
 
 size_t ChunkStore::size() const {

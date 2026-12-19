@@ -101,16 +101,14 @@ public:
     std::function<void(int,int,std::vector<PersistedBlockEntity>&,std::vector<SavedBlockTick>&)> snapshotTimers;
     void markTimers(int x,int z){m_dirtyBlockEntityChunks.emplace(x,z);}
     void scheduleResource(const glm::ivec3&,BlockId,uint32_t);
-    // Read-only iteration over overrides of generated chunks, with the
-    // chunk lock held. fn(key, localIndex, block).
-    using OverrideVisitor =
-        std::function<void(const std::pair<int, int>&, uint32_t, BlockId)>;
-    void forEachOverride(const OverrideVisitor& fn) const;
+    // Returns a stable rotating slice. No callbacks run under the store lock.
+    std::vector<glm::ivec3> activeFires(uint64_t round, size_t limit) const;
 
     std::optional<std::vector<BlockOverride>> copyKnownOverrides(int cx, int cz) const;
 
     // Drop all persistence state (seed reset / world teardown).
     void clear() {
+        m_fires.clear();
         pendingTicks.clear();m_blockOverrides.clear();m_persistentLeaves.clear();
         m_dirtyOverrideChunks.clear();
         m_pendingOverrideSaves.clear();
@@ -131,6 +129,7 @@ public:
         m_blockEntitiesApplied.erase({cx, cz});
     }
     void eraseOverridesApplied(int cx, int cz) {
+        m_fires.erase({cx,cz});
         m_overridesApplied.erase({cx, cz});
         m_prefetchedChunks.erase({cx, cz});
     }
@@ -155,6 +154,7 @@ private:
                 static_cast<uint32_t>(p.second));
         }
     };
+    std::map<std::pair<int,int>,std::set<uint32_t>> m_fires;
     using OverrideMap = std::unordered_map<uint32_t, BlockId>;
     using BlockEntityMap = std::unordered_map<uint32_t, BlockEntity>;
 

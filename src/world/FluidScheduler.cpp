@@ -91,8 +91,11 @@ uint64_t FluidScheduler::hash(uint64_t value) {
 }
 
 void FluidScheduler::cancelAt(const glm::ivec3& position,bool lava) {
-    m_world.m_redstone.scheduler.cancelKind(Redstone::position(position),
-        lava?Redstone::EventKind::Lava:Redstone::EventKind::Water);
+    const auto p=Redstone::position(position);
+    if (m_world.m_scheduler.cancel({p,0,lava?Redstone::EventKind::Lava:Redstone::EventKind::Water})) {
+        const auto key=BlockUpdateScheduler::chunk(p);
+        m_world.m_persistence.markTimers(key.first,key.second);
+    }
 }
 
 void FluidScheduler::scheduleAt(const glm::ivec3& position,
@@ -114,11 +117,12 @@ void FluidScheduler::scheduleAt(const glm::ivec3& position,
 
     // A block can switch fluid type before its old tick reaches the root.
     // Remove that opposite-type key now instead of leaving a stale heap node.
+    m_world.touchTimerChunk(BlockUpdateScheduler::chunk(Redstone::position(position)));
     cancelAt(position, !state->lava);
     const uint64_t delay = std::max<uint64_t>(
         minimumDelay, fluidTickDelay(state->lava,m_world.dimension()==DimensionId::Nether));
     const uint64_t due = m_currentWorldTick + delay;
-    m_world.m_redstone.scheduler.scheduleAt(Redstone::position(position),
+    m_world.m_scheduler.scheduleAt(Redstone::position(position),
         state->lava?Redstone::EventKind::Lava:Redstone::EventKind::Water,due,0,forceReschedule);
 }
 
@@ -210,7 +214,7 @@ void FluidScheduler::spreadTo(const glm::ivec3& from, const glm::ivec3& to,
     else
         m_world.setDerivedBlock(to, replacement);
 
-    const uint64_t random = hash(Config::WORLD_SEED ^ tick * 0x9e3779b97f4a7c15ULL ^
+    const uint64_t random = hash(m_world.generator().getSeed() ^ tick * 0x9e3779b97f4a7c15ULL ^
         static_cast<uint64_t>(static_cast<uint32_t>(to.x)) ^
         (static_cast<uint64_t>(static_cast<uint32_t>(to.z)) << 32) ^
         static_cast<uint64_t>(static_cast<uint32_t>(to.y)));
@@ -280,7 +284,7 @@ void FluidScheduler::updateCell(const glm::ivec3& position, uint64_t tick) {
             else
                 m_world.setDerivedBlock(position, replacement);
             const uint64_t random = hash(
-                Config::WORLD_SEED ^ tick * 0x9e3779b97f4a7c15ULL ^
+                m_world.generator().getSeed() ^ tick * 0x9e3779b97f4a7c15ULL ^
                 static_cast<uint64_t>(static_cast<uint32_t>(position.x)) ^
                 (static_cast<uint64_t>(static_cast<uint32_t>(position.z)) << 32) ^
                 static_cast<uint64_t>(static_cast<uint32_t>(position.y)));
@@ -367,67 +371,46 @@ void FluidScheduler::updateCell(const glm::ivec3& position, uint64_t tick) {
     }
 }
 
-void FluidScheduler::randomTickLava(uint64_t tick) {
-    // Three deterministic samples per 16-block section match the default
-    // randomTickSpeed without depending on worker order or platform RNG.
-    for (const Chunk* chunk : m_world.getSimulationChunks()) {
-        if (chunk == nullptr || !chunk->generated.load()) continue;
-        for (int section = Config::WORLD_MIN_Y; section < Config::WORLD_MAX_Y;
-             section += 16) {
-            for (int sampleIndex = 0; sampleIndex < 3; ++sampleIndex) {
-                uint64_t random = hash(
-                    Config::WORLD_SEED ^ tick * 0x632be59bd9b4e019ULL ^
-                    static_cast<uint64_t>(static_cast<uint32_t>(chunk->cx)) ^
-                    (static_cast<uint64_t>(static_cast<uint32_t>(chunk->cz)) << 32) ^
-                    static_cast<uint64_t>(section * 31 + sampleIndex * 17));
-                const glm::ivec3 lavaPosition{
-                    chunk->worldX() + static_cast<int>(random % 16),
-                    section + static_cast<int>((random >> 8) % 16),
-                    chunk->worldZ() + static_cast<int>((random >> 16) % 16)};
-                if (!isLava(m_world.getBlock(lavaPosition.x, lavaPosition.y,
-                                              lavaPosition.z))) continue;
-                const int branch = static_cast<int>(random % 3);
-                if (branch > 0) {
-                    glm::ivec3 candidate = lavaPosition;
-                    for (int step = 0; step < branch; ++step) {
-                        random = hash(random + static_cast<uint64_t>(step));
-                        candidate.x += static_cast<int>(random % 3) - 1;
-                        candidate.z += static_cast<int>((random >> 8) % 3) - 1;
-                        if (!Config::isValidWorldY(candidate.y) ||
-                            !m_world.generatedAt(candidate.x, candidate.z)) break;
-                        const BlockId block = m_world.getBlock(
-                            candidate.x, candidate.y, candidate.z);
-                        if (block == BlockId::AIR) {
-                            bool fuel = false;
-                            for (const glm::ivec3& offset : FACE_OFFSETS)
-                                fuel = fuel || isFlammable(m_world.getBlock(
-                                    candidate.x + offset.x, candidate.y + offset.y,
-                                    candidate.z + offset.z));
-                            if (fuel) {
-                                m_world.setBlock(candidate.x, candidate.y,
-                                                 candidate.z, BlockId::FIRE);
-                            }
-                            break;
-                        }
-                        if (isSolid(block)) break;
-                    }
-                } else {
-                    for (int attempt = 0; attempt < 3; ++attempt) {
-                        random = hash(random + static_cast<uint64_t>(attempt + 1));
-                        const glm::ivec3 base = lavaPosition + glm::ivec3(
-                            static_cast<int>(random % 3) - 1, 0,
-                            static_cast<int>((random >> 8) % 3) - 1);
-                        const glm::ivec3 above = base + glm::ivec3(0, 1, 0);
-                        if (!Config::isValidWorldY(above.y) ||
-                            !m_world.generatedAt(above.x, above.z) ||
-                            m_world.getBlock(above.x, above.y, above.z) != BlockId::AIR)
-                            continue;
-                        if (isFlammable(m_world.getBlock(base.x, base.y, base.z))) {
-                            m_world.setBlock(above.x, above.y, above.z, BlockId::FIRE);
-                            break;
-                        }
-                    }
+void FluidScheduler::randomTickLava(glm::ivec3 lavaPosition,uint64_t random) {
+    const int branch = static_cast<int>(random % 3);
+    if (branch > 0) {
+        glm::ivec3 candidate = lavaPosition;
+        for (int step = 0; step < branch; ++step) {
+            random = hash(random + static_cast<uint64_t>(step));
+            candidate.x += static_cast<int>(random % 3) - 1;
+            candidate.z += static_cast<int>((random >> 8) % 3) - 1;
+            if (!Config::isValidWorldY(candidate.y) ||
+                !m_world.generatedAt(candidate.x, candidate.z)) break;
+            const BlockId block = m_world.getBlock(
+                candidate.x, candidate.y, candidate.z);
+            if (block == BlockId::AIR) {
+                bool fuel = false;
+                for (const glm::ivec3& offset : FACE_OFFSETS)
+                    fuel = fuel || isFlammable(m_world.getBlock(
+                        candidate.x + offset.x, candidate.y + offset.y,
+                        candidate.z + offset.z));
+                if (fuel) {
+                    m_world.setBlock(candidate.x, candidate.y,
+                                     candidate.z, BlockId::FIRE);
                 }
+                break;
+            }
+            if (isSolid(block)) break;
+        }
+    } else {
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            random = hash(random + static_cast<uint64_t>(attempt + 1));
+            const glm::ivec3 base = lavaPosition + glm::ivec3(
+                static_cast<int>(random % 3) - 1, 0,
+                static_cast<int>((random >> 8) % 3) - 1);
+            const glm::ivec3 above = base + glm::ivec3(0, 1, 0);
+            if (!Config::isValidWorldY(above.y) ||
+                !m_world.generatedAt(above.x, above.z) ||
+                m_world.getBlock(above.x, above.y, above.z) != BlockId::AIR)
+                continue;
+            if (isFlammable(m_world.getBlock(base.x, base.y, base.z))) {
+                m_world.setBlock(above.x, above.y, above.z, BlockId::FIRE);
+                break;
             }
         }
     }
@@ -435,33 +418,63 @@ void FluidScheduler::randomTickLava(uint64_t tick) {
 
 FluidTickStats FluidScheduler::tick(uint64_t tick,
                                     const FluidTickBudget& budget) {
+    if (m_world.m_fluidBatchActive && tick!=m_currentWorldTick)
+        throw std::logic_error("Cannot advance an unfinished fluid tick");
     m_currentWorldTick = tick;
     FluidTickStats stats;
-    m_world.beginFluidBatch(tick);
-    auto& queue=m_world.m_redstone.scheduler;
+    auto& queue=m_world.m_scheduler;
     while (queue.due(Redstone::EventKind::Water,tick) &&
            stats.examined < budget.maximumUpdates) {
-        if (std::chrono::steady_clock::now() >= budget.deadline) {
+        if ((stats.examined || !budget.guaranteeProgress) && budget.deadline != std::chrono::steady_clock::time_point::max() &&
+            std::chrono::steady_clock::now() >= budget.deadline) {
+            // Keep mutations and their original registration order until the
+            // logical batch ends. Only the host's execution slice has ended.
             stats.deadlineReached = true;
-            break;
+            stats.queueSize=queue.fluids;
+            stats.deferred=1;
+            return stats;
         }
+        if (!m_world.m_fluidBatchActive) m_world.beginFluidBatch(tick);
         const auto event=queue.pop(Redstone::EventKind::Water);
         const auto cell=Redstone::vector(event.position);
+        const auto key=BlockUpdateScheduler::chunk(event.position);
+        m_world.m_persistence.markTimers(key.first,key.second);
         ++stats.examined;
         if (!m_world.generatedAt(cell.x, cell.z)) continue;
         const auto state = decodeFluidState(m_world.getBlock(
             cell.x, cell.y, cell.z));
         if (!state.has_value() || state->lava != (event.kind==Redstone::EventKind::Lava)) continue;
+        // A missing upstream neighbor cannot be treated as a dry cell.
+        // Recheck the flow when its dependency joins the simulation disk.
+        if(m_world.m_limitSimulation && !state->source) {
+            bool blocked=false;
+            for(const auto& offset:FLUID_HORIZONTAL_OFFSETS) {
+                const auto neighbor=cell+offset;
+                if(m_world.generatedAt(neighbor.x,neighbor.z))continue;
+                m_world.waitForBoundary(cell,event.kind,m_world.getBlock(cell.x,cell.y,cell.z),
+                    BlockUpdateScheduler::chunk(Redstone::position(neighbor)),&event);
+                blocked=true;
+                break;
+            }
+            if(blocked)continue;
+        }
         updateCell(cell, tick);
         ++stats.updated;
     }
+    if (!m_world.m_fluidBatchActive) {
+        stats.queueSize=queue.fluids;
+        stats.deferred=queue.due(Redstone::EventKind::Water,tick);
+        return stats;
+    }
     const auto& mutations = m_world.endFluidBatch();
-    stats.changed = mutations.size();
+    stats.changed = 0;
     m_affectedSet.clear();
     m_affectedPositions.clear();
     m_affectedSet.reserve(mutations.size() * 7);
     m_affectedPositions.reserve(mutations.size() * 7);
     for (const auto& mutation : mutations) {
+        if (mutation.previous==mutation.current) continue;
+        ++stats.changed;
         const std::array<glm::ivec3, 7> neighborhood{{
             mutation.position, mutation.position + FACE_OFFSETS[0],
             mutation.position + FACE_OFFSETS[1], mutation.position + FACE_OFFSETS[2],
@@ -473,7 +486,6 @@ FluidTickStats FluidScheduler::tick(uint64_t tick,
     }
     for (const glm::ivec3& position : m_affectedPositions)
         scheduleAt(position, 1);
-    randomTickLava(tick);
     stats.deferred=queue.due(Redstone::EventKind::Water,tick);
     stats.queueSize=queue.fluids;
     queue.stats.deferred+=stats.deferred;

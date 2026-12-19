@@ -83,6 +83,24 @@ int main() {
         fishing.use(eye,{0,0,-1},{0,0,0},pond.environment());
         require(fishing.takeEvents().empty(),"repeated input cannot duplicate catch");
     }
+    {
+        FishingSystem original, resumed;
+        original.reset(1234567);
+        cast(original,pond);
+        advanceTo(original,pond,FishingPhase::Approaching);
+        original.takeEvents();
+        resumed.restore(original.capture(2,13));
+        require(resumed.takeEvents().empty(),"restore replayed an old fishing event");
+        for (int i=0;i<1000;++i) {
+            original.update(.05f,eye,pond.environment());
+            resumed.update(.05f,eye,pond.environment());
+            const auto before=original.capture(2,13), after=resumed.capture(2,13);
+            require(before.phase==after.phase && before.position==after.position &&
+                before.remaining==after.remaining && before.random==after.random &&
+                before.bite==after.bite && before.remainder==after.remainder,
+                "saved fishing continuation diverged");
+        }
+    }
     FishingSystem missed([]{return 0.0f;});cast(missed,pond);
     advanceTo(missed,pond,FishingPhase::Bite);
     missed.update(1.1f,eye,pond.environment());

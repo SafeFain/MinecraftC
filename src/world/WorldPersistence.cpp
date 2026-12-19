@@ -1,3 +1,4 @@
+#include "game/SimulationCheckpoint.h"
 #include "world/WorldPersistence.h"
 #include "plugins/ContentQueries.h"
 
@@ -93,16 +94,35 @@ void populateGeneratedLoot(BlockEntity& entity, StructureLootProfile profile,
 }
 }  // namespace
 
-void WorldPersistence::forEachOverride(const OverrideVisitor& fn) const {
+std::vector<glm::ivec3> WorldPersistence::activeFires(uint64_t round,size_t limit) const {
+    std::vector<glm::ivec3> result;
     m_chunks.withShared([&](ChunkStore& store) {
-        for (const auto& [key, overrides] : m_blockOverrides) {
-            const Chunk* chunk = store.findUnlocked(key.first, key.second);
-            if (chunk == nullptr || !chunk->generated.load()) continue;
-            for (const auto& [index, block] : overrides) {
-                fn(key, index, block);
+        size_t count=0;
+        std::vector<decltype(m_fires)::const_iterator> active;
+        for (auto it=m_fires.begin();it!=m_fires.end();++it) {
+            const auto* chunk=store.findUnlocked(it->first.first,it->first.second);
+            if (!chunk || !chunk->generated.load()) continue;
+            active.push_back(it);
+            count+=it->second.size();
+        }
+        if (!count || !limit) return;
+        limit=std::min(limit,count);
+        result.reserve(limit);
+        size_t skip=(round%count)*limit%count;
+        for (size_t i=0;result.size()<limit;++i) {
+            const auto& [key,cells]=*active[i%active.size()];
+            if (skip>=cells.size()) { skip-=cells.size(); continue; }
+            auto cell=cells.begin();
+            std::advance(cell,skip);
+            skip=0;
+            for (;cell!=cells.end() && result.size()<limit;++cell) {
+                int x,z,y;
+                decodeChunkIndex(*cell,x,z,y);
+                result.emplace_back(key.first*Config::CHUNK_SIZE_X+x,y,key.second*Config::CHUNK_SIZE_Z+z);
             }
         }
     });
+    return result;
 }
 
 void WorldPersistence::registerGeneratedBlockEntityUnlocked(
@@ -157,6 +177,11 @@ void WorldPersistence::recordOverride(int cx, int cz, uint32_t localIndex,
             if(value!=existing->second.end() && value->second==id)return;
         }
         m_persistentLeaves.erase({cx*16+int(localIndex%16),Config::WORLD_MIN_Y+int(localIndex/256),cz*16+int(localIndex/16%16)});
+        if (id==BlockId::FIRE) m_fires[{cx,cz}].insert(localIndex);
+        else if (const auto it=m_fires.find({cx,cz});it!=m_fires.end()) {
+            it->second.erase(localIndex);
+            if (it->second.empty()) m_fires.erase(it);
+        }
         m_blockOverrides[{cx, cz}][localIndex] = id;
         m_dirtyOverrideChunks.insert({cx, cz});
         m_overridesApplied.insert({cx, cz});
@@ -191,8 +216,7 @@ void WorldPersistence::installLoadedChunkDataUnlocked(
     auto& cached = m_blockOverrides[key];
     for (const auto& entry : overrides) {
         if (entry.localIndex >= static_cast<uint32_t>(Config::CHUNK_VOLUME) ||
-            !isValidBlockId(entry.block) ||
-            isDerivedFluidState(entry.block)) continue;
+            !isValidBlockId(entry.block)) continue;
         cached[entry.localIndex] = entry.block;
         if(entry.persistentLeaf)protectLeaf({cx*16+int(entry.localIndex%16),Config::WORLD_MIN_Y+int(entry.localIndex/256),cz*16+int(entry.localIndex/16%16)});
     }
@@ -208,25 +232,22 @@ void WorldPersistence::applySavedOverridesUnlocked(int cx, int cz) {
     if (chunk == nullptr || !chunk->generated.load()) return;
 
     auto& cached = m_blockOverrides[key];
-    size_t pruned=0;
-    for (auto it=cached.begin();it!=cached.end();) {
-        if (isDerivedFluidState(it->second)){it=cached.erase(it);++pruned;}
-        else ++it;
-    }
     if (m_saveStore && m_prefetchedChunks.count(key) == 0) {
         for (const auto& entry : m_saveStore->loadChunkOverrides(cx, cz)) {
-            if (isDerivedFluidState(entry.block)) {++pruned;continue;}
             cached[entry.localIndex] = entry.block;
             if(entry.persistentLeaf)protectLeaf({cx*16+int(entry.localIndex%16),Config::WORLD_MIN_Y+int(entry.localIndex/256),cz*16+int(entry.localIndex/16%16)});
         }
     }
-    if(pruned>0){m_dirtyOverrideChunks.insert(key);LOG_INFO(
-        "Pruned "<<pruned<<" legacy derived fluid overrides from chunk "<<cx<<','<<cz);}
-    for (const auto& [index, block] : cached) {
-        int x = 0, z = 0, y = 0;
-        decodeChunkIndex(index, x, z, y);
-        chunk->setBlock(x, y, z, block);
+    std::vector<BlockEdit> writes;
+    writes.reserve(cached.size());
+    for(const auto& [index,block]:cached) {
+        int x=0,z=0,y=0;
+        decodeChunkIndex(index,x,z,y);
+        writes.push_back({{x,y,z},block});
     }
+    chunk->installBlockBatch(BlockEditMode::Restore,writes);
+    for(const auto& [index,block]:cached)
+        if(block==BlockId::FIRE)m_fires[key].insert(index);
     m_overridesApplied.insert(key);
 }
 
@@ -247,6 +268,10 @@ void WorldPersistence::saveOverrides(int cx, int cz) {
               [](const BlockOverride& a, const BlockOverride& b) {
                   return a.localIndex < b.localIndex;
               });
+    SimulationCheckpoint::Encoding::onFailure([this,key] {
+        m_dirtyOverrideChunks.insert(key);
+        m_pendingOverrideSaves.insert(key);
+    });
     m_saveStore->saveChunkOverrides(cx, cz, serialized);
     m_dirtyOverrideChunks.erase(key);
     m_pendingOverrideSaves.erase(key);
@@ -268,6 +293,10 @@ void WorldPersistence::saveBlockEntities(int cx, int cz) {
     }
     std::vector<SavedBlockTick> ticks;
     if(snapshotTimers)snapshotTimers(cx,cz,persisted,ticks);
+    SimulationCheckpoint::Encoding::onFailure([this,key] {
+        m_dirtyBlockEntityChunks.insert(key);
+        m_pendingBlockEntitySaves.insert(key);
+    });
     m_saveStore->saveBlockEntities(cx, cz, persisted,ticks);
     m_dirtyBlockEntityChunks.erase({cx, cz});
     m_pendingBlockEntitySaves.erase({cx, cz});

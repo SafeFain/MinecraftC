@@ -6,6 +6,7 @@
 #include "plugins/GenerationValidation.h"
 #include "plugins/Json.h"
 #include "game/SaveStore.h"
+#include "game/SimulationCheckpoint.h"
 #include "game/FallingBlockState.h"
 #include "game/EnchantmentHitContext.h"
 #include "game/EnchantingRules.h"
@@ -293,7 +294,24 @@ std::vector<uint16_t> decodeChunkRle(const Bytes& encoded, size_t expectedSize) 
     return decoded;
 }
 
-void writeAtomic(const std::filesystem::path& path, const Bytes& body) {
+// Capture only main-thread simulation partitions. Worker-generated base
+// caches and independent piston journals keep their own publication rules.
+bool capturePartition(const std::filesystem::path& path,const Bytes& body);
+void recoverCheckpoint(const std::filesystem::path& root);
+struct Envelope { Bytes header; uint64_t hash=0; };
+Envelope encodeEnvelope(const Bytes& payload) {
+    if(payload.size()>MAX_PAYLOAD)throw std::runtime_error("Save payload exceeds limit");
+    Envelope result;
+    result.hash=checksum(payload);
+    result.header.insert(result.header.end(),MAGIC.begin(),MAGIC.end());
+    append(result.header,static_cast<uint32_t>(SAVE_FORMAT_VERSION));
+    append(result.header,static_cast<uint32_t>(payload.size()));
+    append(result.header,result.hash);
+    return result;
+}
+void writeEnvelope(const std::filesystem::path& path,const Bytes& payload,const Envelope* prepared=nullptr);
+
+Bytes snapshotPalette() {
     Bytes payload;
     append(payload, static_cast<uint32_t>(Plugins::content().requirements.size()));
     for(const auto& p:Plugins::content().requirements){appendString(payload,p.first);appendString(payload,p.second);}
@@ -305,7 +323,17 @@ void writeAtomic(const std::filesystem::path& path, const Bytes& body) {
         for(auto entry=first;entry!=entries.end();++entry){append(payload,entry->first);appendString(payload,entry->second.key);}
     };
     palette(Plugins::content().blocks);palette(Plugins::content().items);
+    return payload;
+}
+
+void writeAtomic(const std::filesystem::path& path, const Bytes& body) {
+    if(capturePartition(path,body))return;
+    auto payload=snapshotPalette();
     payload.insert(payload.end(),body.begin(),body.end());
+    writeEnvelope(path,payload);
+}
+
+void writeEnvelope(const std::filesystem::path& path,const Bytes& payload,const Envelope* prepared) {
     if(payload.size()>MAX_PAYLOAD)throw std::runtime_error("Save payload exceeds limit");
     std::filesystem::create_directories(path.parent_path());
     auto temporary = path;
@@ -313,14 +341,8 @@ void writeAtomic(const std::filesystem::path& path, const Bytes& body) {
     {
         std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
         if (!output) throw std::runtime_error("Cannot open temporary save file");
-        Bytes header;
-        header.insert(header.end(), MAGIC.begin(), MAGIC.end());
-        const uint32_t version = SAVE_FORMAT_VERSION;
-        const uint32_t size = static_cast<uint32_t>(payload.size());
-        const uint64_t hash = checksum(payload);
-        append(header, version);
-        append(header, size);
-        append(header, hash);
+        const auto local=prepared?Envelope{}:encodeEnvelope(payload);
+        const auto& header=prepared?prepared->header:local.header;
         output.write(reinterpret_cast<const char*>(header.data()),
                      static_cast<std::streamsize>(header.size()));
         output.write(reinterpret_cast<const char*>(payload.data()),
@@ -439,6 +461,11 @@ void appendEntity(Bytes& payload, const WorldMetadata::PersistedEntity& entity) 
     for(const auto& effect:entity.effects) {append(payload,static_cast<uint8_t>(effect.type));append(payload,effect.amplifier);append(payload,effect.remaining);}
     if(!entity.experienceOrb.valid(entity.type==static_cast<uint16_t>(EntityType::ExperienceOrb)))throw std::runtime_error("Invalid experience orb");
     append(payload,entity.experienceOrb.value);append(payload,entity.experienceOrb.count);
+    const auto& sim=entity.simulation;
+    if(!sim.valid())throw std::runtime_error("Invalid entity simulation state");
+    EntitySimulationState::fields(sim,[&](float value){append(payload,value);});
+    append(payload,static_cast<uint8_t>(sim.attack.event));
+    append(payload,sim.flags);
 }
 
 WorldMetadata::PersistedEntity readEntity(Reader& reader) {
@@ -522,6 +549,11 @@ WorldMetadata::PersistedEntity readEntity(Reader& reader) {
         if(!validNetherMobState(entity.nether)||!validStatusEffects(entity.effects))throw std::runtime_error("Invalid native entity state");
     }
     {entity.experienceOrb.value=reader.read<uint32_t>();entity.experienceOrb.count=reader.read<uint32_t>();}
+    auto& sim=entity.simulation;
+    EntitySimulationState::fields(sim,[&](float& value){value=reader.read<float>();});
+    sim.attack.event=static_cast<EntityAttackEvent>(reader.read<uint8_t>());
+    sim.flags=reader.read<uint8_t>();
+    if(!sim.valid())throw std::runtime_error("Invalid entity simulation state");
     if(!entity.experienceOrb.valid(entity.type==static_cast<uint16_t>(EntityType::ExperienceOrb)))
         throw std::runtime_error("Invalid experience orb");
     if(!reader.inspectOnly&&!reader.recoverPlugins&&!Plugins::validEntity(entity.type))
@@ -529,9 +561,20 @@ WorldMetadata::PersistedEntity readEntity(Reader& reader) {
     return entity;
 }
 
+static void validateTimerIdentity(const BlockEntity& value) {
+    if((value.timerSequence==0)!=(value.timerGeneration==0) ||
+        value.timerSequence==UINT64_MAX || value.timerGeneration==UINT64_MAX)
+        throw std::runtime_error("Invalid block entity timer identity");
+}
+
 void appendBlockEntity(Bytes& payload, const PersistedBlockEntity& entity) {
     append(payload, entity.localIndex);
     append(payload, static_cast<uint8_t>(entity.value.type));
+    if(entity.value.type==BlockEntityType::Button || entity.value.type==BlockEntityType::Resource) {
+        validateTimerIdentity(entity.value);
+        append(payload,entity.value.timerSequence);
+        append(payload,entity.value.timerGeneration);
+    }
     if (entity.value.type == BlockEntityType::Chest) {
         for (const auto& stack : entity.value.chest) appendStack(payload, stack);
         appendString(payload,entity.value.lootKey);appendString(payload,entity.value.lootRevision);
@@ -577,6 +620,11 @@ PersistedBlockEntity readBlockEntity(Reader& reader) {
     if (type > static_cast<uint8_t>(BlockEntityType::Redstone) || (type>=static_cast<uint8_t>(BlockEntityType::EnchantingTable) && type<=static_cast<uint8_t>(BlockEntityType::Grindstone)))
         throw std::runtime_error("Invalid block entity type");
     entity.value.type = static_cast<BlockEntityType>(type);
+    if(entity.value.type==BlockEntityType::Button || entity.value.type==BlockEntityType::Resource) {
+        entity.value.timerSequence=reader.read<uint64_t>();
+        entity.value.timerGeneration=reader.read<uint64_t>();
+        validateTimerIdentity(entity.value);
+    }
     if (entity.value.type == BlockEntityType::Chest) {
         for (auto& stack : entity.value.chest) stack = readStack(reader);
         {auto& e=entity.value;e.lootKey=reader.readString();e.lootRevision=reader.readString();e.structureKey=reader.readString();e.structureRevision=reader.readString();e.lootSeed=reader.read<uint64_t>();const auto flag=reader.read<uint8_t>();if(flag>1)throw std::runtime_error("Invalid loot flag");e.lootInitialized=flag;
@@ -630,6 +678,36 @@ SaveStore::SaveStore(std::filesystem::path worldDirectory,SaveReadPolicy policy,
 
 bool SaveStore::exists() const {
     return std::filesystem::is_regular_file(m_worldDirectory / "level.bin");
+}
+
+// Voxels, block state, scheduled events, circuits, entities, world simulation.
+static constexpr std::array<uint16_t,6> SIMULATION_FORMATS{1,1,1,1,1,1};
+
+static void validateHostSimulation(const HostSimulationState& state) {
+    HostSimulationState::fields(state,[](const auto& value) {
+        using T=std::decay_t<decltype(value)>;
+        if constexpr (std::is_floating_point_v<T>) {
+            if (!std::isfinite(value)) throw std::runtime_error("Non-finite simulation state");
+        }
+    });
+    const auto bounded=[](const auto& vector,double limit) {
+        for (int i=0;i<3;++i)
+            if (!(std::abs(double(vector[i]))<=limit)) return false;
+        return true;
+    };
+    const auto& f=state.fishing;
+    if (state.slot>=9 || state.grounded>1 || state.flying>1 ||
+        !bounded(state.velocity,10000) || std::abs(state.pitch)>90 ||
+        state.air < -1000000 || state.air>300 || state.immunity<0 || state.lastDamage<0 ||
+        state.survivalRemainder<0 || state.survivalRemainder>1 ||
+        state.effectRemainder<0 || state.effectRemainder>1 ||
+        state.portalInside<0 || state.portalCooldown<0 || state.portalRetry<0 ||
+        f.phase>5 || f.luck>3 || f.lure>3 || f.slot < -1 || f.slot>8 ||
+        (f.phase!=0 && f.slot<0) || !f.random || f.remainder < -1e-8 || f.remainder>.051 ||
+        !bounded(f.velocity,10000) || !bounded(f.position,2147483600.) ||
+        !bounded(f.surface,2147483600.) || f.approachDuration<0 ||
+        (f.phase==3 && f.approachDuration==0))
+        throw std::runtime_error("Invalid host simulation state");
 }
 
 void SaveStore::saveMetadata(const WorldMetadata& metadata) const {
@@ -698,6 +776,14 @@ void SaveStore::saveMetadata(const WorldMetadata& metadata) const {
         if(id==1){auto bed=state.bedSpawn;auto weather=state.weather;auto positioned=state.positioned;auto safe=state.safePlayerPosition;state=metadata.heaven;state.bedSpawn=bed;state.weather=weather;state.positioned=positioned;state.safePlayerPosition=found==metadata.dimensions.end()?glm::dvec3(state.safePosition)+glm::dvec3(.5,.01,.5):safe;}
         append(payload,state.playerPosition);append(payload,state.safePlayerPosition);append(payload,static_cast<uint8_t>(state.hasSafePosition));append(payload,static_cast<uint8_t>(state.positioned));
         append(payload,state.worldTicks);append(payload,state.dayPhase);
+        if(found!=metadata.dimensions.end()) {
+            state.population=found->second.population;
+            state.schedulerSequence=found->second.schedulerSequence;
+        }
+        if(state.schedulerSequence==UINT64_MAX)throw std::runtime_error("Invalid scheduler sequence");
+        append(payload,state.schedulerSequence);
+        if(!state.population.valid())throw std::runtime_error("Invalid entity population state");
+        EntityPopulationState::fields(state.population,[&](auto value){append(payload,value);});
         append(payload,static_cast<uint8_t>(state.weather.raining));append(payload,static_cast<uint8_t>(state.weather.thundering));append(payload,state.weather.rainTicks);append(payload,state.weather.thunderTicks);append(payload,state.weather.sequence);
         append(payload,static_cast<uint8_t>(state.bedSpawn.has_value()));if(state.bedSpawn)append(payload,*state.bedSpawn);
         append(payload,static_cast<uint8_t>(state.anchorSpawn.has_value()));if(state.anchorSpawn)append(payload,*state.anchorSpawn);
@@ -707,11 +793,19 @@ void SaveStore::saveMetadata(const WorldMetadata& metadata) const {
     append(payload,static_cast<uint32_t>(metadata.experience.level()));append(payload,metadata.experience.progress());
     append(payload,metadata.enchantmentSeed);
     for (const auto& stack : metadata.heldItems) appendStack(payload,stack);
+    validateHostSimulation(metadata.hostSimulation);
+    HostSimulationState::fields(metadata.hostSimulation,[&](const auto& value){append(payload,value);});
+    for(const auto version:SIMULATION_FORMATS)append(payload,version);
     writeAtomic(m_worldDirectory / "level.bin", payload);
 }
 
 WorldMetadata SaveStore::loadMetadata(bool inspection) const {
     CheckedBytes checked = readChecked(m_worldDirectory / "level.bin");
+    // The existing header must be v27 before attempting any recovery.
+    if (std::filesystem::exists(m_worldDirectory/".tick-commit")) {
+        recoverCheckpoint(m_worldDirectory);
+        checked=readChecked(m_worldDirectory/"level.bin");
+    }
     const bool recovery=m_policy==SaveReadPolicy::RecoverPlugins;
     Reader reader(std::move(checked.payload), checked.version, inspection, recovery, m_issues);
     WorldMetadata metadata;
@@ -833,6 +927,12 @@ WorldMetadata SaveStore::loadMetadata(bool inspection) const {
             auto& state=metadata.dimensions[id];state.playerPosition=reader.read<glm::dvec3>();state.safePlayerPosition=reader.read<glm::dvec3>();
             auto flag=[&]{const auto v=reader.read<uint8_t>();if(v>1)throw std::runtime_error("Invalid dimension flag");return v!=0;};
             state.hasSafePosition=flag();state.positioned=flag();state.worldTicks=reader.read<uint64_t>();state.dayPhase=reader.read<float>();
+            state.schedulerSequence=reader.read<uint64_t>();
+            if(state.schedulerSequence==UINT64_MAX)throw std::runtime_error("Invalid scheduler sequence");
+            EntityPopulationState::fields(state.population,[&](auto& value){
+                value=reader.read<std::decay_t<decltype(value)>>();
+            });
+            if(!state.population.valid())throw std::runtime_error("Invalid entity population state");
             if(!std::isfinite(state.dayPhase)||state.dayPhase<0||state.dayPhase>=1)throw std::runtime_error("Invalid dimension day phase");
             for(int axis=0;axis<3;++axis)if(!std::isfinite(state.playerPosition[axis])||std::abs(state.playerPosition[axis])>30000000||!std::isfinite(state.safePlayerPosition[axis])||std::abs(state.safePlayerPosition[axis])>30000000)throw std::runtime_error("Invalid dimension position");
             state.safePosition=glm::ivec3(glm::floor(state.safePlayerPosition));
@@ -880,6 +980,12 @@ WorldMetadata SaveStore::loadMetadata(bool inspection) const {
         if(level>uint32_t(Experience::MAX_LEVEL))throw std::runtime_error("Invalid experience level");
         metadata.experience.restore(static_cast<int32_t>(level),progress);}
     { metadata.enchantmentSeed = reader.read<uint32_t>(); for (auto& stack : metadata.heldItems) stack = readStack(reader); }
+    HostSimulationState::fields(metadata.hostSimulation,[&](auto& value) {
+        value=reader.read<std::decay_t<decltype(value)>>();
+    });
+    validateHostSimulation(metadata.hostSimulation);
+    for(const auto version:SIMULATION_FORMATS)
+        if(reader.read<uint16_t>()!=version)throw std::runtime_error("Unsupported simulation data version");
     if (!reader.finished())
         throw std::runtime_error("Unexpected trailing save data");
     return metadata;
@@ -1156,6 +1262,30 @@ std::vector<Redstone::PistonMotion> SaveStore::readPistonJournal(const std::file
     return result;
 }
 
+namespace {
+// One bit per independently scheduled ordinary kind. The two fluid kinds
+// can both target a cell which also needs a support or gravity check.
+class SavedTickValidator {
+    std::vector<uint8_t> seen;
+public:
+    explicit SavedTickValidator(size_t count) {
+        if (count > 5u * Config::CHUNK_VOLUME) throw std::runtime_error("Too many block ticks");
+        if (count) seen.resize(Config::CHUNK_VOLUME);
+    }
+    void accept(const SavedBlockTick& tick) {
+        if (tick.index >= Config::CHUNK_VOLUME || tick.remaining > 72000 ||
+            tick.sequence == UINT64_MAX || tick.generation == UINT64_MAX ||
+            tick.block == BlockId::AIR || tick.block >= BlockId::COUNT)
+            throw std::runtime_error("Invalid block tick");
+        const uint8_t mask = tick.support ? 1 : tick.block == BlockId::WATER ? 2 :
+            tick.block == BlockId::LAVA ? 4 : isGravityBlock(tick.block) ? 8 :
+            isLeafBlock(tick.block) ? 16 : 0;
+        if (!mask || (seen[tick.index] & mask)) throw std::runtime_error("Invalid or duplicate block tick");
+        seen[tick.index] |= mask;
+    }
+};
+}
+
 void SaveStore::saveBlockEntities(
     int chunkX, int chunkZ, const std::vector<PersistedBlockEntity>& entities,const std::vector<SavedBlockTick>& ticks) const {
     Bytes payload;
@@ -1164,14 +1294,14 @@ void SaveStore::saveBlockEntities(
     append(payload, static_cast<uint32_t>(entities.size()));
     for (const auto& entity : entities) appendBlockEntity(payload, entity);
     if(ticks.size()>Config::CHUNK_VOLUME)throw std::runtime_error("Too many block ticks");
+    SavedTickValidator validator(ticks.size());
     append(payload,static_cast<uint32_t>(ticks.size()));
     for(const auto& tick:ticks) {
-        if(tick.index>=Config::CHUNK_VOLUME || tick.remaining>72000 ||
-           tick.block==BlockId::AIR || (!tick.support && !isGravityBlock(tick.block) && !isLeafBlock(tick.block) && tick.block!=BlockId::WATER && tick.block!=BlockId::LAVA))
-            throw std::runtime_error("Invalid block tick");
+        validator.accept(tick);
         append(payload,tick.index);append(payload,tick.remaining);
         append(payload,static_cast<uint16_t>(tick.block));
         append(payload,static_cast<uint8_t>(tick.support));
+        append(payload,tick.sequence);append(payload,tick.generation);
     }
     writeAtomic(blockEntityPath(chunkX, chunkZ), payload);
 }
@@ -1191,7 +1321,7 @@ std::vector<PersistedBlockEntity> SaveStore::loadBlockEntities(
     for (uint32_t i = 0; i < count; ++i)
         result.push_back(readBlockEntity(reader));
     const auto n=reader.read<uint32_t>();
-    if(n>Config::CHUNK_VOLUME)throw std::runtime_error("Too many block ticks");
+    SavedTickValidator validator(n);
     std::vector<SavedBlockTick> parsed;
     for(uint32_t i=0;i<n;++i) {
         SavedBlockTick t;
@@ -1200,10 +1330,11 @@ std::vector<PersistedBlockEntity> SaveStore::loadBlockEntities(
         const auto support=reader.read<uint8_t>();
         if(support>1)throw std::runtime_error("Invalid support flag");
         t.support=support!=0;
+        t.sequence=reader.read<uint64_t>();
+        t.generation=reader.read<uint64_t>();
+        if(t.sequence==UINT64_MAX || t.generation==UINT64_MAX)throw std::runtime_error("Invalid event sequence");
         if(reader.recoverPlugins && t.block==BlockId::AIR)continue;
-        if(t.index>=Config::CHUNK_VOLUME || t.remaining>72000 ||
-           t.block==BlockId::AIR || (!t.support && !isGravityBlock(t.block) && !isLeafBlock(t.block) && t.block!=BlockId::WATER && t.block!=BlockId::LAVA))
-            throw std::runtime_error("Invalid block tick");
+        validator.accept(t);
         parsed.push_back(t);
     }
     if (!reader.finished()) throw std::runtime_error("Unexpected block entity data");
@@ -1314,6 +1445,114 @@ DurableFile durableFile(const std::filesystem::path& relative) {
     if((folder=="chunks" && kind!='c') || (folder=="block_entities" && kind!='b') || (folder=="entities" && kind!='e' && kind!='p'))throw std::runtime_error("Invalid durable partition kind");
     return {parent,kind,std::stoi(match[2]),std::stoi(match[3])};
 }
+struct Checkpoint {
+    std::filesystem::path root;
+    std::map<std::filesystem::path,Bytes> files;
+    decltype(files)::iterator cursor;
+    std::vector<Envelope> envelopes;
+    size_t ordinal=0;
+    Bytes manifest;
+    bool published=false,done=false;
+    bool step();
+};
+thread_local Checkpoint* capturing=nullptr;
+thread_local std::vector<std::weak_ptr<Checkpoint>> outstanding;
+
+bool capturePartition(const std::filesystem::path& path,const Bytes& body) {
+    if (path.extension()!=".bin" || path.parent_path().filename()=="generated")return false;
+    if (capturing) {
+        const auto relative=path.lexically_relative(capturing->root);
+        if (relative.empty() || *relative.begin()==".." || !durableFile(relative).kind)return false;
+        capturing->files[relative]=body;
+        return true;
+    }
+    // An eviction or a direct metadata write may overtake the incremental
+    // writer. Finish the older snapshot first so it cannot replace newer data.
+    for(auto& weak:outstanding) {
+        auto pending=weak.lock();
+        if(!pending || pending->done)continue;
+        const auto relative=path.lexically_relative(pending->root);
+        if(pending->files.count(relative))while(!pending->step()){}
+    }
+    return false;
+}
+
+std::filesystem::path stagePath(std::filesystem::path path) {
+    path+=".tick-stage";
+    return path;
+}
+
+void recoverCheckpoint(const std::filesystem::path& root) {
+    const auto marker=root/".tick-commit";
+    if (!std::filesystem::exists(marker))return;
+    if (std::filesystem::is_symlink(std::filesystem::symlink_status(marker)))
+        throw std::runtime_error("Unsafe checkpoint marker");
+    Reader input(readChecked(marker).payload);
+    const auto tick=input.read<uint64_t>();
+    const auto count=input.read<uint32_t>();
+    if(!count || count>1000000)throw std::runtime_error("Invalid checkpoint size");
+    std::set<std::filesystem::path> targets;
+    std::vector<std::filesystem::path> publish;
+    for(uint32_t i=0;i<count;++i) {
+        const std::string encoded=input.readString();
+        if (encoded.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_/." )!=std::string::npos)
+            throw std::runtime_error("Invalid checkpoint path");
+        const std::filesystem::path relative(encoded);
+        if(relative.empty() || relative.has_root_path() || relative.lexically_normal()!=relative ||
+           *relative.begin()==".." || !targets.insert(relative).second)
+            throw std::runtime_error("Invalid checkpoint target");
+        const auto kind=durableFile(relative).kind;
+        if(!kind || kind=='m')throw std::runtime_error("Unexpected checkpoint partition");
+        auto path=root;
+        for(const auto& component:relative) {
+            path/=component;
+            if(std::filesystem::is_symlink(std::filesystem::symlink_status(path)))
+                throw std::runtime_error("Unsafe checkpoint partition");
+        }
+        const auto stage=stagePath(path);
+        if(std::filesystem::is_symlink(std::filesystem::symlink_status(stage)))
+            throw std::runtime_error("Unsafe staged partition");
+        const bool pending=std::filesystem::exists(stage);
+        const auto expected=input.read<uint64_t>();
+        if(checksum(readChecked(pending?stage:path).payload)!=expected)
+            throw std::runtime_error("Checkpoint partition checksum mismatch");
+        if(pending)publish.push_back(path);
+    }
+    if(!input.finished() || !targets.count("level.bin"))
+        throw std::runtime_error("Incomplete simulation checkpoint");
+    // Verify every staged or already-published file before the first rename.
+    for(const auto& path:publish) {
+        std::error_code error;
+        if(!Platform::replaceFileAtomically(stagePath(path),path,error))
+            throw std::filesystem::filesystem_error("Cannot publish tick "+std::to_string(tick),path,error);
+    }
+    std::filesystem::remove(marker);
+}
+
+bool Checkpoint::step() {
+    if(done)return true;
+    if(!published) {
+        if(cursor!=files.end()) {
+            auto it=cursor;
+            const auto& relative=it->first;
+            auto& data=it->second;
+            const auto& envelope=envelopes.at(ordinal);
+            writeEnvelope(stagePath(root/relative),data,&envelope);
+            appendString(manifest,relative.generic_string());
+            append(manifest,envelope.hash);
+            ++ordinal;
+            Bytes{}.swap(data);
+            ++cursor;
+            return false;
+        }
+        writeEnvelope(root/".tick-commit",manifest);
+        published=true;
+    }
+    recoverCheckpoint(root);
+    done=true;
+    return true;
+}
+
 std::string directoryForKey(const std::string& key) {
     if(key=="minecraftc:overworld")return "";
     if(key=="minecraftc:heaven")return "heaven";
@@ -1362,6 +1601,50 @@ bool disposable(const std::filesystem::path& relative,const std::vector<std::fil
         if(under(relative,dimension)&&cache(relative.lexically_relative(dimension)))return true;
     return false;
 }
+}
+
+std::function<bool()> captureSimulationCheckpoint(const std::filesystem::path& root,
+        uint64_t tick,const std::function<void()>& encode,
+        const SimulationCheckpoint::ParallelEncoder& parallel) {
+    if(capturing)throw std::logic_error("Nested simulation checkpoint");
+    for(auto& weak:outstanding)
+        if(auto previous=weak.lock();previous && previous->root==root)while(!previous->step()){}
+    std::erase_if(outstanding,[](const auto& weak){auto p=weak.lock();return !p || p->done;});
+    if(std::filesystem::exists(root/"level.bin")) {
+        (void)readChecked(root/"level.bin");
+        recoverCheckpoint(root);
+    }
+    SimulationCheckpoint::Encoding encoding;
+    auto state=std::make_shared<Checkpoint>();
+    state->root=root;
+    {
+        struct Reset { ~Reset(){capturing=nullptr;} } reset;
+        capturing=state.get();
+        encode();
+    }
+    if(!state->files.count("level.bin"))throw std::logic_error("Missing checkpoint metadata");
+    // Freeze registry data once. Each encoder owns one detached byte buffer,
+    // never a live entity, plugin callback, filesystem handle or world.
+    const auto palette=snapshotPalette();
+    std::vector<Bytes*> inputs;
+    for(auto& file:state->files)inputs.push_back(&file.second);
+    state->envelopes.resize(inputs.size());
+    const auto prepare=[&](size_t i){
+        auto& body=*inputs.at(i);
+        body.insert(body.begin(),palette.begin(),palette.end());
+        state->envelopes[i]=encodeEnvelope(body);
+    };
+    if(parallel)parallel(inputs.size(),prepare);
+    else for(size_t i=0;i<inputs.size();++i)prepare(i);
+    for(const auto& envelope:state->envelopes)
+        if(envelope.header.empty())throw std::logic_error("Incomplete checkpoint encoding");
+    state->cursor=state->files.begin();
+    append(state->manifest,tick);
+    append(state->manifest,static_cast<uint32_t>(state->files.size()));
+    std::function<bool()> step=[state] { return state->step(); };
+    outstanding.push_back(state);
+    encoding.commit();
+    return step;
 }
 
 void SaveStore::recoverFileTo(const std::filesystem::path& relative,const std::filesystem::path& destination) const {

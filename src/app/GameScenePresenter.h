@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 
 #include "core/RuntimeClock.h"
 #include "player/PlayerRenderer.h"
@@ -45,7 +46,8 @@ public:
                       bool sleeping = false,
                       const glm::ivec3& sleepBed = glm::ivec3(0),
                       const glm::vec3& sleepFacing = glm::vec3(0.0f, 0.0f, -1.0f),
-                      float sleepProgress = 0.0f);
+                      float sleepProgress = 0.0f, glm::dvec3 interpolation = {},
+                      std::optional<glm::vec2> angles = {});
     void render(const GameSession& session, IGameRenderer& renderer,
                 const ClientSettings& settings, Window& window,
                 const Localization& localization, GameState state,

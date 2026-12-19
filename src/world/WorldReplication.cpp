@@ -54,14 +54,17 @@ bool World::installReplicaEdits(int cx, int cz, const std::vector<std::pair<uint
             !indices.insert(edit.first).second) return false;
     m_lighting.rebuild();
     std::vector<glm::ivec3> changed;
+    std::vector<BlockEdit> writes;
+    writes.reserve(edits.size());
     for (const auto& edit : edits) {
         const int x = static_cast<int>(edit.first % 16), z = static_cast<int>((edit.first / 16) % 16);
         const int y = static_cast<int>(edit.first / 256) + Config::WORLD_MIN_Y;
-        chunk->setBlock(x, y, z, edit.second);
+        writes.push_back({{x,y,z},edit.second});
         changed.push_back({cx * 16 + x, y, cz * 16 + z});
-        for (const auto& offset : ChunkMesh::NEIGHBOR_DEPENDENCY_OFFSETS)
-            if (auto* neighbor = m_chunks.find(cx + offset[0], cz + offset[1])) neighbor->markDirty();
     }
+    chunk->installBlockBatch(BlockEditMode::Restore,writes);
+    for(const auto& offset:ChunkMesh::NEIGHBOR_DEPENDENCY_OFFSETS)
+        if(auto* neighbor=m_chunks.find(cx+offset[0],cz+offset[1]))neighbor->markDirty();
     m_lighting.updateLightingBatch(changed);
     return true;
 }

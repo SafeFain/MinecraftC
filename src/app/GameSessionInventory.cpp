@@ -187,6 +187,7 @@ InventoryWindowView GameSession::inventoryWindow() const {
 }
 void GameSession::openInventoryWindow(InventoryWindowKind kind, glm::ivec3 position) {
     if (!usesInventoryCommands()) return;
+    if (!lanJoining) finishPendingTick();
     if (lanJoining) {
         Lan::GameAction action; action.kind = Lan::ActionKind::OpenWindow; action.windowKind = kind; action.position = position;
         queueReplicaAction(std::move(action)); return;
@@ -195,6 +196,7 @@ void GameSession::openInventoryWindow(InventoryWindowKind kind, glm::ivec3 posit
 }
 void GameSession::submitInventoryAction(InventoryAction action) {
     if (!usesInventoryCommands()) return;
+    if (!lanJoining) finishPendingTick();
     if (lanJoining) {
         Lan::GameAction command; command.kind = Lan::ActionKind::Inventory; command.inventory = std::move(action);
         queueReplicaAction(std::move(command)); return;
@@ -205,6 +207,7 @@ void GameSession::submitInventoryAction(InventoryAction action) {
 }
 void GameSession::closeInventoryWindow() {
     if (!usesInventoryCommands()) return;
+    if (!lanJoining) finishPendingTick();
     if (lanJoining) { Lan::GameAction action; action.kind = Lan::ActionKind::CloseWindow; queueReplicaAction(std::move(action)); }
     else closeAuthorityWindow(player, simulation(), hostWindow, hostWindowView);
 }
@@ -233,11 +236,11 @@ void GameSession::applyLanAction(LanPlayerRuntime& guest, const Lan::GameAction&
         if(guest.loading||guest.dead||guest.sleep||action.command.empty()||action.command.front()!='/')return;
         guest.chatTokens=std::min(5.0f,guest.chatTokens+static_cast<float>(std::max(0.0,lanNow-guest.chatLast)));
         guest.chatLast=lanNow;if(guest.chatTokens<1)return;guest.chatTokens-=1;
-        const bool accepted=Plugins::commandDispatcher()&&Plugins::commandDispatcher()(action.command);
-        if(!accepted) {
-            const Lan::ChatMessage message{Lan::ChatKind::Message,"","Plugin command unavailable or restricted to the host"};
-            (void)lanHost.send(actorEvent.player_id,{Lan::MessageType::Chat,0,Lan::encodeChat(message)});
-        }
+        // Transport admission and rate limiting happen here. Gameplay callbacks
+        // wait for the next input freeze, even across multiple network polls.
+        if(guest.pendingPluginCommands.size()>=Lan::MAX_QUEUED_BYTES/(sizeof(Lan::GameAction)+512))
+            throw Lan::ProtocolError("Excessive queued plugin commands");
+        guest.pendingPluginCommands.push_back(action);
     } else if (action.kind == Lan::ActionKind::OpenWindow) {
         if (!guest.loading && !guest.dead && !guest.sleep && !guest.player.isSpectator()) {
             auto e=guest.player.pluginEvent(MC_USE_PRE);e.item=static_cast<uint16_t>(guest.player.activeItem().id);
@@ -300,7 +303,19 @@ void GameSession::applyLanAction(LanPlayerRuntime& guest, const Lan::GameAction&
 }
 
 bool GameSession::sendPluginCommand(const std::string& command) {
-    if(!lanJoining||!lanWorldReady()||lanClient.state()!=Lan::Client::State::Connected||replicaActions.size()>=32||command.empty()||command.size()>512||command.front()!='/')return false;
+    if(!lanJoining) {
+        if(!Plugins::commandDispatcher())return false;
+        // Like built-in console commands, local plugin commands return a
+        // synchronous result and can only observe a committed world.
+        finishPendingTick();
+        if(!Plugins::runtimeFault().empty())return true;
+        const Plugins::ActorScope actor(pluginContext());
+        const bool accepted=Plugins::commandDispatcher()(command);
+        if(accepted && services.flushPluginOperations && Plugins::runtimeFault().empty())
+            services.flushPluginOperations();
+        return accepted;
+    }
+    if(!lanWorldReady()||lanClient.state()!=Lan::Client::State::Connected||replicaActions.size()>=32||command.empty()||command.size()>512||command.front()!='/')return false;
     try{Lan::Writer validate;validate.text(command,512);}catch(const Lan::ProtocolError&){return false;}
     Lan::GameAction action;action.kind=Lan::ActionKind::PluginCommand;action.command=command;queueReplicaAction(std::move(action));return true;
 }

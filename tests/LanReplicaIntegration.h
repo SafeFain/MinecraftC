@@ -192,6 +192,9 @@ inline int run(const std::filesystem::path& assets) {
     for (int i = 0; i < 20; ++i) pump();
     {
         auto& stationWorld = SessionScenario::world(host);
+        // The sleep interval advances gravity ticks. Keep the workstation
+        // supported until it is removed for the villager fixture below.
+        stationWorld.setBlock(0,1,2,BlockId::STONE);
         stationWorld.setBlock(0,2,2,BlockId::ANVIL);
         guest.player.experience().setLevel(10);
         ItemStack tool{ItemId::IRON_PICKAXE,1,100};
@@ -236,12 +239,20 @@ inline int run(const std::filesystem::path& assets) {
     require(client.metadata().gameRules.integer(GameRuleId::PlayersSleepingPercentage) == 50,
             "authority rule changes reach replicas after bootstrap");
     SessionScenario::world(host).setBlock(0, 2, 2, BlockId::AIR);
+    SessionScenario::world(host).setBlock(0, 1, 2, BlockId::AIR);
     WorldMetadata::PersistedEntity savedVillager;
     savedVillager.type = static_cast<uint8_t>(EntityType::Villager); savedVillager.position = {.5, 1.01, 2.5}; savedVillager.health = 20;
     savedVillager.villager.profession = VillagerProfession::Fletcher;
     SessionScenario::entities(host).loadEntities({savedVillager});
     const auto villagerId = host.entityState().entities().back().id;
     for (int i = 0; i < 100 && !client.tradeEntity(villagerId); ++i) pump();
+    const auto* replicaVillager=client.tradeEntity(villagerId);
+    if (!replicaVillager || replicaVillager->villager.profession!=VillagerProfession::Fletcher) {
+        std::cerr<<"villager="<<villagerId<<" host_count="<<host.entityState().entities().size()
+                 <<" replica_count="<<client.entityState().entities().size()
+                 <<" profession="<<(replicaVillager?int(replicaVillager->villager.profession):-1)
+                 <<" disconnected="<<client.lanConnectionFailed()<<'\n';
+    }
     require(client.tradeEntity(villagerId) && client.tradeEntity(villagerId)->villager.profession == VillagerProfession::Fletcher,
             "server entity spawn and trade appearance reach the replica");
     const auto quote = villagerQuote(savedVillager.villager, 0);

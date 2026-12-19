@@ -2,6 +2,7 @@
 #include "HeavenContentFixture.h"
 #include "plugins/ContentQueries.h"
 #include "game/SaveStore.h"
+#include "game/SimulationCheckpoint.h"
 #include "entity/EntityLogic.h"
 #include "game/EntityTransferJournal.h"
 #include "Config.h"
@@ -175,9 +176,39 @@ int main() try {
         source.gameRules.set(GameRuleId::RandomTickSpeed, GameRuleValue::integer(17));
         source.gameRules.set(GameRuleId::Raids, GameRuleValue::boolean(false));
         source.gameRules.unknown.push_back({"future:sample", GameRuleValue::integer(-123)});
+        source.hostSimulation.velocity={2.5f,-4.5f,1.25f};
+        source.hostSimulation.portalInside=12.5;
+        source.hostSimulation.immunity=.25f;
+        source.hostSimulation.fishing.phase=3;
+        source.hostSimulation.fishing.slot=4;
+        source.hostSimulation.fishing.approachDuration=1.5f;
+        source.hostSimulation.fishing.random=12345678901234ULL;
+        source.dimensions[0].schedulerSequence=8000000000ULL;
+        source.dimensions[0].population={123,456,9,12,3.95f,.95f,3.5f,.75f,.05f};
         store.saveMetadata(source);
         require(store.exists(), "metadata file is created");
         const auto loaded = store.loadMetadata();
+        require(loaded.dimensions.at(0).schedulerSequence==8000000000ULL,"scheduler high water lost");
+        require(loaded.dimensions.at(0).population==source.dimensions.at(0).population,
+                "dimension population state lost");
+        auto invalidPopulation=source;
+        invalidPopulation.dimensions[0].population.experienceRandom=0;
+        bool refusedPopulation=false;
+        try {store.saveMetadata(invalidPopulation);}catch(const std::runtime_error&){refusedPopulation=true;}
+        require(refusedPopulation && store.loadMetadata().dimensions.at(0).population==source.dimensions.at(0).population,
+                "invalid population RNG replaced the snapshot");
+        require(loaded.hostSimulation.velocity==source.hostSimulation.velocity &&
+            loaded.hostSimulation.portalInside==12.5 && loaded.hostSimulation.immunity==.25f &&
+            loaded.hostSimulation.fishing.phase==3 && loaded.hostSimulation.fishing.slot==4 &&
+            loaded.hostSimulation.fishing.approachDuration==1.5f &&
+            loaded.hostSimulation.fishing.random==12345678901234ULL,"host continuation state roundtrip");
+        auto invalidHost=source;
+        invalidHost.hostSimulation.fishing.phase=255;
+        bool invalidHostRejected=false;
+        try { store.saveMetadata(invalidHost); }
+        catch(const std::runtime_error&) { invalidHostRejected=true; }
+        require(invalidHostRejected && store.loadMetadata().hostSimulation.fishing.phase==3,
+            "invalid host continuation replaced a valid save");
         require(loaded.displayName == source.displayName, "world name round trips");
         require(loaded.gameRules.boolean(GameRuleId::KeepInventory) &&
                 loaded.gameRules.integer(GameRuleId::RandomTickSpeed) == 17 &&
@@ -243,18 +274,164 @@ int main() try {
         require(chunkVillagers.size()==1 && chunkVillagers[0].villager.growthSeconds==1200 &&
             chunkVillagers[0].villager.food[0].count==6 && chunkVillagers[0].villager.reputation==-35,
             "v17 villager lifecycle fields failed chunk roundtrip");
-        for(uint32_t version=2;version<26;++version) {
+        for(uint32_t version=2;version<SAVE_FORMAT_VERSION;++version) {
             const auto dir=root/"old-format";
             std::filesystem::create_directories(dir);
             auto bytes=readBytes(store.worldDirectory()/"level.bin");
             writeLittleEndian(bytes,8,version,4);
             std::ofstream file(dir/"level.bin",std::ios::binary|std::ios::trunc);
             file.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());file.close();
+            const auto before=std::filesystem::last_write_time(dir/"level.bin");
             for(bool inspect:{true,false}) {
                 bool refused=false;
                 try{(void)SaveStore(dir).loadMetadata(inspect);}catch(const std::runtime_error&){refused=true;}
-                require(refused && readBytes(dir/"level.bin")==bytes,"legacy world must be refused untouched");
+                require(refused && std::filesystem::last_write_time(dir/"level.bin")==before && readBytes(dir/"level.bin")==bytes,"legacy world must be refused untouched");
             }
+        }
+        {
+            const auto folder=root/"checkpoint";
+            SaveStore snapshot(folder);
+            auto state=source;
+            snapshot.saveMetadata(state);
+            const auto oldTick=state.worldTicks;
+            ++state.worldTicks;
+            const auto encode=[&] {
+                snapshot.saveChunkOverrides(2,-3,{{42,BlockId::FLOWING_WATER_3}});
+                snapshot.saveMetadata(state);
+            };
+            bool refusedEncoding=false;
+            try {
+                captureSimulationCheckpoint(folder,state.worldTicks,encode,
+                    [](size_t,const auto& prepare) {
+                        prepare(0);
+                        throw std::runtime_error("injected encoder failure");
+                    });
+            } catch(const std::runtime_error& e) {
+                refusedEncoding=std::string_view(e.what())=="injected encoder failure";
+            }
+            require(refusedEncoding && snapshot.loadMetadata().worldTicks==oldTick &&
+                    !std::filesystem::exists(folder/".tick-commit"),"failed encoding became visible");
+            auto save=captureSimulationCheckpoint(folder,state.worldTicks,encode,
+                [](size_t count,const auto& prepare) {
+                    while(count)prepare(--count);
+                });
+            state.worldTicks+=100;
+            require(!save() && snapshot.loadMetadata().worldTicks==oldTick &&
+                snapshot.loadChunkOverrides(2,-3).empty(),"uncommitted snapshot leaked");
+            require(!save() && snapshot.loadMetadata().worldTicks==oldTick,"staging published too early");
+            // Interrupt after the manifest is durable but before any publication.
+            const auto staged=folder/"chunks"/"c.2.-3.bin.tick-stage";
+            const auto backup=folder/"suspended";
+            std::filesystem::rename(staged,backup);
+            bool refused=false;
+            try {save();} catch(const std::exception&) {refused=true;}
+            require(refused && std::filesystem::exists(folder/".tick-commit"),"incomplete checkpoint accepted");
+            save={};
+            std::filesystem::rename(backup,staged);
+            // Simulate a crash after the first rename. An already published
+            // file must be verified just as strictly as a staged partition.
+            const auto partition=folder/"chunks"/"c.2.-3.bin";
+            std::filesystem::rename(staged,partition);
+            const auto stagedLevel=folder/"level.bin.tick-stage";
+            std::filesystem::copy_file(stagedLevel,backup);
+            {
+                std::ofstream corrupt(stagedLevel,std::ios::binary|std::ios::trunc);
+                corrupt<<"invalid";
+            }
+            refused=false;
+            try { (void)snapshot.loadMetadata(); }catch(const std::exception&){refused=true;}
+            require(refused && std::filesystem::exists(folder/".tick-commit") &&
+                    std::filesystem::exists(partition),"partial checkpoint accepted a corrupt staged level");
+            std::filesystem::copy_file(backup,stagedLevel,std::filesystem::copy_options::overwrite_existing);
+            require(snapshot.loadMetadata().worldTicks==oldTick+1 &&
+                snapshot.loadChunkOverrides(2,-3).at(0).block==BlockId::FLOWING_WATER_3 &&
+                !std::filesystem::exists(folder/".tick-commit"),"interrupted checkpoint recovery");
+            // Abandon a later snapshot before publishing its manifest.
+            auto abandoned=captureSimulationCheckpoint(folder,state.worldTicks,[&] {
+                snapshot.saveChunkOverrides(2,-3,{{42,BlockId::STONE}});
+                snapshot.saveMetadata(state);
+            });
+            require(!abandoned(),"first staged partition published without manifest");
+            abandoned={};
+            require(snapshot.loadMetadata().worldTicks==oldTick+1 &&
+                    snapshot.loadChunkOverrides(2,-3).at(0).block==BlockId::FLOWING_WATER_3,
+                    "abandoned staging changed committed world");
+            auto next=captureSimulationCheckpoint(folder,state.worldTicks,encode);
+            while(!next()){}
+            require(snapshot.loadMetadata().worldTicks==state.worldTicks &&
+                    !std::filesystem::exists(staged),"retry did not replace abandoned staging");
+        }
+        // Reopen after each possible prefix of the publication renames,
+        // including a crash just before deleting the durable manifest.
+        for (int published=0;published<=3;++published) {
+            const auto folder=root/("checkpoint-publish-"+std::to_string(published));
+            SaveStore snapshot(folder);
+            auto state=source;
+            snapshot.saveMetadata(state);
+            ++state.worldTicks;
+            auto writer=captureSimulationCheckpoint(folder,state.worldTicks,[&] {
+                snapshot.saveChunkOverrides(-1,0,{{9,BlockId::STONE}});
+                snapshot.saveChunkOverrides(1,0,{{8,BlockId::SAND}});
+                snapshot.saveMetadata(state);
+            });
+            for(int n=0;n<3;++n)require(!writer(),"premature publication");
+            const std::filesystem::path targets[]={"chunks/c.-1.0.bin","chunks/c.1.0.bin","level.bin"};
+            const auto staged=[&](int i) {
+                auto path=folder/targets[i];
+                path+=".tick-stage";
+                return path;
+            };
+            // Force preflight to stop after publishing the manifest.
+            std::filesystem::rename(staged(0),folder/"held");
+            bool interrupted=false;
+            try {writer();} catch(const std::exception&) {interrupted=true;}
+            writer={};
+            require(interrupted && std::filesystem::exists(folder/".tick-commit"),"missing durable manifest");
+            std::filesystem::rename(folder/"held",staged(0));
+            for(int i=0;i<published;++i) {
+                if(i==2)std::filesystem::rename(folder/targets[i],folder/"previous-level");
+                std::filesystem::rename(staged(i),folder/targets[i]);
+            }
+            for(int reopen=0;reopen<2;++reopen) {
+                SaveStore recovered(folder);
+                require(recovered.loadMetadata().worldTicks==state.worldTicks &&
+                        recovered.loadChunkOverrides(-1,0).at(0).block==BlockId::STONE &&
+                        recovered.loadChunkOverrides(1,0).at(0).block==BlockId::SAND &&
+                        !std::filesystem::exists(folder/".tick-commit"),"non-idempotent checkpoint recovery");
+                for(int i=0;i<3;++i)require(!std::filesystem::exists(staged(i)),"unpublished partition");
+            }
+        }
+        // Interrupt each durable write in a three-partition transaction.
+        // Blocking only the temporary file leaves the previous commit readable.
+        for (int fault=0;fault<4;++fault) {
+            const auto folder=root/("checkpoint-write-"+std::to_string(fault));
+            SaveStore snapshot(folder);
+            auto state=source;
+            snapshot.saveMetadata(state);
+            const auto oldTick=state.worldTicks++;
+            auto writer=captureSimulationCheckpoint(folder,state.worldTicks,[&] {
+                snapshot.saveChunkOverrides(-1,0,{{9,BlockId::STONE}});
+                snapshot.saveChunkOverrides(1,0,{{8,BlockId::SAND}});
+                snapshot.saveMetadata(state);
+            });
+            const std::filesystem::path targets[]={
+                "chunks/c.-1.0.bin.tick-stage.tmp","chunks/c.1.0.bin.tick-stage.tmp",
+                "level.bin.tick-stage.tmp",".tick-commit.tmp"};
+            const auto blocked=folder/targets[fault];
+            std::filesystem::create_directories(blocked);
+            for(int n=0;n<fault;++n)require(!writer(),"writer published before fault");
+            bool failed=false;
+            try {writer();} catch(const std::exception&) {failed=true;}
+            require(failed && !std::filesystem::exists(folder/".tick-commit") &&
+                    snapshot.loadMetadata().worldTicks==oldTick &&
+                    snapshot.loadChunkOverrides(-1,0).empty() && snapshot.loadChunkOverrides(1,0).empty(),
+                    "failed write exposed an incomplete commit");
+            std::filesystem::remove(blocked);
+            while(!writer()) {}
+            require(snapshot.loadMetadata().worldTicks==oldTick+1 &&
+                    snapshot.loadChunkOverrides(-1,0).at(0).block==BlockId::STONE &&
+                    snapshot.loadChunkOverrides(1,0).at(0).block==BlockId::SAND,
+                    "retry after failed durable write lost a partition");
         }
         store.saveChunkEntityPopulationVersion(-3, 9, 1);
         require(store.loadChunkEntityPopulationVersion(-3, 9) == 1 &&
@@ -490,14 +667,30 @@ int main() try {
         furnace.value.burnRemaining = 900;
         furnace.value.burnTotal = 1600;
         furnace.value.cookProgress = 73;
+        PersistedBlockEntity timed;
+        timed.localIndex=51;
+        timed.value.type=BlockEntityType::Button;
+        timed.value.buttonRemaining=9;
+        timed.value.timerSequence=7000000001ULL;
+        timed.value.timerGeneration=7000000000ULL;
+        store.saveBlockEntities(9,-4,{timed});
+        const auto buttonClock=store.loadBlockEntities(9,-4).at(0).value;
+        require(buttonClock.timerSequence==timed.value.timerSequence &&
+                buttonClock.timerGeneration==timed.value.timerGeneration && buttonClock.buttonRemaining==9,
+                "button timer identity roundtrip");
         store.saveChunkOverrides(8,-4,{{1,BlockId::LEAVES,true},{2,BlockId::LEAVES,false}});
         const auto leaves=store.loadChunkOverrides(8,-4);
         require(leaves.size()==2 && leaves[0].persistentLeaf && !leaves[1].persistentLeaf,"leaf origin roundtrip");
-        store.saveBlockEntities(8,-4,{},{{7,2,BlockId::GRAVEL},{8,4,BlockId::WATER},{9,17,BlockId::STONE,true}});
+        store.saveBlockEntities(8,-4,{},{{7,2,BlockId::GRAVEL},{8,4,BlockId::WATER,false,7000000000ULL,188},{8,17,BlockId::STONE,true},{8,6,BlockId::LAVA}});
         const auto queued=store.loadChunkLoadBundle(8,-4,WorldGenContext::GENERATION_VERSION);
-        require(queued.ticks.size()==3 && queued.ticks[0].remaining==2 &&
-            queued.ticks[1].block==BlockId::WATER && queued.ticks[2].support &&
+        require(queued.ticks.size()==4 && queued.ticks[3].block==BlockId::LAVA && queued.ticks[0].remaining==2 &&
+            queued.ticks[1].generation==188 && queued.ticks[1].sequence==7000000000ULL && queued.ticks[1].block==BlockId::WATER && queued.ticks[2].support &&
             queued.ticks[2].remaining==17,"async gravity, fluid and support timers roundtrip");
+        bool duplicateRejected=false;
+        try { store.saveBlockEntities(8,-4,{},{{8,1,BlockId::WATER},{8,2,BlockId::WATER}}); }
+        catch(const std::runtime_error&) { duplicateRejected=true; }
+        require(duplicateRejected && store.loadChunkLoadBundle(8,-4,WorldGenContext::GENERATION_VERSION).ticks.size()==4,
+                "duplicate event must fail before replacing the partition");
         store.saveBlockEntities(-2, -7, {chest, furnace});
         const auto blockEntities = store.loadBlockEntities(-2, -7);
         require(blockEntities.size() == 2 &&
@@ -515,13 +708,30 @@ int main() try {
         arrow.ageSeconds = 4.5f;
         arrow.flags = 3;
         arrow.projectileDamage = 6.0f;
+        arrow.simulation.stuckSeconds=1.25f;
+        arrow.simulation.actionCooldown=.4f;
+        arrow.simulation.portalCooldown=.9f;
+        arrow.simulation.nativeAccumulator=.25f;
         store.saveChunkEntities(-62501, 62500, {arrow});
         const auto chunkEntities = store.loadChunkEntities(-62501, 62500);
         require(chunkEntities.size() == 1 &&
                 chunkEntities[0].position == arrow.position &&
                 chunkEntities[0].flags == 3 &&
-                chunkEntities[0].projectileDamage == 6.0f,
-                "partitioned arrow state preserves double precision");
+                chunkEntities[0].projectileDamage == 6.0f &&
+                chunkEntities[0].simulation.stuckSeconds==1.25f &&
+                chunkEntities[0].simulation.actionCooldown==.4f &&
+                chunkEntities[0].simulation.portalCooldown==.9f &&
+                chunkEntities[0].simulation.nativeAccumulator==.25f,
+                "partitioned arrow lost its position or simulation timers");
+        for(float invalid:{-1.f,std::numeric_limits<float>::infinity(),std::numeric_limits<float>::quiet_NaN()}) {
+            auto corrupt=arrow;
+            corrupt.simulation.immunity=invalid;
+            bool failed=false;
+            try {store.saveChunkEntities(-62501,62500,{corrupt});}
+            catch(const std::runtime_error&) {failed=true;}
+            require(failed && store.loadChunkEntities(-62501,62500).at(0).simulation.stuckSeconds==1.25f,
+                    "invalid simulation timer replaced the valid partition");
+        }
         store.saveChunkEntities(-62501, 62500, {});
         require(store.loadChunkEntities(-62501, 62500).empty(),
                 "empty entity partition clears stale records");
