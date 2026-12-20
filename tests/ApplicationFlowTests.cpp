@@ -619,6 +619,14 @@ int main(int argc,char** argv) try {
         require(harness.session.loadingSnapshot().phase ==
                     GameSession::LoadingPhase::Chunks,
                 "initial loading shows the chunk generation phase");
+        recordUi = true;
+        drawnLabels.clear();
+        harness.ui.render(harness.session, harness.settings, harness.inputs,
+                          *window, GameState::LoadingWorld, false);
+        recordUi = false;
+        require(drawnLabels.count("loading.generating") && drawnLabels.count("loading.preparing") &&
+                    drawnLabels.count("loading.waiting") && !drawnLabels.count("loading.lod"),
+                "preparation waits and disabled LOD has no progress row");
         require(loadWorld(harness.session, harness.stub, harness.clock),
                 "near chunks load with distant terrain disabled");
         require(harness.session.loadingSnapshot().phase ==
@@ -650,8 +658,11 @@ int main(int argc,char** argv) try {
         require(glassDraws.size()==1 && glassDraws.front().panel,
                 "world loading uses one glass panel");
         require(drawnLabels.count("loading.lod") == 1 &&
-                    drawnLabels.count("loading.preparing") == 0,
-                "the loading UI identifies distant terrain instead of completed chunks");
+                    drawnLabels.count("loading.preparing") == 1 &&
+                    drawnLabels.count("loading.generating") + drawnLabels.count("loading.cached") == 1 &&
+                    drawnLabels.at("loading.lod").x == drawnLabels.at("loading.preparing").x &&
+                    drawnLabels.at("loading.lod").y < drawnLabels.at("loading.preparing").y,
+                "aligned preparation and LOD rows remain visible together");
         recordUi = false;
         float previousFraction = loading.fraction;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
@@ -1549,12 +1560,65 @@ int main(int argc,char** argv) try {
         require(harness.session.pluginSetBlock(0, 201, 2, uint16_t(BlockId::AIR)),
                 "public block operation removes the pick-block target");
 
+        const auto checkGlass = [&] {
+            simulateGlass = true;
+            glassDraws.clear();
+            harness.ui.render(harness.session, harness.settings, harness.inputs,
+                              *window, GameState::Playing, false);
+            simulateGlass = false;
+            require(!glassDraws.empty() && std::all_of(glassDraws.begin(), glassDraws.end(),
+                        [](const auto& draw) { return draw.panel; }),
+                    "inventory glass is confined to background panels");
+        };
+        require(harness.session.pluginSetBlock(0, 201, 2, uint16_t(BlockId::CRAFTING_TABLE)),
+                "place a workbench within reach");
+        harness.router.dispatchGameplayAction(true, ButtonAction::Press);
+        require(harness.ui.inventoryOpen && !harness.ui.creativeCatalogOpen &&
+                    harness.ui.survivalInventory.craftingTable() &&
+                    !harness.ui.survivalInventory.canOpenCatalog() &&
+                    harness.session.inventoryWindow().kind == InventoryWindowKind::CraftingTable,
+                "using a workbench with a block in creative opens the independent 3x3 window");
+        checkGlass();
+        harness.ui.openCreativeCatalog();
+        require(!harness.ui.creativeCatalogOpen, "workbench cannot switch into the catalog");
+        harness.flow.closeInventory();
+        require(harness.session.inventoryWindow().kind == InventoryWindowKind::Closed &&
+                    !harness.ui.survivalInventory.craftingTable(), "workbench closes cleanly");
+        uint32_t actorDimension = 0;
+        auto* localPlayer = harness.session.pluginActor(0, actorDimension);
+        require(localPlayer != nullptr, "local actor for sneak interaction");
+        InputState sneak;
+        sneak.setVirtual(InputAction::Sneak, 1.f);
+        sneak.update({});
+        localPlayer->handleMovement(sneak, .05f);
+        harness.router.dispatchGameplayAction(true, ButtonAction::Press);
+        require(!harness.ui.inventoryOpen &&
+                    harness.session.worldState().getBlock(0, 201, 1) == BlockId::STONE,
+                "sneaking places the held block against the workbench");
+        harness.router.dispatchGameplayAction(true, ButtonAction::Release);
+        harness.session.pluginSetBlock(0, 201, 1, uint16_t(BlockId::AIR));
+        harness.session.inventory().slot(0).clear();
+        harness.router.dispatchGameplayAction(true, ButtonAction::Press);
+        require(harness.ui.survivalInventory.craftingTable(), "sneaking empty handed still opens the table");
+        harness.flow.closeInventory();
+        require(harness.session.pluginSetBlock(0, 201, 2, uint16_t(BlockId::CHEST)),
+                "replace workbench with a chest");
+        harness.router.dispatchGameplayAction(true, ButtonAction::Press);
+        require(harness.ui.containerOpen && !harness.ui.creativeCatalogOpen &&
+                    !harness.ui.playerInventoryViewOpen(*localPlayer), "only the chest receives input");
+        checkGlass();
+        harness.flow.closeInventory();
+        harness.session.pluginSetBlock(0, 201, 2, uint16_t(BlockId::AIR));
+
         // Java inventory shortcuts act on the hovered slot: number keys swap
         // with that hotbar slot, F swaps with offhand, and Q/Ctrl+Q drops.
         harness.flow.giveCreativeItem(ItemId::STONE, 0);
         harness.session.inventory().slot(9) = {ItemId::DIRT, 8, 0};
         harness.flow.openInventory();
+        require(harness.ui.creativeCatalogOpen, "inventory key still opens the creative catalog");
+        checkGlass();
         harness.flow.openPlayerInventoryView();
+        checkGlass();
         UIRenderer inertUi;
         Localization inertLocalization;
         inertUi.setLocalization(inertLocalization);

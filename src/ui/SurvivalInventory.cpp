@@ -74,7 +74,7 @@ void SurvivalInventoryScreen::layout(int screenWidth, int screenHeight) {
             Rect{originX-64,originY+(3-i)*(slot+gap),slot,slot};
     m_offhandRect=m_portraitLayout?Rect{originX+240,252,slot,slot}:
         Rect{originX+width+20,originY,slot,slot};
-    m_creativeCatalogRect = m_creativeAccess
+    m_creativeCatalogRect = canOpenCatalog()
         ? Rect{m_portraitLayout?296.0f:436.0f,m_portraitLayout?520.0f:432.0f,148,24}
         : Rect{};
     for (auto& r:m_inventoryRects) r=fit.transform(r);
@@ -84,7 +84,7 @@ void SurvivalInventoryScreen::layout(int screenWidth, int screenHeight) {
     m_outputRect=fit.transform(m_outputRect);m_offhandRect=fit.transform(m_offhandRect);
     m_previousRecipePageRect=fit.transform(m_previousRecipePageRect);
     m_nextRecipePageRect=fit.transform(m_nextRecipePageRect);
-    if (m_creativeAccess) m_creativeCatalogRect=fit.transform(m_creativeCatalogRect);
+    if (canOpenCatalog()) m_creativeCatalogRect=fit.transform(m_creativeCatalogRect);
 
 }
 
@@ -94,7 +94,7 @@ bool SurvivalInventoryScreen::contains(const Rect& rect, int x, int y) {
 }
 
 bool SurvivalInventoryScreen::creativeCatalogButtonContains(int x,int y) const {
-    return m_creativeAccess&&contains(m_creativeCatalogRect,x,y);
+    return canOpenCatalog()&&contains(m_creativeCatalogRect,x,y);
 }
 
 void SurvivalInventoryScreen::drawStack(
@@ -151,24 +151,27 @@ void SurvivalInventoryScreen::render(
     m_pointerX = mouseX;
     m_pointerY = mouseY;
     if(m_gamepadFocus){updateFocusPosition();mouseX=m_focusX;mouseY=m_focusY;}
-    ui.drawRect(0, 0, static_cast<float>(screenWidth), static_cast<float>(screenHeight),
-                glm::vec4(0, 0, 0, 0.62f));
     const auto drawSlot=[&](size_t index,const Rect& rect,const ItemStack& stack,bool hovered,bool selected=false) {
         auto& feedback=m_slotFeedback[index];
         drawStack(ui,rect,stack,hovered,selected||(m_gamepadFocus&&hovered),&feedback);
     };
     const float scale=m_layoutScale;
     UiTheme::panel(ui,m_panelRect.x,m_panelRect.y,m_panelRect.w,m_panelRect.h);
+    const float panelX = m_recipeRects[0].x - 8.0f*scale;
+    const float panelY = m_recipeRects[4].y - 8.0f*scale;
+    if (!m_availableRecipes.empty())
+        UiTheme::panel(ui, panelX, panelY, 96.0f*scale, 188.0f*scale, UiTheme::PANEL);
+    ui.endMenuGlass();
     const int craftSize=m_craftingTable?3:2;
     const float craftX=m_craftingRects[0].x;
     const float craftY=m_craftingRects[craftSize*craftSize-1].y;
-    const std::string title=ui.localization().text(
-        m_creativeAccess?"inventory.player_tab":"inventory.survival");
+    const std::string title = m_craftingTable ? ui.localization().itemName(ItemId::CRAFTING_TABLE)
+        : ui.localization().text(canOpenCatalog() ? "inventory.player_tab" : "inventory.survival");
     UiTheme::textWithShadow(ui,title,m_panelRect.x+20*scale,m_panelRect.y+(m_portraitLayout?520:432)*scale,
-        UiTheme::fittedScale(ui,title,2*scale,(m_creativeAccess?280:m_portraitLayout?420:560)*scale),UiTheme::TEXT);
+        UiTheme::fittedScale(ui,title,2*scale,(canOpenCatalog()?280:m_portraitLayout?420:560)*scale),UiTheme::TEXT);
     UiTheme::rect(ui,m_panelRect.x+20*scale,m_panelRect.y+248*scale,
                   m_panelRect.w-40*scale,1,UiTheme::BORDER);
-    if (m_creativeAccess) {
+    if (canOpenCatalog()) {
         UiTheme::button(ui,m_creativeCatalogRect.x,m_creativeCatalogRect.y,
             m_creativeCatalogRect.w,m_creativeCatalogRect.h,
             ui.localization().text("inventory.creative_tab"),UiTheme::WidgetState::Normal,false,.9f*scale);
@@ -193,9 +196,6 @@ void SurvivalInventoryScreen::render(
 
     ItemStack recipeTooltip;
     if (!m_availableRecipes.empty()) {
-        const float panelX = m_recipeRects[0].x - 8.0f*scale;
-        const float panelY = m_recipeRects[4].y - 8.0f*scale;
-        UiTheme::panel(ui, panelX, panelY, 96.0f*scale, 188.0f*scale, UiTheme::PANEL);
         const std::string recipeLabel =
             ui.localization().text("inventory.craftable_recipes");
         const auto headingLines=wrapTextPixels(recipeLabel,84*scale,

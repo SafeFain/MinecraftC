@@ -941,14 +941,23 @@ int main(int argc,char** argv) try {
         SettingsMenu pausedSettings(settings,[]{},[]{},localization,{},MenuBackdrop::World);
         draw("pause-settings",[&]{pausedScene();pausedSettings.render(ui,width,height);},3);
         draw("sleep",[&]{sleep.render(ui,width,height);});
-        draw("creative",[&]{creative.render(ui,width,height,width-16,height-16);});
-        draw("survival",[&]{survival.render(ui,width,height,0,0);});
+        const auto drawInventory = [&](const std::string& name, auto& screen) {
+            draw(name, [&] {
+                ui.drawRect(0,0,float(width),float(height),{.12f,.18f,.24f,1.f});
+                ui.beginMenuGlass({float(width)/2, float(height)/2});
+                if (!ui.menuGlass()) throw std::runtime_error("Inventory glass unavailable");
+                screen.render(ui,width,height,0,0);
+                if (ui.menuGlass()) throw std::runtime_error("Inventory glass leaked into controls");
+            });
+        };
+        drawInventory("creative", creative);
+        drawInventory("survival", survival);
         survival.setCraftingTable(true);
-        draw("crafting",[&]{survival.render(ui,width,height,0,0);});
-        draw("chest",[&]{container.render(ui,width,height,0,0);});
+        drawInventory("crafting", survival);
+        drawInventory("chest", container);
         access.block.type=BlockEntityType::Furnace;access.block.input=items.slot(0);
         access.block.burnRemaining=80;access.block.burnTotal=160;access.block.cookProgress=100;
-        draw("furnace",[&]{container.render(ui,width,height,0,0);});
+        drawInventory("furnace", container);
         access.block={};access.block.type=BlockEntityType::BrewingStand;
         access.block.chest[0]={ItemId::FIRE_RESISTANCE_POTION,1,0};access.block.chest[1]={ItemId::STRENGTH_POTION,1,0};access.block.chest[2]={ItemId::HEALING_POTION,1,0};
         access.block.chest[3]={ItemId::NETHER_WART,10,0};access.block.chest[4]={ItemId::BLAZE_POWDER,5,0};access.block.burnRemaining=16;access.block.cookProgress=200;
@@ -962,7 +971,7 @@ int main(int argc,char** argv) try {
             localization.setLanguage(language);draw("nether-smithing-"+std::string(languageCode(language)),[&]{container.render(ui,width,height,0,0);});
         }
         localization.setLanguage(Language::English);
-        draw("trades",[&]{trades.render(ui,width,height,0,0);});
+        drawInventory("trades", trades);
         draw("hud-touch",[&]{
             UiTheme::menuBackground(ui,width,height);hotbar.render(ui,width,height);touch.render(ui);
             for (int i=0;i<10;++i) UiTheme::sprite(ui,width*.5f-140+i*14,80,1.5f,

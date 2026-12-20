@@ -22,6 +22,13 @@ transfer, double-click gathering, left/right drag distribution, hovered-slot
 `1`-`9`/`F` swaps, and `Q`/`Ctrl+Q` dropping. Creative inventory also supports
 middle-click cloning and middle-button drag filling.
 
+In Creative and Survival, use a workstation or chest to open it. Sneak while
+holding a placeable block to place it against the target. With an empty hand,
+you can still open the interface while sneaking. A crafting table opens its
+own 3×3 grid. In Creative, close it and press the inventory key to browse
+the catalog. Inventory, workstation, storage and trade screens share a liquid
+glass backdrop with a solid panel fallback.
+
 ## Changing controls
 
 Open Settings > Controls and select keyboard and mouse or controller. Search

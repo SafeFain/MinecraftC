@@ -3,6 +3,7 @@
 #include "core/RuntimeClock.h"
 #include "ui/Menu.h"
 
+#include <glm/vec3.hpp>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -50,6 +51,8 @@ public:
     void openSubmenu(std::unique_ptr<Menu> submenu);
     void closeSubmenu();
     void openInventory();
+    void enterInventory(bool creativeCatalog);
+    void openCraftingTable(glm::ivec3 position);
     void closeInventory();
     void openCommandInput(const std::string& initialText = {});
     void closeCommandInput();

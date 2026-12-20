@@ -108,6 +108,8 @@ public:
         float phaseFraction = 0.0f;
         bool newWorld = false;
         LoadingReason reason = LoadingReason::World;
+        bool lodEnabled = false;
+        float lodFraction = 0.f;
     };
 
     explicit GameSession(const std::filesystem::path& savesDirectory,

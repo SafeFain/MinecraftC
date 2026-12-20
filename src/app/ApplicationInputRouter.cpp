@@ -103,8 +103,8 @@ void ApplicationInputRouter::handleFrameInput(float dt) {
         if (!m_inputs.uiPointerVisible) m_ui.mouseScreenX = m_ui.mouseScreenY = -10000;
 
         // Route to inventory hover if open
-        if (m_ui.inventoryOpen && pointerMoved) {
-            m_ui.inventory.onMouseMove(
+        if (m_ui.inventoryOpen && pointerMoved && !m_ui.tradeOpen) {
+            if (m_ui.creativeCatalogOpen) m_ui.inventory.onMouseMove(
                 static_cast<int>(m_ui.mouseScreenX),
                 static_cast<int>(m_ui.mouseScreenY));
             if (m_ui.containerOpen) m_ui.containerScreen.onMouseMove(
@@ -445,7 +445,8 @@ bool ApplicationInputRouter::dispatch(InputAction id, ButtonAction action, int m
         return true;
     }
 
-    if (action == ButtonAction::Press && m_ui.inventoryOpen && m_flow.state() == GameState::Playing) {
+    if (action == ButtonAction::Press && m_ui.inventoryOpen && !m_ui.tradeOpen &&
+        m_flow.state() == GameState::Playing) {
         for (int slot = 0; slot < 9; ++slot) {
             if (!keyBound(static_cast<InputAction>(static_cast<int>(InputAction::Hotbar1) + slot))) continue;
             if (m_ui.containerOpen)
@@ -657,8 +658,8 @@ void ApplicationInputRouter::dispatchUiTouchButton(
 
 void ApplicationInputRouter::dispatchUiTouchMove(const glm::vec2& position) {
     const int x = static_cast<int>(position.x), y = static_cast<int>(position.y);
-    if (m_ui.inventoryOpen) {
-        m_ui.inventory.onMouseMove(x, y);
+    if (m_ui.inventoryOpen && !m_ui.tradeOpen) {
+        if (m_ui.creativeCatalogOpen) m_ui.inventory.onMouseMove(x, y);
         if (m_ui.containerOpen) m_ui.containerScreen.onMouseMove(x, y);
         else if (m_ui.playerInventoryViewOpen(m_session.playerState())) m_ui.survivalInventory.onMouseMove(x, y);
     }
@@ -803,32 +804,28 @@ void ApplicationInputRouter::dispatchGameplayAction(bool use, ButtonAction actio
         if (const auto villager = m_session.useVillagerRay(3.0f)) {
             if (m_ui.tradeScreen.open(m_session, *villager)) {
                 m_session.pluginUse(true);
-                m_ui.containerOpen = false;
+                m_flow.enterInventory(false);
                 m_ui.tradeOpen = true;
-                m_ui.inventoryOpen = true;
-                m_window.setCursorLocked(false);
                 return;
             }
         }
-        auto hit = m_session.worldState().raycast(m_session.playerState().getEyePosition(), m_session.playerState().getForward(),
-                                   Config::REACH_DISTANCE);
-        if (hit) {
+        const auto& player = m_session.playerState();
+        const auto hit = m_session.worldState().raycast(player.getEyePosition(), player.getForward(),
+            player.isSurvival() ? 3.f : Config::REACH_DISTANCE);
+        const bool placing = player.sneakInput() && getItemProps(player.activeItem().id).placedBlock;
+        if (hit && !placing) {
             const BlockId target = m_session.worldState().getBlock(
                 hit->blockPos.x, hit->blockPos.y, hit->blockPos.z);
-            if (target == BlockId::CRAFTING_TABLE && m_session.playerState().isSurvival()) {
-                m_flow.openInventory();
-                m_ui.survivalInventory.setCraftingTable(true);
-                m_session.openInventoryWindow(InventoryWindowKind::CraftingTable, hit->blockPos);
+            if (target == BlockId::CRAFTING_TABLE) {
+                m_flow.openCraftingTable(hit->blockPos);
                 m_session.pluginUse(true);
                 return;
             }
             if (const auto kind=blockEntityTypeForBlock(target); (kind&&isInventoryContainer(*kind)) || workstationTypeForBlock(target)) {
                 if (m_ui.containerScreen.open(m_session, hit->blockPos)) {
                     m_session.pluginUse(true);
-                    m_ui.tradeOpen = false;
+                    m_flow.enterInventory(false);
                     m_ui.containerOpen = true;
-                    m_ui.inventoryOpen = true;
-                    m_window.setCursorLocked(false);
                     return;
                 }
             }
@@ -917,7 +914,7 @@ void ApplicationInputRouter::updateGamepadUi(RuntimeClock::Tick now) {
         } else if (m_ui.playerInventoryViewOpen(m_session.playerState())) {
             if (pressA) m_ui.survivalInventory.onGamepadAction(0);
             if (pressY) m_ui.survivalInventory.onGamepadAction(2);
-            if (pressX && m_session.playerState().gameMode() == GameMode::Creative) { m_ui.openCreativeCatalog(); }
+            if (pressX && m_ui.survivalInventory.canOpenCatalog()) m_ui.openCreativeCatalog();
             else if (pressX) m_ui.survivalInventory.onGamepadAction(1);
         } else {
             if (pressA) m_ui.inventory.onGamepadAction(true, [this](ItemId id) { m_flow.giveCreativeItem(id); });

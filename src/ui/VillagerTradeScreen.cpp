@@ -71,10 +71,9 @@ void VillagerTradeScreen::render(
     layout(width, height);
     const Entity* entity = m_access ? m_access->tradeEntity(m_entityId) : nullptr;
     if (!entity) return;
-    ui.drawRect(0, 0, static_cast<float>(width), static_cast<float>(height),
-                {0, 0, 0, .62f});
     const float scale=m_layoutScale;
     UiTheme::panel(ui,m_panelRect.x,m_panelRect.y,m_panelRect.w,m_panelRect.h);
+    ui.endMenuGlass();
     const std::string title=ui.localization().text("trade.profession."+
         std::string(villagerProfessionKey(entity->villager.profession)))+"  "+
         ui.localization().text("trade.level")+" "+std::to_string(entity->villager.level);

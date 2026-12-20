@@ -20,26 +20,27 @@ GameSession::LoadingSnapshot GameSession::loadingSnapshot() const {
         const auto progress = simulations[2]->world.generationProgress();
         const float fraction = progress.total == 0 ? 0.f :
             static_cast<float>(progress.completed) / static_cast<float>(progress.total);
-        return {progress, fraction * .75f, LoadingPhase::Chunks, fraction, false, LoadingReason::Dimension};
+        const bool lod = simulations[2]->world.lodEnabled();
+        return {progress, fraction / (lod ? 3.f : 2.f), LoadingPhase::Chunks,
+                fraction, false, LoadingReason::Dimension, lod, 0.f};
     }
     const StreamingProgress progress = loadingGenerationComplete
         ? world().loadingProgress() : world().generationProgress();
     const float chunkFraction = progress.total == 0 ? 0.0f :
         static_cast<float>(progress.completed) /
         static_cast<float>(progress.total);
-    const float lodFraction = world().lodCoverageFraction();
+    const bool lod = world().lodEnabled();
+    const float lodFraction = lod && loadingGenerationComplete ? world().lodCoverageFraction() : 0.f;
     LoadingPhase phase = loadingGenerationComplete
         ? LoadingPhase::PreparingChunks : LoadingPhase::Chunks;
     if (loadingGenerationComplete && progress.total > 0 &&
         progress.completed == progress.total && world().lodEnabled())
         phase = LoadingPhase::DistantTerrain;
-    return {progress,
-        loadingGenerationComplete
-            ? 0.75f + chunkFraction * 0.15f + lodFraction * 0.10f
-            : chunkFraction * 0.75f,
-        phase, phase == LoadingPhase::DistantTerrain
-            ? lodFraction : chunkFraction,
-        loadingNewWorld, loadingReason};
+    // The UI shows each counter separately. Keep a normalized summary for diagnostics.
+    const float completed = loadingGenerationComplete ? 1.f + chunkFraction + lodFraction : chunkFraction;
+    return {progress, completed / (lod ? 3.f : 2.f), phase,
+            phase == LoadingPhase::DistantTerrain ? lodFraction : chunkFraction,
+            loadingNewWorld, loadingReason, lod, lodFraction};
 }
 
 std::unique_ptr<WorldRecovery> GameSession::beginWorldRecovery(const std::string& id,const std::string& token,bool keepBackup) const {

@@ -35,9 +35,10 @@ are save **v27**, global generation **v23**, native Nether **v1**, optional Heav
   The advanced page independently
   toggles and scales Bloom, AO, sun shafts, reflections, atmosphere, material
   motion, ambient particles, and GI.
-- New and existing worlds show loading progress until the selected render radius is
-  ready. After chunk preparation, enabled far-terrain LOD has a separate loading
-  status with its coverage percentage. Exact LOD cache extraction and refinements
+- Aligned progress bars show chunk generation or loading, chunk preparation,
+  and far-terrain coverage when LOD is enabled. Once the first bar finishes,
+  preparation and LOD can advance together. Each row shows its own percentage
+  or a waiting label. Exact LOD cache extraction and refinements
   of already visible tiles continue during gameplay after initial coverage is ready.
   New worlds persist spawn caches; compatible caches bypass later generation.
 - One world seed deterministically controls terrain, biome, cave, ore, surface

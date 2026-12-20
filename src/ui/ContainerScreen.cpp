@@ -129,13 +129,13 @@ void ContainerScreen::render(UIRenderer& ui, int width, int height, int mx, int 
     if(m_gamepadFocus){updateFocusPosition();mx=m_focusX;my=m_focusY;}
     const BlockEntity* entity = m_access ? m_access->blockEntityAt(m_position) : nullptr;
     if (!entity) return;
-    ui.drawRect(0, 0, static_cast<float>(width), static_cast<float>(height), {0,0,0,.62f});
     const auto drawSlot=[&](size_t index,const Rect& rect,const ItemStack& stack,bool hovered,bool selected=false) {
         auto& feedback=m_slotFeedback[index];
         drawStack(ui,rect,stack,hovered,selected||(m_gamepadFocus&&hovered),&feedback);
     };
     const float scale=m_layoutScale;
     UiTheme::panel(ui,m_panelRect.x,m_panelRect.y,m_panelRect.w,m_panelRect.h);
+    ui.endMenuGlass();
     UiTheme::rect(ui,m_panelRect.x+16*scale,m_panelRect.y+242*scale,
                   m_panelRect.w-32*scale,1,UiTheme::BORDER);
     const std::string title=ui.localization().text(

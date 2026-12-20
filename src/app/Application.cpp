@@ -681,7 +681,11 @@ private:
             m_ui.commandOpen || m_session.isPlayerDead())
             m_session.cancelBowCharge();
         if (m_flow.state() == GameState::Playing) {
-            if (m_ui.containerOpen && (!m_ui.containerScreen.valid())) m_flow.closeInventory();
+            if (m_ui.containerOpen && !m_ui.containerScreen.valid()) m_flow.closeInventory();
+            if (m_ui.inventoryOpen && m_ui.survivalInventory.craftingTable() &&
+                !m_session.inventoryWindowPending() &&
+                m_session.inventoryWindow().kind != InventoryWindowKind::CraftingTable)
+                m_flow.closeInventory();
             if (m_ui.tradeOpen && !m_ui.tradeScreen.valid(
                     m_session.playerState().getEyePosition(),
                     m_session.playerState().getForward()))

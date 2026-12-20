@@ -28,6 +28,8 @@ public:
     ItemStack dropHovered(bool entireStack);
     void onClose();
     void setCraftingTable(bool enabled);
+    bool craftingTable() const { return m_craftingTable; }
+    bool canOpenCatalog() const { return m_creativeAccess && !m_craftingTable; }
     void setCreativeAccess(bool enabled) { m_creativeAccess = enabled; }
     bool creativeAccess() const { return m_creativeAccess; }
     bool creativeCatalogButtonContains(int x, int y) const;

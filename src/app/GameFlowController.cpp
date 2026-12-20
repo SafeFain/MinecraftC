@@ -130,12 +130,22 @@ void GameFlowController::respawnPlayer() {
 
 void GameFlowController::openInventory() {
     if (m_session.playerState().isSpectator()) return;
-    m_session.cancelBowCharge();
     m_session.openInventoryWindow(InventoryWindowKind::Player);
-    if (m_session.playerState().isSurvival() && !m_ui.inventoryOpen)
-        m_ui.survivalInventory.setCraftingTable(false);
-    m_ui.openInventory(
-        m_session.playerState().gameMode() == GameMode::Creative);
+    m_ui.survivalInventory.setCraftingTable(false);
+    enterInventory(m_session.playerState().gameMode() == GameMode::Creative);
+}
+
+void GameFlowController::openCraftingTable(glm::ivec3 position) {
+    if (m_session.playerState().isSpectator()) return;
+    m_session.openInventoryWindow(InventoryWindowKind::CraftingTable, position);
+    m_ui.survivalInventory.setCraftingTable(true);
+    enterInventory(false);
+}
+
+void GameFlowController::enterInventory(bool creativeCatalog) {
+    m_session.cancelBowCharge();
+    m_ui.survivalInventory.setCreativeAccess(m_session.playerState().gameMode() == GameMode::Creative);
+    m_ui.openInventory(creativeCatalog);
     m_session.setLocalControl(false);
     m_window.setCursorLocked(false);
 }
@@ -149,6 +159,7 @@ void GameFlowController::closeInventory() {
             m_session.dropContainerRemainder(stack);
         });
     } else if (playerInventoryViewOpen()) m_ui.survivalInventory.onClose();
+    m_ui.survivalInventory.setCraftingTable(false);
     m_ui.containerOpen = false;
     m_ui.tradeOpen = false;
     m_ui.inventoryOpen = false;

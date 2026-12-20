@@ -93,6 +93,9 @@ void GameUiController::render(
     if (inventoryOpen) {
         renderer.beginUIFrame(uiWidth, uiHeight);
         renderer.setOpacity(inventoryFade.value);
+        renderer.drawRect(0, 0, static_cast<float>(uiWidth), static_cast<float>(uiHeight),
+                          glm::vec4(0.f, 0.f, 0.f, .42f));
+        renderer.beginMenuGlass({static_cast<float>(mouseScreenX), static_cast<float>(mouseScreenY)});
         if (tradeOpen) {
             tradeScreen.render(renderer, uiWidth, uiHeight,
                 static_cast<int>(mouseScreenX), static_cast<int>(mouseScreenY));
@@ -108,6 +111,7 @@ void GameUiController::render(
                                static_cast<int>(mouseScreenX),
                                static_cast<int>(mouseScreenY));
         }
+        renderer.endMenuGlass();
         if ((settings.controlMode == ControlMode::Touch || (settings.controlMode == ControlMode::Auto && inputs.touchHudVisible))) {
             const TouchRect close = touchInventoryCloseRect(uiWidth,uiHeight);
             UiTheme::button(renderer,close.x,close.y,close.w,close.h,
@@ -278,31 +282,23 @@ void GameUiController::render(
     if (state == GameState::LoadingWorld) {
         const auto loading = session.loadingSnapshot();
         const auto& progress = loading.progress;
-        const float fraction = loading.fraction;
+        const bool preparing = loading.phase != GameSession::LoadingPhase::Chunks;
+        const float chunks = progress.total ? static_cast<float>(progress.completed) /
+            static_cast<float>(progress.total) : 0.f;
         renderer.beginUIFrame(uiWidth, uiHeight);
         UiTheme::menuBackground(renderer, static_cast<float>(uiWidth),
                                 static_cast<float>(uiHeight), true);
         renderer.beginMenuGlass({static_cast<float>(mouseScreenX), static_cast<float>(mouseScreenY)});
         const std::string title = session.joiningLan()&&!session.lanWorldReady()?localization.text("lan.connecting"):
             localization.format("loading.enter_dimension",{localization.dimensionName(session.activeDimension())});
-        const std::string status =
-            loading.phase == GameSession::LoadingPhase::DistantTerrain
-            ? localization.format("loading.lod", {
-                std::to_string(static_cast<int>(
-                    std::clamp(loading.phaseFraction, 0.0f, 1.0f) * 100.0f))})
-            : localization.format(
-                loading.phase == GameSession::LoadingPhase::PreparingChunks
-                    ? "loading.preparing" :
-                (loading.newWorld ? "loading.generating"
-                                   : "loading.cached"), {
-                std::to_string(progress.completed), std::to_string(progress.total)});
         const float barWidth=std::max(1.0f,std::min(420.0f,uiWidth-80.0f));
         const float panelW = barWidth + 64.0f;
         const float panelX = (uiWidth - panelW) * 0.5f;
         // Reserve the cancel action inside the same lens, even on short canvases.
         const float actionH = session.joiningLan() ? 52.f : 0.f;
-        const float fit = std::min(1.f,(uiHeight-16.f)/(150.f+actionH));
-        const float panelH = (150.f+actionH)*fit;
+        const float height = 76.f + (loading.lodEnabled ? 3.f : 2.f)*50.f + actionH;
+        const float fit = std::clamp((uiHeight-16.f)/height, .01f, 1.f);
+        const float panelH = height*fit;
         const float panelY = (uiHeight-panelH)*.5f;
         const float contentY = panelY+actionH*fit;
         UiTheme::panel(renderer, panelX, panelY, panelW, panelH,
@@ -312,15 +308,26 @@ void GameUiController::render(
         UiTheme::textWithShadow(renderer, title,
             (uiWidth - titleSize.x) * 0.5f, panelY + panelH - 48.f*fit,titleScale,
             UiTheme::TEXT_TITLE, 1.0f, 2.0f, -2.0f);
-        const float statusScale=UiTheme::fittedScale(renderer,status,1.2f*fit,panelW-40);
-        const auto statusSize=renderer.measureText(status,statusScale);
-        UiTheme::textWithShadow(renderer, status,
-            (uiWidth - statusSize.x) * 0.5f, contentY + 60.f*fit,statusScale,
-            glm::vec3(0.82f));
-        const float barX = panelX + 32.0f;
-        const float barY = contentY + 30.f*fit;
-        UiTheme::progressBar(renderer, barX, barY, barWidth, 10.f*fit, fraction,
-                             UiTheme::ACCENT);
+        const float barX = panelX + 32.f;
+        float barY = contentY + (loading.lodEnabled ? 122.f : 72.f)*fit;
+        auto row = [&](const char* key, float value, bool started) {
+            const auto label = localization.text(key);
+            const auto status = started
+                ? std::to_string(static_cast<int>(std::clamp(value,0.f,1.f)*100.f)) + "%"
+                : localization.text("loading.waiting");
+            const float scale = UiTheme::fittedScale(renderer,status,1.2f*fit,barWidth*.32f);
+            const float width = renderer.measureText(status,scale).x;
+            const float labelScale = UiTheme::fittedScale(renderer,label,1.2f*fit,barWidth-width-12.f);
+            UiTheme::textWithShadow(renderer,label,barX,barY+16.f*fit,labelScale,UiTheme::TEXT);
+            UiTheme::textWithShadow(renderer,status,barX+barWidth-width,barY+16.f*fit,scale,
+                                    started ? UiTheme::TEXT : UiTheme::TEXT_DIM);
+            UiTheme::progressBar(renderer,barX,barY,barWidth,9.f*fit,value,UiTheme::ACCENT);
+            barY -= 50.f*fit;
+        };
+        row(loading.newWorld ? "loading.generating" : "loading.cached",
+            preparing ? 1.f : chunks, preparing || progress.total > 0);
+        row("loading.preparing", preparing ? chunks : 0.f, preparing);
+        if (loading.lodEnabled) row("loading.lod", loading.lodFraction, preparing);
         if (session.joiningLan()) {
             const float cancelWidth = std::min(260.f, barWidth);
             lanCancelRect = {(uiWidth - cancelWidth) * .5f, panelY + 20.f*fit, cancelWidth, 40.f*fit};
@@ -401,6 +408,7 @@ void GameUiController::openInventory(bool creativeCatalog) {
 }
 
 void GameUiController::openCreativeCatalog() {
+    if (survivalInventory.craftingTable()) return;
     survivalInventory.onClose();
     creativeCatalogOpen = true;
     inventoryFade.value=0;
@@ -451,6 +459,7 @@ void GameUiController::resetCommandCompletion() {
 }
 
 bool GameUiController::playerInventoryViewOpen(const Player& player) const {
+    if (tradeOpen || containerOpen) return false;
     return player.isSurvival() ||
         (player.gameMode() == GameMode::Creative && !creativeCatalogOpen);
 }

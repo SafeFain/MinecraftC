@@ -91,11 +91,10 @@ void CreativeInventory::render(UIRenderer& ui,int width,int height,int mouseX,in
     if (m_gamepadFocus && !m_tabMode) updateSlotHover();
     const float slot=m_slotSize;
     constexpr float footer=34.0f,tabGapY=14.0f;
-    ui.drawRect(0,0,static_cast<float>(width),static_cast<float>(height),
-                glm::vec4(0.0f,0.0f,0.0f,.58f));
     const std::string title = ui.localization().text("inventory.creative");
     UiTheme::panel(ui,m_panelX,m_panelY,m_panelW,m_panelH,UiTheme::PANEL,
                    title,1.6f);
+    ui.endMenuGlass();
     const std::string page = ui.localization().format("inventory.page", {
         std::to_string(m_scrollRow + 1),
         std::to_string(std::max(1, m_totalRows - m_visibleRows + 1))});
