@@ -2,6 +2,7 @@
 #include "ui/UIColor.h"
 #include "ui/UILayout.h"
 #include "ui/UIStyle.h"
+#include "ui/ExperienceHud.h"
 #include "ui/MainMenuBrand.h"
 #include "ui/SettingsMenu.h"
 #include <cstdlib>
@@ -115,7 +116,17 @@ int main() {
                     panel.y+panel.h<size.y,"fitted screen respects all margins");
 
         }
-        const UiHotbarLayout bar(size.x);
+        const UiSurvivalLayout bar(size.x);
+        require(bar.heartX(0)==bar.x && std::abs(bar.foodX(0)+8*bar.pixel-bar.x-bar.width)<.001f,
+                "health and hunger anchor to opposite hotbar edges");
+        require(bar.xpY>bar.y+bar.height && bar.iconsY-bar.pixel>bar.xpY+8*bar.scale,
+                "hunger jitter clears XP and hotbar");
+        BrandCanvas hud;
+        Experience xp;
+        xp.restore(Experience::MAX_LEVEL,0);
+        renderExperienceHud(hud,xp,bar);
+        require(hud.label.x>bar.heartX(9)+8*bar.pixel && hud.label.x+hud.label.w<bar.foodX(9),
+                "even the longest level fits between status icons");
         require(bar.x>0&&bar.x+bar.width<size.x,"nine hotbar slots fit narrow screens");
     }
     const auto narrow=settingsButtonLayout(320,550,13,true,true);

@@ -344,7 +344,7 @@ int main(int argc,char** argv) try {
                     if(frame==3)VulkanDiagnostics::requestCapture(renderer);
                     renderer.beginFrame();renderer.setEnvironment(environment,camera);
                     renderer.renderParticles(particles,vp,{1,0,0},{0,1,0},0); // Visible even with weather/ambience disabled.
-                    ui.beginUIFrame(width,height);ui.drawRect(0,0,1,1,{0,0,0,1});if(hud)renderExperienceHud(ui,xp,width);ui.endUIFrame();
+                    ui.beginUIFrame(width,height);ui.drawRect(0,0,1,1,{0,0,0,1});if(hud)renderExperienceHud(ui,xp,UiSurvivalLayout(float(width)));ui.endUIFrame();
                     renderer.endFrame();
                 }
                 renderer.waitIdle();const auto result=VulkanDiagnostics::readCapture(renderer);
@@ -940,7 +940,11 @@ int main(int argc,char** argv) try {
         draw("pause",[&]{pausedScene();pause.render(ui,width,height);});
         SettingsMenu pausedSettings(settings,[]{},[]{},localization,{},MenuBackdrop::World);
         draw("pause-settings",[&]{pausedScene();pausedSettings.render(ui,width,height);},3);
-        draw("sleep",[&]{sleep.render(ui,width,height);});
+        draw("sleep",[&]{
+            pausedScene();
+            sleep.render(ui,width,height);
+            if (ui.menuGlass()) throw std::runtime_error("Sleep glass leaked into gameplay");
+        },3);
         const auto drawInventory = [&](const std::string& name, auto& screen) {
             draw(name, [&] {
                 ui.drawRect(0,0,float(width),float(height),{.12f,.18f,.24f,1.f});

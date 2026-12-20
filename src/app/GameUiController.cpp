@@ -466,63 +466,37 @@ bool GameUiController::playerInventoryViewOpen(const Player& player) const {
 
 void GameUiController::renderSurvivalHud(const Player& player, int screenWidth) {
     const auto& stats = player.survivalStats();
-    const UiHotbarLayout bar(screenWidth);
-    const float s=bar.scale;
-    const float unitW=12*s,gap=2*s;
-    renderExperienceHud(renderer,player.experience(),screenWidth);
-    const float y=bar.y+bar.height+29*s;
-    const float groupW = 10.0f * unitW + 9.0f * gap;
-    const float leftX = screenWidth * 0.5f - groupW - 10.0f*s;
-    const float rightX = screenWidth * 0.5f + 10.0f*s;
-    const float px=1.5f*s;  // pixel size for the icon sprites
+    const UiSurvivalLayout bar(static_cast<float>(screenWidth));
+    const float s = bar.scale;
+    const float px = bar.pixel;
+    const float y = bar.iconsY;
+    renderExperienceHud(renderer, player.experience(), bar);
     for (int i = 0; i < 10; ++i) {
-        const float healthFill = std::clamp(stats.health() - i * 2.0f, 0.0f, 2.0f) * 0.5f;
-        const float hungerFill = std::clamp(
-            static_cast<float>(stats.hunger()) - i * 2.0f, 0.0f, 2.0f) * 0.5f;
-        const float hx = leftX + i * (unitW + gap);
-        const float hungerJitter = stats.saturation() <= 0.0f &&
-            std::fmod(hudTime * 20.0f + i * 7.0f,
-                      std::max(1.0f, stats.hunger() * 3.0f + 1.0f)) < 1.0f
-            ? std::sin(hudTime * 91.0f + i * 3.1f) * 1.5f : 0.0f;
-        const float fx = rightX + (9 - i) * (unitW + gap);
-        auto heart = [&](float x, float fill) {
-            if (fill >= 1.0f)
-                UiTheme::sprite(renderer, x, y, px, UiTheme::HEART_FULL,
-                                UiTheme::HEART_PALETTE);
-            else if (fill > 0.0f)
-                UiTheme::sprite(renderer, x, y, px, UiTheme::HEART_HALF,
-                                UiTheme::HEART_PALETTE);
-            else
-                UiTheme::sprite(renderer, x, y, px, UiTheme::HEART_EMPTY,
-                                UiTheme::HEART_PALETTE);
-        };
-        auto food = [&](float x, float fill) {
-            if (fill >= 1.0f)
-                UiTheme::sprite(renderer, x, y + hungerJitter, px, UiTheme::HUNGER_FULL,
-                                UiTheme::HUNGER_PALETTE);
-            else if (fill > 0.0f)
-                UiTheme::sprite(renderer, x, y + hungerJitter, px, UiTheme::HUNGER_HALF,
-                                UiTheme::HUNGER_PALETTE);
-            else
-                UiTheme::sprite(renderer, x, y + hungerJitter, px, UiTheme::HUNGER_EMPTY,
-                                UiTheme::HUNGER_PALETTE);
-        };
-        heart(hx, healthFill);
-        food(fx, hungerFill);
+        const float health = stats.health() - i * 2.0f;
+        const int hunger = stats.hunger() - i * 2;
+        const float jitter = stats.saturation() <= 0.0f &&
+            std::fmod(hudTime * 20.0f + i * 7.0f, stats.hunger() * 3.0f + 1.0f) < 1.0f
+            ? std::sin(hudTime * 91.0f + i * 3.1f) * px : 0.0f;
+        UiTheme::sprite(renderer, bar.heartX(i), y, px,
+            health >= 2 ? UiTheme::HEART_FULL : health > 0 ? UiTheme::HEART_HALF : UiTheme::HEART_EMPTY,
+            UiTheme::HEART_PALETTE);
+        UiTheme::sprite(renderer, bar.foodX(i), y + jitter, px,
+            hunger >= 2 ? UiTheme::HUNGER_FULL : hunger > 0 ? UiTheme::HUNGER_HALF : UiTheme::HUNGER_EMPTY,
+            UiTheme::HUNGER_PALETTE);
     }
     constexpr const char* effectKeys[]={"effect.fireresistance","effect.strength","effect.regeneration","effect.healing","effect.harming","effect.weakness","effect.wither"};
     int effectRow=0;
     for(const auto& effect:player.statusEffects().active()) {
         const uint32_t seconds=(effect.remaining+19)/20;
         const auto label=localization.text(effectKeys[static_cast<size_t>(effect.type)])+" "+std::to_string(effect.amplifier+1)+"  "+std::to_string(seconds/60)+":"+(seconds%60<10?"0":"")+std::to_string(seconds%60);
-        UiTheme::textWithShadow(renderer,label,leftX,y+(62+14*effectRow++)*s,.85f*s,UiTheme::TEXT);
+        UiTheme::textWithShadow(renderer,label,bar.x,y+(76+14*effectRow++)*s,.85f*s,UiTheme::TEXT);
     }
     const int armor = totalArmorPoints(player.inventory());
     if (armor > 0) {
-        const float armorY=y+16*s;
+        const float armorY=y+10*px;
         for (int i = 0; i < 10; ++i) {
             const float fill = std::clamp((armor - i * 2) * 0.5f, 0.0f, 1.0f);
-            const float x = leftX + i * (unitW + gap);
+            const float x = bar.heartX(i);
             if (fill>=1)
                 UiTheme::sprite(renderer,x,armorY,px,UiTheme::ARMOR_FULL,UiTheme::ARMOR_PALETTE);
             else if (fill>0)
@@ -534,12 +508,12 @@ void GameUiController::renderSurvivalHud(const Player& player, int screenWidth) 
     if (player.underwater()) {
         const int bubbles = static_cast<int>(std::ceil(player.airFraction() * 10.0f));
         for (int i=0;i<10;++i) {
-            const float x = rightX + (9-i)*(unitW+gap);
+            const float x = bar.foodX(i) + .5f*px;
             if (i < bubbles)
-                UiTheme::sprite(renderer, x+s,y+16*s, px,
+                UiTheme::sprite(renderer, x,y+10*px, px,
                                 UiTheme::BUBBLE_FULL, UiTheme::BUBBLE_PALETTE);
             else
-                UiTheme::sprite(renderer, x+s,y+16*s, px,
+                UiTheme::sprite(renderer, x,y+10*px, px,
                                 UiTheme::BUBBLE_EMPTY, UiTheme::BUBBLE_PALETTE);
         }
     }
@@ -623,15 +597,11 @@ void GameUiController::renderAttackIndicator(
     }
 
     const UiHotbarLayout bar(screenWidth);
-    const float width=6,height=bar.slot;
-    if (bar.x<16) {
-        UiTheme::progressBar(renderer,bar.x+bar.width-36,bar.y+bar.height+3,
-                             28,4,strength,readyTarget?UiTheme::ACCENT:fill);
-    } else {
-        const float x=bar.x-12,y=bar.y+bar.padY;
-        UiTheme::rounded(renderer,x,y,width,height,3,background);
-        UiTheme::rounded(renderer,x,y,width,height*strength,3,readyTarget?UiTheme::ACCENT:fill);
-    }
+    const float width = 6 * bar.scale;
+    const float x = std::max(1.f, bar.x - width - 6 * bar.scale);
+    const float y = bar.y + bar.padY;
+    UiTheme::rounded(renderer,x,y,width,bar.slot,width*.5f,background);
+    UiTheme::rounded(renderer,x,y,width,bar.slot*strength,width*.5f,readyTarget?UiTheme::ACCENT:fill);
 }
 
 void GameUiController::updateMouseScreenPosition(Window& window) {

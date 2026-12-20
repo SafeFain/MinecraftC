@@ -46,6 +46,19 @@ struct UiHotbarLayout {
     }
 };
 
+struct UiSurvivalLayout : UiHotbarLayout {
+    float pixel, stride, xpY, iconsY, centerWidth;
+    explicit UiSurvivalLayout(float screenWidth) : UiHotbarLayout(screenWidth) {
+        pixel = 2.4f * scale;
+        stride = 9 * pixel;
+        xpY = y + height + 3 * scale;
+        iconsY = xpY + 12 * scale;
+        centerWidth = foodX(9) - (heartX(9) + 8 * pixel);
+    }
+    float heartX(int index) const { return x + index * stride; }
+    float foodX(int index) const { return x + width - 8 * pixel - index * stride; }
+};
+
 // Time-based feedback has no wall-clock/global state and never gates actions.
 struct UiTransition {
     float value=0;

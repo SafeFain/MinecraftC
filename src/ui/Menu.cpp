@@ -1077,7 +1077,7 @@ SleepMenu::SleepMenu(
 }
 
 void SleepMenu::render(UIRenderer& ui,int screenWidth,int screenHeight) {
-    ui.drawRect(0,0,screenWidth,screenHeight,UiTheme::OVERLAY);
+    const auto glass = drawBackdrop(ui,float(screenWidth),float(screenHeight),MenuBackdrop::World);
     for (auto& button : m_buttons) prepareButton(button);
     renderActionMenu(ui,screenWidth,screenHeight,
                      ui.localization().text("sleep.title"),m_buttons,1);

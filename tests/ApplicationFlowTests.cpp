@@ -814,10 +814,8 @@ int main(int argc,char** argv) try {
         verifyBackdrop(host,true);
         MainMenu home(callbacks,{},preferences,localization,nullptr);
         verifyBackdrop(home,false);
-        glassDraws.clear();
         SleepMenu sleep(callbacks,localization,DimensionId::Overworld);
-        sleep.render(ui,640,480);
-        require(glassDraws.empty(),"shared action layout keeps sleep controls unchanged");
+        verifyBackdrop(sleep,true);
         simulateGlass=false;
     }
 

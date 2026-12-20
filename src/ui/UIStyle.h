@@ -293,20 +293,17 @@ inline void sprite(T& ui, float x, float y, float px,
 
 inline constexpr std::array<glm::vec4, 10> HEART_PALETTE{{
     PX_TRANSPARENT,
-    glm::vec4(0.13f, 0.02f, 0.02f, 1.0f),   // 1 outline
-    glm::vec4(0.92f, 0.10f, 0.13f, 1.0f),   // 2 red
-    glm::vec4(1.0f, 0.55f, 0.55f, 1.0f),    // 3 highlight
-    PX_TRANSPARENT, PX_TRANSPARENT, PX_TRANSPARENT, PX_TRANSPARENT,
-    PX_TRANSPARENT, PX_TRANSPARENT}};
+    glm::vec4(.13f,.035f,.08f,1), glm::vec4(.98f,.16f,.25f,1),
+    glm::vec4(1,.83f,.79f,1), glm::vec4(.68f,.045f,.18f,1),
+    glm::vec4(.29f,.19f,.24f,1), glm::vec4(.44f,.31f,.36f,1),
+    PX_TRANSPARENT, PX_TRANSPARENT, PX_TRANSPARENT}};
 
 inline constexpr std::array<glm::vec4, 10> HUNGER_PALETTE{{
     PX_TRANSPARENT,
-    glm::vec4(0.15f, 0.08f, 0.02f, 1.0f),   // 1 outline
-    glm::vec4(0.93f, 0.47f, 0.10f, 1.0f),   // 2 meat
-    glm::vec4(1.0f, 0.78f, 0.40f, 1.0f),    // 3 meat highlight
-    glm::vec4(0.95f, 0.88f, 0.70f, 1.0f),   // 4 bone
-    PX_TRANSPARENT, PX_TRANSPARENT, PX_TRANSPARENT, PX_TRANSPARENT,
-    PX_TRANSPARENT}};
+    glm::vec4(.15f,.07f,.04f,1), glm::vec4(.96f,.47f,.12f,1),
+    glm::vec4(1,.81f,.39f,1), glm::vec4(.71f,.25f,.07f,1),
+    glm::vec4(.31f,.23f,.18f,1), glm::vec4(.48f,.37f,.28f,1),
+    glm::vec4(1,.94f,.74f,1), glm::vec4(.82f,.67f,.47f,1), PX_TRANSPARENT}};
 
 inline constexpr std::array<glm::vec4, 10> ARMOR_PALETTE{{
     PX_TRANSPARENT,
@@ -341,57 +338,59 @@ inline constexpr std::array<glm::vec4, 10> JOY_PALETTE{{
     PX_TRANSPARENT, PX_TRANSPARENT, PX_TRANSPARENT}};
 
 inline constexpr const char* HEART_FULL[] = {
-    ".22..22.",
-    "22332232",
-    "23333222",
-    "23333222",
-    ".233332.",
-    "..2332..",
-    "...22..."};
+    ".11..11.",
+    "13311221",
+    "13222221",
+    "12222241",
+    ".122241.",
+    ".122441.",
+    "..1441..",
+    "...11..."};
 inline constexpr const char* HEART_HALF[] = {
-    ".22..22.",
-    "2233..22",
-    "2333.222",
-    "2333.222",
-    ".233..2.",
-    "..23.2..",
-    "...22..."};
+    ".11..11.",
+    "13311551",
+    "13225551",
+    "12225551",
+    ".122561.",
+    ".124561.",
+    "..1461..",
+    "...11..."};
 inline constexpr const char* HEART_EMPTY[] = {
-    ".22..22.",
-    "22....22",
-    "2......2",
-    "2......2",
-    ".2....2.",
-    "..2..2..",
-    "...22..."};
-
+    ".11..11.",
+    "15511551",
+    "15555551",
+    "15555551",
+    ".155561.",
+    ".155661.",
+    "..1661..",
+    "...11..."};
 inline constexpr const char* HUNGER_FULL[] = {
-    "...222..",
-    "..22332.",
-    "..233322",
-    "..233322",
-    ".2233332",
-    ".4422332",
-    ".44.222.",
-    ".44....."};
+    "...1111.",
+    "..133221",
+    "..132241",
+    "..122241",
+    ".174441.",
+    "177111..",
+    "1781....",
+    ".11....."};
 inline constexpr const char* HUNGER_HALF[] = {
-    "...222..",
-    "..2232..",
-    "..233.22",
-    "..233.22",
-    ".2233.22",
-    ".4422.2.",
-    ".44.22..",
-    ".44....."};
+    "...1111.",
+    "..155221",
+    "..152241",
+    "..152241",
+    ".174441.",
+    "177111..",
+    "1781....",
+    ".11....."};
 inline constexpr const char* HUNGER_EMPTY[] = {
-    "...222..",
-    "..22.22.",
-    "..2...22",
-    "..2...22",
-    ".22...2.",
-    ".4....22",
-    ".4..22..",
-    ".4......"};
+    "...1111.",
+    "..155551",
+    "..155551",
+    "..155561",
+    ".156661.",
+    "155111..",
+    "1561....",
+    ".11....."};
 
 inline constexpr const char* ARMOR_FULL[] = {
     ".222222.",
