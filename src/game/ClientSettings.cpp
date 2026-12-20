@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 #include <system_error>
 #include <cmath>
@@ -123,11 +124,18 @@ void ClientSettings::resetBindings() {
         key(Key::Num3), key(Key::Num4), key(Key::Num5), key(Key::Num6),
         key(Key::Num7), key(Key::Num8), key(Key::Num9), wheel(1), wheel(-1),
         key(Key::F5), key(Key::Q), key(Key::Slash), mouse(MouseButton::Middle),
-        key(Key::F), key(Key::F11)};
+        key(Key::F), key(Key::F11),
+        key(Key::Up),key(Key::Down),key(Key::Left),key(Key::Right),key(Key::Enter),
+        key(Key::Escape),key(Key::Enter),key(Key::Tab),key(Key::Escape),key(Key::Escape)};
 }
 
 void ClientSettings::resetGamepadBindings() {
     gamepadBindings.fill({});
+    // Y is quick transfer inside containers. Keep B as the default close action.
+    gamepadBindings[actionIndex(InputAction::PackClose)] = {GamepadBindingType::Button, 1, 0, true};
+    int index = static_cast<int>(InputAction::MenuUp);
+    for (int code : {11, 12, 13, 14, 0, 1, 0, 2, 1, 6})
+        gamepadBindings[index++] = button(code);
     gamepadBindings[static_cast<size_t>(InputAction::MoveForward)] = axis(1, false);
     gamepadBindings[static_cast<size_t>(InputAction::MoveBackward)] = axis(1, true);
     gamepadBindings[static_cast<size_t>(InputAction::MoveLeft)] = axis(0, false);
@@ -256,7 +264,30 @@ ClientSettings ClientSettings::load(const std::filesystem::path& path) {
         const std::string name = line.substr(0, equals);
         const std::string value = line.substr(equals + 1);
         try {
-            if (name == "version") formatVersion = std::stoi(value);
+            if (name == "profile") {
+                std::istringstream row(value);
+                int d;
+                size_t n;
+                Profile profile;
+                if (row >> d >> n >> std::quoted(profile.name) >> std::quoted(profile.data) && d >= 0 &&
+                    d < 3 && n <= settings.profiles[d].size()) {
+                    if (n == settings.profiles[d].size())
+                        settings.profiles[d].push_back(profile);
+                    else
+                        settings.profiles[d][n] = profile;
+                }
+            } else if (name == "active" || name == "group") {
+                std::istringstream row(value);
+                Group group;
+                auto& t = group.slots;
+                if (row >> t[0] >> t[1] >> t[2]) {
+                    if (name == "active")
+                        settings.active = t;
+                    else if (row >> std::quoted(group.name))
+                        settings.groups.push_back(group);
+                }
+            } else if (name == "version")
+                formatVersion = std::stoi(value);
             else if (name == "render_distance") settings.renderDistance = std::stoi(value);
             else if (name == "lod_enabled") settings.lodEnabled = std::stoi(value) != 0;
             else if (name == "lod_distance") settings.lodDistanceChunks = std::stoi(value);
@@ -381,17 +412,30 @@ ClientSettings ClientSettings::load(const std::filesystem::path& path) {
             case VisualQuality::Ultra: settings.enhancedVisual.gi.distance = 256; break;
         }
     }
+    if (formatVersion >= 27) {
+        for (int d = 0; d < 3; ++d) {
+            if (settings.active[d] >= settings.profiles[d].size()) settings.active[d] = 0;
+            settings.restore(d, settings.profiles[d][settings.active[d]].data);
+        }
+    }
     settings.validate();
     // Named presets follow the current renderer budgets. Legacy and Custom
     // configurations retain every explicitly stored switch and strength.
     if(settings.graphicsPreset!=GraphicsPreset::Custom)
         settings.applyGraphicsPreset(settings.graphicsPreset);
+    settings.backupPending=formatVersion<27;
     return settings;
 }
 
 bool ClientSettings::save(const std::filesystem::path& path) const {
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
+    if (backupPending && std::filesystem::exists(path, error)) {
+        auto backup = path;
+        backup += ".pre-controls";
+        if (!std::filesystem::exists(backup, error) && !std::filesystem::copy_file(path, backup, error))
+            return false;
+    }
     auto temporary = path;
     temporary += ".tmp";
     std::ofstream output(temporary, std::ios::trunc);
@@ -456,6 +500,16 @@ bool ClientSettings::save(const std::filesystem::path& path) const {
     for (size_t i = 0; i < gamepadBindings.size(); ++i)
         output << "gamepad_binding." << i << '=' << static_cast<int>(gamepadBindings[i].type)
                << ',' << gamepadBindings[i].code << '\n';
+    output << "active=" << active[0] << ' ' << active[1] << ' ' << active[2] << '\n';
+    for (int d = 0; d < 3; ++d)
+        for (size_t i = 0; i < profiles[d].size(); ++i) {
+            const auto& profile = profiles[d][i];
+            output << "profile=" << d << ' ' << i << ' ' << std::quoted(profile.name) << ' '
+                   << std::quoted(i == active[d] ? snapshot(d) : profile.data) << '\n';
+        }
+    for (const auto& group : groups)
+        output << "group=" << group.slots[0] << ' ' << group.slots[1] << ' ' << group.slots[2] << ' '
+               << std::quoted(group.name) << '\n';
     output.close();
     if (!output) return false;
     if (Platform::replaceFileAtomically(temporary, path, error)) return true;
@@ -469,4 +523,92 @@ int effectiveGuiScale(int width, int height, int configuredScale) {
     while (scale < 4 && width / (scale + 1) >= 800 && height / (scale + 1) >= 450)
         ++scale;
     return scale;
+}
+
+std::string ClientSettings::snapshot(int device) const {
+    std::ostringstream out;
+    auto write = [&](const auto& table) {
+        for (const auto& primary : table) {
+            out << primary.overridden << ' ' << primary.more.size() << ' ';
+            eachBinding(primary, [&](const auto& b) {
+                if constexpr (requires { b.device; })
+                    out << int(b.device);
+                else
+                    out << int(b.type);
+                out << ' ' << b.code << ' ' << b.modifier << ' ';
+            });
+        }
+    };
+    if (device == 0)
+        write(bindings);
+    else if (device == 1)
+        write(gamepadBindings);
+    else {
+        out << customTouch << ' ' << touchLeftHanded << ' ' << touchControlSize << ' ' << touchControlOpacity
+            << ' ';
+        for (auto w : widgets)
+            out << w.x << ' ' << w.y << ' ' << w.size << ' ' << w.opacity << ' ' << int(w.action) << ' '
+                << w.gesture << ' ';
+    }
+    return out.str();
+}
+
+bool ClientSettings::restore(int device, const std::string& data) {
+    std::istringstream in(data);
+    auto read = [&](auto& table) {
+        auto next = table;
+        for (auto& primary : next) {
+            size_t count;
+            if (!(in >> primary.overridden >> count) || count > data.size() / 5) return false;
+            primary.more.clear();
+            for (size_t i = 0; i <= count; ++i) {
+                auto& b = i ? primary.more.emplace_back() : primary;
+                int kind;
+                if (!(in >> kind >> b.code >> b.modifier) || kind < 0 || kind > 3 || b.modifier < 0)
+                    return false;
+                if constexpr (requires { b.device; }) {
+                    if (b.modifier > 15 || (kind == 3 ? b.code != 1 && b.code != -1
+                                                      : b.code < 0 || b.code >= (kind == 2 ? 16 : 512)))
+                        return false;
+                    b.device = InputDevice(kind);
+                } else {
+                    if (b.modifier > 32 || b.code < 0 || b.code >= (kind <= 1 ? 32 : 16)) return false;
+                    b.type = GamepadBindingType(kind);
+                }
+            }
+        }
+        table = std::move(next);
+        return true;
+    };
+    if (device == 0) return read(bindings);
+    if (device == 1) return read(gamepadBindings);
+    bool custom, left;
+    float size, alpha;
+    if (!(in >> custom >> left >> size >> alpha)) return false;
+    std::vector<TouchWidget> next;
+    TouchWidget w;
+    int action;
+    while (in >> std::ws && !in.eof()) {
+        if (!(in >> w.x >> w.y >> w.size >> w.opacity >> action >> w.gesture) || action < 0 ||
+            action >= int(InputAction::MenuUp) || w.gesture < 0 || w.gesture > 6 ||
+            !(w.x >= 0 && w.x <= 1 && w.y >= 0 && w.y <= 1 && w.size > 0 && w.size <= 1 && w.opacity >= 0 &&
+              w.opacity <= 1))
+            return false;
+        w.action = InputAction(action);
+        next.push_back(w);
+    }
+    customTouch = custom;
+    touchLeftHanded = left;
+    touchControlSize = size;
+    touchControlOpacity = alpha;
+    widgets = std::move(next);
+    return true;
+}
+
+bool ClientSettings::selectProfile(int d, size_t slot) {
+    if (d < 0 || d >= 3 || slot >= profiles[d].size()) return false;
+    profiles[d][active[d]].data = snapshot(d);
+    if (!restore(d, profiles[d][slot].data)) return false;
+    active[d] = slot;
+    return true;
 }

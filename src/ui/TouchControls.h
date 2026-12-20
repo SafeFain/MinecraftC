@@ -15,7 +15,7 @@ class UIRenderer;
 
 enum class TouchCommand : uint8_t {
     AttackPress, AttackRelease, UsePress, UseRelease,
-    OpenInventory, OpenCommand, Pause, ChangePerspective, SelectHotbar
+    OpenInventory, OpenCommand, Pause, ChangePerspective, SelectHotbar, Press, Release
 };
 
 struct TouchCommandEvent {
@@ -28,6 +28,7 @@ struct TouchControlConfig {
     float size = 1.0f;
     float opacity = 0.65f;
     bool leftHanded = false;
+    const std::vector<TouchWidget>* widgets=nullptr;
 };
 
 struct TouchRect {
@@ -36,6 +37,12 @@ struct TouchRect {
         return px >= x && px <= x + w && py >= y && py <= y + h;
     }
 };
+
+inline TouchRect widgetRect(const TouchWidget& w,int width,int height) {
+    float side=w.size*std::min(width,height);
+    return {std::clamp(w.x*width-side/2,0.f,width-side),
+            std::clamp(w.y*height-side/2,0.f,height-side),side,side};
+}
 
 inline TouchRect touchInventoryCloseRect(int width, int height) {
     constexpr float size = 44.0f;
@@ -67,7 +74,17 @@ private:
         Move, Look, Jump, Sneak, Attack, Use, Inventory, Command, Pause,
         Perspective, Hotbar
     };
-    struct Capture { Target target; glm::vec2 last; int slot = -1; };
+    struct Capture {
+        Target target; glm::vec2 last; int slot=-1;
+        int widget=-1;
+        double started=0;
+        bool fired=false;
+    };
+    std::unordered_map<int,double> m_lastTap;
+public:
+    std::vector<TouchCommandEvent> pollGestures(double now);
+private:
+    double m_time=0;
 
     int m_width = 1, m_height = 1;
     TouchControlConfig m_config;

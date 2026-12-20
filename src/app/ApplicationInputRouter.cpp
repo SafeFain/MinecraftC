@@ -6,6 +6,7 @@
 #include "app/GameSession.h"
 #include "app/GameUiController.h"
 #include "core/Window.h"
+#include "core/GamepadManager.h"
 #include "game/ClientSettings.h"
 #include "core/Utf8.h"
 #include "player/Player.h"
@@ -49,24 +50,22 @@ void ApplicationInputRouter::beginFrame(RuntimeClock::Tick now,
     m_ui.updateTextInputArea(m_window, m_settings, m_inputs);
     m_inputs.beginFrame(m_window, m_settings, touchConfig(), m_ui.guiScale,
                         textInputWanted);
+    if(context()==InputContext::Game)
+        dispatchTouchCommands(m_inputs.touchControls.pollGestures(RuntimeClock::seconds(now)));
     updateLongPress();
-    if (m_flow.state() == GameState::Playing && !m_ui.inventoryOpen &&
-        !m_ui.commandOpen && !m_ui.activeMenu &&
-        m_inputs.state.pressed(InputAction::Perspective))
-        cyclePerspective();
-    if (m_flow.state() == GameState::Playing && !m_ui.inventoryOpen &&
-        !m_ui.commandOpen && !m_ui.activeMenu && !m_session.isPlayerDead() &&
-        m_inputs.state.pressed(InputAction::DropItem))
-        m_flow.dropSelectedItem();
-    if (m_flow.state() == GameState::Playing && !m_ui.inventoryOpen &&
-        !m_ui.commandOpen && !m_ui.activeMenu && !m_session.isPlayerDead() &&
-        m_inputs.state.pressed(InputAction::PickBlock))
-        m_flow.pickBlock();
-    if (m_flow.state() == GameState::Playing && !m_ui.inventoryOpen &&
-        !m_ui.commandOpen && !m_ui.activeMenu && !m_session.isPlayerDead() &&
-        m_inputs.state.pressed(InputAction::SwapOffhand))
-        m_flow.swapOffhand();
-    updateGamepadUi(now);
+    const auto before = context();
+    auto* bindingMenu = dynamic_cast<SettingsMenu*>(m_ui.activeMenu.get());
+    const bool capturing = bindingMenu && bindingMenu->capturingGamepad();
+    if (!m_inputs.uiTouch.active) samplePadActions();
+    if (!capturing && bindingMenu && bindingMenu == m_ui.activeMenu.get() &&
+        bindingMenu->capturingGamepad()) {
+        m_inputs.previousGamepadButtons = m_inputs.gamepadButtons;
+        return;
+    }
+    if (context() == before)
+        updateGamepadUi(now);
+    else
+        m_inputs.previousGamepadButtons = m_inputs.gamepadButtons;
 }
 
 void ApplicationInputRouter::handleFrameInput(float dt) {
@@ -124,13 +123,15 @@ void ApplicationInputRouter::handleFrameInput(float dt) {
 void ApplicationInputRouter::releaseGameplayActions() {
     handleGameplayAction(false, ButtonAction::Release);
     handleGameplayAction(true, ButtonAction::Release);
+    m_inputs.activeButtons.clear();
+    m_inputs.waiting.fill(false);
     m_inputs.touchControls.cancelAll();
     m_inputs.touchHudVisible = false;
 }
 
 TouchControlConfig ApplicationInputRouter::touchConfig() const {
     return {m_settings.touchSensitivity, m_settings.touchControlSize,
-            m_settings.touchControlOpacity, m_settings.touchLeftHanded};
+            m_settings.touchControlOpacity, m_settings.touchLeftHanded, &m_settings.widgets};
 }
 
 bool ApplicationInputRouter::touchUiVisible() const {
@@ -144,27 +145,27 @@ void ApplicationInputRouter::handleKeyEvent(
         handleTouch({{},TouchPhase::Cancel,0,0});
     if (action == ButtonAction::Press && m_settings.controlMode == ControlMode::Auto)
         m_inputs.touchHudVisible = false;
-    auto keyBound = [this, key](InputAction inputAction) {
-        const auto& binding = m_settings.bindings[static_cast<size_t>(inputAction)];
-        return binding.device == InputDevice::Keyboard && binding.code == key;
-    };
-    if (action == ButtonAction::Press && keyBound(InputAction::Fullscreen)) {
-        auto* settingsMenu = dynamic_cast<SettingsMenu*>(m_ui.activeMenu.get());
-        if (!settingsMenu || !settingsMenu->capturingKeyboardMouse()) {
-            m_window.toggleFullscreen();
-            return;
-        }
+    auto* settings = dynamic_cast<SettingsMenu*>(m_ui.activeMenu.get());
+    if (settings && (settings->capturingKeyboardMouse() || settings->capturingGamepad())) {
+        if (action == ButtonAction::Press) settings->onKeyPress(key, mods);
+        return;
     }
+    const auto id=lookup(InputDevice::Keyboard,key,mods);
+    if(action==ButtonAction::Release && m_inputs.activeButtons.contains(key)) {
+        dispatchButton(key,id,action,mods);
+        return;
+    }
+    if(id==InputAction::Fullscreen) { dispatch(id,action); return; }
     if (m_ui.containerOpen && m_ui.containerScreen.wantsTextInput() && (action == ButtonAction::Press || action == ButtonAction::Repeat) && m_ui.containerScreen.onKey(key,mods)) return;
     if (m_ui.commandOpen) {
         if (action == ButtonAction::Press) {
-            if (key == Key::Tab) {
+            if (id == InputAction::Complete) {
                 m_ui.completeCommand((mods & KeyModifier::Shift) != 0);
             } else {
                 m_ui.resetCommandCompletion();
-                if (key == Key::Escape) {
+                if (id == InputAction::Cancel) {
                     m_flow.closeCommandInput();
-                } else if (key == Key::Enter) {
+                } else if (id == InputAction::Send) {
                     m_flow.executeCommand();
                 } else if (key == Key::Backspace) {
                     m_ui.commandInput.backspace();
@@ -204,21 +205,13 @@ void ApplicationInputRouter::handleKeyEvent(
     // actions while visible.  This keeps Escape as “get up” during sleep
     // instead of opening the pause screen.
     if (action == ButtonAction::Press && m_ui.activeMenu) {
-        m_ui.activeMenu->onKeyPress(key, mods);
-        return;
-    }
-
-    if (action == ButtonAction::Press && keyBound(InputAction::Command) &&
-        m_flow.state() == GameState::Playing && !m_ui.activeMenu &&
-        !m_ui.inventoryOpen && !m_session.isPlayerDead()) {
-        m_flow.openCommandInput();
-        return;
-    }
-
-    if (action == ButtonAction::Press && keyBound(InputAction::DirectCommand) &&
-        m_flow.state() == GameState::Playing && !m_ui.activeMenu &&
-        !m_ui.inventoryOpen && !m_session.isPlayerDead()) {
-        m_flow.openCommandInput("/");
+        if (m_ui.activeMenu->wantsTextInput()) {
+            m_ui.activeMenu->onKeyPress(key, mods);
+            return;
+        }
+        if (!dispatch(id, action, mods) && ((key != Key::Enter && key != Key::Up && key != Key::Down &&
+                                             key != Key::Left && key != Key::Right)))
+            m_ui.activeMenu->onKeyPress(key, mods);
         return;
     }
 
@@ -234,123 +227,14 @@ void ApplicationInputRouter::handleKeyEvent(
         return;
     }
 
-    // E key — toggle creative inventory (Playing only, no menu active)
-    if (action == ButtonAction::Press && keyBound(InputAction::Inventory)) {
-        if (m_flow.state() == GameState::Playing && !m_ui.activeMenu &&
-            !m_session.playerState().isSpectator()) {
-            if (m_ui.inventoryOpen) {
-                m_flow.closeInventory();
-            } else {
-                m_flow.openInventory();
-            }
-            return;
-        }
-    }
-
-    // Discrete keyboard actions are handled in the event callback.
-    // The callback updates InputState immediately, so waiting until
-    // runFrame() would lose this press when beginFrame() clears edges.
-    if (action == ButtonAction::Press && keyBound(InputAction::Perspective) &&
-        m_flow.state() == GameState::Playing && !m_ui.activeMenu &&
-        !m_ui.inventoryOpen && !m_ui.commandOpen) {
-        cyclePerspective();
-        return;
-    }
-
-    if (action == ButtonAction::Press && keyBound(InputAction::DropItem) &&
-        m_flow.state() == GameState::Playing && !m_ui.activeMenu &&
-        !m_ui.inventoryOpen && !m_ui.commandOpen && !m_session.isPlayerDead()) {
-        m_flow.dropSelectedItem((mods & KeyModifier::Control) != 0);
-        return;
-    }
-
-    if (action == ButtonAction::Press && m_ui.inventoryOpen &&
-        m_flow.state() == GameState::Playing) {
-        for (int slot = 0; slot < 9; ++slot) {
-            if (!keyBound(static_cast<InputAction>(
-                    static_cast<int>(InputAction::Hotbar1) + slot))) continue;
-            if (m_ui.containerOpen) m_ui.containerScreen.swapHoveredWithHotbar(slot);
-            else if (m_ui.playerInventoryViewOpen(m_session.playerState()))
-                m_ui.survivalInventory.swapHoveredWithHotbar(slot);
-            else if (m_session.playerState().gameMode() == GameMode::Creative) {
-                const ItemId item = m_ui.inventory.hoveredItem();
-                if (item != ItemId::EMPTY) m_flow.giveCreativeItem(item, slot);
-            }
-            return;
-        }
-        if (keyBound(InputAction::SwapOffhand)) {
-            if (m_ui.containerOpen) m_ui.containerScreen.swapHoveredWithOffhand();
-            else if (m_ui.playerInventoryViewOpen(m_session.playerState()))
-                m_ui.survivalInventory.swapHoveredWithOffhand();
-            return;
-        }
-        if (keyBound(InputAction::DropItem)) {
-            ItemStack dropped;
-            const bool entire = (mods & KeyModifier::Control) != 0;
-            if (m_ui.containerOpen) dropped = m_ui.containerScreen.dropHovered(entire);
-            else if (m_ui.playerInventoryViewOpen(m_session.playerState()))
-                dropped = m_ui.survivalInventory.dropHovered(entire);
-            m_flow.dropInventoryItem(dropped);
-            return;
-        }
-    }
-
-    if (action == ButtonAction::Press && keyBound(InputAction::PickBlock) &&
-        m_flow.state() == GameState::Playing && !m_ui.activeMenu &&
-        !m_ui.inventoryOpen && !m_session.isPlayerDead()) {
-        m_flow.pickBlock();
-        return;
-    }
-
-    if (action == ButtonAction::Press && keyBound(InputAction::SwapOffhand) &&
-        m_flow.state() == GameState::Playing && !m_ui.activeMenu &&
-        !m_ui.inventoryOpen && !m_session.isPlayerDead()) {
-        m_flow.swapOffhand();
-        return;
-    }
-
-    // Number keys 1-9 — hotbar selection (Playing only)
-    for (int slot = 0; slot < 9 && action == ButtonAction::Press; ++slot) {
-        if (!keyBound(static_cast<InputAction>(
-                static_cast<int>(InputAction::Hotbar1) + slot))) continue;
-        if (m_flow.state() == GameState::Playing && !m_ui.activeMenu &&
-            !m_ui.inventoryOpen && !m_ui.commandOpen) {
-            m_ui.hotbar.selectSlot(slot);
-            m_session.queueSlot(m_ui.hotbar.getSelectedSlot());
-        }
-        break;
-    }
-
-    if ((keyBound(InputAction::Attack) || keyBound(InputAction::Use)) &&
-        m_flow.state() == GameState::Playing && !m_ui.inventoryOpen && !m_ui.commandOpen) {
-        if (keyBound(InputAction::Attack)) handleGameplayAction(false, action);
-        if (keyBound(InputAction::Use) && !m_ui.inventoryOpen) handleGameplayAction(true, action);
-        return;
-    }
-
+    if (dispatchButton(key,id,action,mods)) return;
     if (key == Key::Escape && action == ButtonAction::Press && m_flow.state() == GameState::LoadingWorld && m_session.joiningLan()) {
         m_flow.backToMainMenu(); return;
     }
-    // ESC handling
-    if (key == Key::Escape && action == ButtonAction::Press) {
-        // Close inventory first if open
-        if (m_ui.inventoryOpen) {
-            m_flow.closeInventory();
-            return;
-        }
-
-        if (m_flow.state() == GameState::Playing) {
-            // Pause the game
-            m_flow.pause();
-        } else if (m_flow.state() == GameState::Paused) {
-            // Resume (ESC in pause menu handled by menu itself)
-            // But just in case the menu hasn't handled it:
-            m_ui.menuCallbacks.onResume();
-        }
-        // In MainMenu, ESC does nothing
+    if (key==Key::Escape && action==ButtonAction::Press && m_ui.inventoryOpen) {
+        m_flow.closeInventory();
         return;
     }
-
     if (m_session.isPlayerDead() && action == ButtonAction::Press &&
         (key == Key::Enter || key == Key::Space)) {
         m_flow.respawnPlayer();
@@ -378,47 +262,14 @@ void ApplicationInputRouter::handleMouseButtonEvent(
     m_inputs.uiPointerVisible = true;
     if (action == ButtonAction::Press && m_settings.controlMode == ControlMode::Auto)
         m_inputs.touchHudVisible = false;
-    auto mouseBound = [this, button](InputAction inputAction) {
-        const auto& binding = m_settings.bindings[static_cast<size_t>(inputAction)];
-        return binding.device == InputDevice::Mouse && binding.code == button;
-    };
     m_ui.updateMouseScreenPosition(m_window);
     if (m_flow.state() == GameState::LoadingWorld && m_session.joiningLan() && button == MouseButton::Left &&
         action == ButtonAction::Release && m_ui.lanCancelContains(m_ui.mouseScreenX, m_ui.mouseScreenY)) {
         m_flow.backToMainMenu(); return;
     }
-    if (action == ButtonAction::Press && mouseBound(InputAction::Fullscreen)) {
-        auto* settingsMenu = dynamic_cast<SettingsMenu*>(m_ui.activeMenu.get());
-        if (!settingsMenu || !settingsMenu->capturingKeyboardMouse()) {
-            m_window.toggleFullscreen();
-            return;
-        }
-    }
-    if (action == ButtonAction::Press && m_flow.state() == GameState::Playing && !m_ui.activeMenu) {
-        if (mouseBound(InputAction::Command) && !m_ui.inventoryOpen && !m_session.isPlayerDead()) {
-            m_flow.openCommandInput(); return;
-        }
-        if (mouseBound(InputAction::DirectCommand) && !m_ui.inventoryOpen && !m_session.isPlayerDead()) {
-            m_flow.openCommandInput("/"); return;
-        }
-        if (mouseBound(InputAction::Inventory) && !m_ui.commandOpen && !m_session.playerState().isSpectator()) {
-            if (m_ui.inventoryOpen) m_flow.closeInventory(); else m_flow.openInventory(); return;
-        }
-        if (mouseBound(InputAction::Perspective) && !m_ui.inventoryOpen && !m_ui.commandOpen) {
-            cyclePerspective(); return;
-        }
-        if (mouseBound(InputAction::DropItem) && !m_ui.inventoryOpen && !m_ui.commandOpen &&
-            !m_session.isPlayerDead()) { m_flow.dropSelectedItem(); return; }
-        if (mouseBound(InputAction::PickBlock) && !m_ui.inventoryOpen && !m_ui.commandOpen &&
-            !m_session.isPlayerDead()) { m_flow.pickBlock(); return; }
-        if (mouseBound(InputAction::SwapOffhand) && !m_ui.inventoryOpen && !m_ui.commandOpen &&
-            !m_session.isPlayerDead()) { m_flow.swapOffhand(); return; }
-        for (int slot = 0; slot < 9; ++slot) if (mouseBound(static_cast<InputAction>(
-            static_cast<int>(InputAction::Hotbar1) + slot))) {
-            m_ui.hotbar.selectSlot(slot);
-            m_session.queueSlot(slot);
-        }
-    }
+    auto* settings=dynamic_cast<SettingsMenu*>(m_ui.activeMenu.get());
+    if(!(settings && settings->capturingKeyboardMouse()) &&
+       dispatchButton(Key::Count+button,lookup(InputDevice::Mouse,button,mods),action,mods)) return;
     if (m_ui.inventoryOpen && (m_ui.tradeOpen ||
         m_ui.playerInventoryViewOpen(m_session.playerState()) || m_ui.containerOpen) &&
         (action == ButtonAction::Press || action == ButtonAction::Release)) {
@@ -437,13 +288,6 @@ void ApplicationInputRouter::handleMouseButtonEvent(
             button, action, static_cast<int>(m_ui.mouseScreenX), static_cast<int>(m_ui.mouseScreenY), mods);
         else m_ui.survivalInventory.onMouseButton(button, action,
             static_cast<int>(m_ui.mouseScreenX), static_cast<int>(m_ui.mouseScreenY), mods);
-        return;
-    }
-    if (!m_ui.inventoryOpen && !m_ui.commandOpen && !m_ui.activeMenu &&
-        m_flow.state() == GameState::Playing &&
-        (mouseBound(InputAction::Attack) || mouseBound(InputAction::Use))) {
-        if (mouseBound(InputAction::Attack)) handleGameplayAction(false, action);
-        if (mouseBound(InputAction::Use) && !m_ui.inventoryOpen) handleGameplayAction(true, action);
         return;
     }
     if (action == ButtonAction::Press || action == ButtonAction::Release) {
@@ -465,56 +309,277 @@ void ApplicationInputRouter::handleMouseButtonEvent(
 }
 
 void ApplicationInputRouter::handleScrollEvent(double, double yoffset) {
-    if (m_ui.activeMenu) { m_ui.activeMenu->onScroll(yoffset); return; }
+    if (m_ui.activeMenu) {
+        auto* settings = dynamic_cast<SettingsMenu*>(m_ui.activeMenu.get());
+        if (settings && settings->capturingKeyboardMouse())
+            m_ui.activeMenu->onScroll(yoffset);
+        else if (!dispatch(lookup(InputDevice::Wheel, yoffset > 0 ? 1 : -1, 0), ButtonAction::Press))
+            m_ui.activeMenu->onScroll(yoffset);
+        return;
+    }
     if (m_ui.inventoryOpen && m_session.playerState().gameMode() == GameMode::Creative &&
         m_ui.creativeCatalogOpen && !m_ui.containerOpen && !m_ui.tradeOpen) {
         m_ui.inventory.onScroll(yoffset);
         return;
     }
-    auto wheelBound = [this, yoffset](InputAction action) {
-        const auto& binding = m_settings.bindings[static_cast<size_t>(action)];
-        return binding.device == InputDevice::Wheel && binding.code == (yoffset > 0 ? 1 : -1);
-    };
-    if (m_flow.state() == GameState::Playing && !m_ui.commandOpen) {
-        if (wheelBound(InputAction::Fullscreen)) { m_window.toggleFullscreen(); return; }
-        if (wheelBound(InputAction::Inventory) && !m_session.playerState().isSpectator()) {
-            if (m_ui.inventoryOpen) m_flow.closeInventory(); else m_flow.openInventory(); return;
+    if (!yoffset) return;
+    int mods = 0;
+    for (int key = 224; key <= 231; ++key)
+        if (m_inputs.keys[key]) mods |= 1 << ((key % 4 == 0) ? 1 : (key % 4 == 1) ? 0 : key % 4);
+    const auto id = lookup(InputDevice::Wheel, yoffset > 0 ? 1 : -1, mods);
+    constexpr int wheelSource=Key::Count+MouseButton::Count+64+int(InputAction::Count);
+    dispatchButton(wheelSource,id,ButtonAction::Press,mods);
+    if(id==InputAction::Attack||id==InputAction::Use) dispatchButton(wheelSource,id,ButtonAction::Release);
+}
+
+InputContext ApplicationInputRouter::context() const {
+    if (m_ui.activeMenu) return InputContext::Menu;
+    if (m_ui.commandOpen) return InputContext::Chat;
+    return m_ui.inventoryOpen ? InputContext::Pack : InputContext::Game;
+}
+
+InputAction ApplicationInputRouter::lookup(InputDevice device, int code, int mods) const {
+    return resolveAction(m_settings.bindings, context(), [&](const InputBinding& b) {
+        return b.device == device && b.code == code && (mods & b.modifier) == b.modifier;
+    });
+}
+
+bool ApplicationInputRouter::dispatchButton(int source,InputAction id,ButtonAction phase,int mods) {
+    auto& held=m_inputs.activeButtons;
+    if(phase==ButtonAction::Release) {
+        auto it=held.find(source);
+        if(it==held.end()) return false;
+        id=it->second;
+        held.erase(it);
+        for(const auto& entry:held) if(entry.second==id) return true;
+        return dispatch(id,phase,mods);
+    }
+    if(id==InputAction::Attack || id==InputAction::Use) {
+        if(phase!=ButtonAction::Press) return true;
+        const bool active=std::any_of(held.begin(),held.end(),[id](const auto& entry){return entry.second==id;});
+        held[source]=id;
+        if(active) return true;
+    }
+    return dispatch(id,phase,mods);
+}
+
+bool ApplicationInputRouter::dispatch(InputAction id, ButtonAction action, int mods) {
+    if (id == InputAction::Count) return false;
+    if (id == InputAction::Fullscreen) {
+        if (action == ButtonAction::Press) m_window.toggleFullscreen();
+        return true;
+    }
+    if (m_ui.activeMenu) {
+        if (id < InputAction::MenuUp || id > InputAction::Back) return false;
+        constexpr int keys[] = {Key::Up, Key::Down, Key::Left, Key::Right, Key::Enter, Key::Escape};
+        if (action == ButtonAction::Press)
+            m_ui.activeMenu->onKeyPress(keys[int(id) - int(InputAction::MenuUp)], mods);
+        return true;
+    }
+    if (m_ui.commandOpen) {
+        if (action != ButtonAction::Press) return false;
+        if (id == InputAction::Send)
+            m_flow.executeCommand();
+        else if (id == InputAction::Cancel)
+            m_flow.closeCommandInput();
+        else if (id == InputAction::Complete)
+            m_ui.completeCommand((mods & KeyModifier::Shift) != 0);
+        else
+            return false;
+        return true;
+    }
+    if (m_flow.state() != GameState::Playing) return false;
+    if (action==ButtonAction::Press && !m_ui.inventoryOpen &&
+        (id==InputAction::Pause || id==InputAction::Inventory || id==InputAction::Command ||
+         id==InputAction::DirectCommand))
+        releaseGameplayActions();
+    if (action == ButtonAction::Press && !m_ui.inventoryOpen) {
+        if (id == InputAction::Pause) {
+            m_flow.pause();
+            return true;
         }
-        if (wheelBound(InputAction::Command) && !m_ui.inventoryOpen && !m_session.isPlayerDead()) {
-            m_flow.openCommandInput(); return;
-        }
-        if (wheelBound(InputAction::DirectCommand) && !m_ui.inventoryOpen && !m_session.isPlayerDead()) {
-            m_flow.openCommandInput("/"); return;
-        }
-        if (wheelBound(InputAction::Perspective) && !m_ui.inventoryOpen) { cyclePerspective(); return; }
-        if (wheelBound(InputAction::DropItem) && !m_ui.inventoryOpen && !m_session.isPlayerDead()) {
-            m_flow.dropSelectedItem(); return;
-        }
-        if (wheelBound(InputAction::PickBlock) && !m_ui.inventoryOpen && !m_session.isPlayerDead()) {
-            m_flow.pickBlock(); return;
-        }
-        if (wheelBound(InputAction::SwapOffhand) && !m_ui.inventoryOpen && !m_session.isPlayerDead()) {
-            m_flow.swapOffhand(); return;
-        }
-        for (int slot = 0; slot < 9; ++slot)
-            if (wheelBound(static_cast<InputAction>(static_cast<int>(InputAction::Hotbar1) + slot)))
-                m_ui.hotbar.selectSlot(slot);
-        if (!m_ui.inventoryOpen) {
-            if (wheelBound(InputAction::Attack)) {
-                handleGameplayAction(false, ButtonAction::Press);
-                handleGameplayAction(false, ButtonAction::Release);
-            }
-            if (wheelBound(InputAction::Use)) {
-                handleGameplayAction(true, ButtonAction::Press);
-                if (!m_ui.inventoryOpen) handleGameplayAction(true, ButtonAction::Release);
-            }
+        if (id == InputAction::PreviousSlot || id == InputAction::NextSlot) {
+            m_ui.hotbar.onScroll(id == InputAction::PreviousSlot ? 1.0 : -1.0);
+            m_session.queueSlot(m_ui.hotbar.getSelectedSlot());
+            return true;
         }
     }
-    if (m_flow.state() == GameState::Playing && !m_ui.activeMenu &&
-        !m_ui.inventoryOpen && !m_ui.commandOpen) {
-        if (m_inputs.state.pressed(InputAction::PreviousSlot)) m_ui.hotbar.onScroll(1.0);
-        if (m_inputs.state.pressed(InputAction::NextSlot)) m_ui.hotbar.onScroll(-1.0);
-        m_session.queueSlot(m_ui.hotbar.getSelectedSlot());
+    auto keyBound = [id](InputAction a) { return a == id; };
+    if (action == ButtonAction::Press && keyBound(InputAction::Command) &&
+        m_flow.state() == GameState::Playing && !m_ui.activeMenu && !m_ui.inventoryOpen &&
+        !m_session.isPlayerDead()) {
+        m_flow.openCommandInput();
+        return true;
+    }
+
+    if (action == ButtonAction::Press && keyBound(InputAction::DirectCommand) &&
+        m_flow.state() == GameState::Playing && !m_ui.activeMenu && !m_ui.inventoryOpen &&
+        !m_session.isPlayerDead()) {
+        m_flow.openCommandInput("/");
+        return true;
+    }
+
+    if (action == ButtonAction::Press && keyBound(InputAction::Inventory)) {
+        if (m_flow.state() == GameState::Playing && !m_ui.activeMenu &&
+            !m_session.playerState().isSpectator()) {
+            if (m_ui.inventoryOpen) {
+                m_flow.closeInventory();
+            } else {
+                m_flow.openInventory();
+            }
+            return true;
+        }
+    }
+
+    if (action == ButtonAction::Press && keyBound(InputAction::Perspective) &&
+        m_flow.state() == GameState::Playing && !m_ui.activeMenu && !m_ui.inventoryOpen &&
+        !m_ui.commandOpen) {
+        cyclePerspective();
+        return true;
+    }
+
+    if (action == ButtonAction::Press && keyBound(InputAction::DropItem) &&
+        m_flow.state() == GameState::Playing && !m_ui.activeMenu && !m_ui.inventoryOpen &&
+        !m_ui.commandOpen && !m_session.isPlayerDead()) {
+        m_flow.dropSelectedItem((mods & KeyModifier::Control) != 0);
+        return true;
+    }
+
+    if (action == ButtonAction::Press && m_ui.inventoryOpen && m_flow.state() == GameState::Playing) {
+        for (int slot = 0; slot < 9; ++slot) {
+            if (!keyBound(static_cast<InputAction>(static_cast<int>(InputAction::Hotbar1) + slot))) continue;
+            if (m_ui.containerOpen)
+                m_ui.containerScreen.swapHoveredWithHotbar(slot);
+            else if (m_ui.playerInventoryViewOpen(m_session.playerState()))
+                m_ui.survivalInventory.swapHoveredWithHotbar(slot);
+            else if (m_session.playerState().gameMode() == GameMode::Creative) {
+                const ItemId item = m_ui.inventory.hoveredItem();
+                if (item != ItemId::EMPTY) m_flow.giveCreativeItem(item, slot);
+            }
+            return true;
+        }
+        if (keyBound(InputAction::SwapOffhand)) {
+            if (m_ui.containerOpen)
+                m_ui.containerScreen.swapHoveredWithOffhand();
+            else if (m_ui.playerInventoryViewOpen(m_session.playerState()))
+                m_ui.survivalInventory.swapHoveredWithOffhand();
+            return true;
+        }
+        if (keyBound(InputAction::DropItem)) {
+            ItemStack dropped;
+            const bool entire = (mods & KeyModifier::Control) != 0;
+            if (m_ui.containerOpen)
+                dropped = m_ui.containerScreen.dropHovered(entire);
+            else if (m_ui.playerInventoryViewOpen(m_session.playerState()))
+                dropped = m_ui.survivalInventory.dropHovered(entire);
+            m_flow.dropInventoryItem(dropped);
+            return true;
+        }
+    }
+
+    if (action == ButtonAction::Press && keyBound(InputAction::PickBlock) &&
+        m_flow.state() == GameState::Playing && !m_ui.activeMenu && !m_ui.inventoryOpen &&
+        !m_session.isPlayerDead()) {
+        m_flow.pickBlock();
+        return true;
+    }
+
+    if (action == ButtonAction::Press && keyBound(InputAction::SwapOffhand) &&
+        m_flow.state() == GameState::Playing && !m_ui.activeMenu && !m_ui.inventoryOpen &&
+        !m_session.isPlayerDead()) {
+        m_flow.swapOffhand();
+        return true;
+    }
+
+    for (int slot = 0; slot < 9 && action == ButtonAction::Press; ++slot) {
+        if (!keyBound(static_cast<InputAction>(static_cast<int>(InputAction::Hotbar1) + slot))) continue;
+        if (m_flow.state() == GameState::Playing && !m_ui.activeMenu && !m_ui.inventoryOpen &&
+            !m_ui.commandOpen) {
+            m_ui.hotbar.selectSlot(slot);
+            m_session.queueSlot(m_ui.hotbar.getSelectedSlot());
+        }
+        return true;
+    }
+
+    if ((keyBound(InputAction::Attack) || keyBound(InputAction::Use)) &&
+        m_flow.state() == GameState::Playing && !m_ui.inventoryOpen && !m_ui.commandOpen) {
+        if (keyBound(InputAction::Attack)) handleGameplayAction(false, action);
+        if (keyBound(InputAction::Use) && !m_ui.inventoryOpen) handleGameplayAction(true, action);
+        return true;
+    }
+
+    return false;
+}
+
+void ApplicationInputRouter::samplePadActions() {
+    auto& in = m_inputs;
+    const auto scene = context();
+    if (!m_window.gamepads().available()) in.waiting.fill(false);
+    if (scene != in.padContext) {
+        in.waiting.fill(false);
+        in.padContext = scene;
+    }
+    auto* menu = dynamic_cast<SettingsMenu*>(m_ui.activeMenu.get());
+    if (menu && (menu->capturingGamepad() || menu->capturingKeyboardMouse())) {
+        in.waiting.fill(false);
+        return;
+    }
+    auto resolve = [&](GamepadBindingType type, int code) {
+        return resolveAction(m_settings.gamepadBindings, scene, [&](const GamepadBinding& b) {
+            if (type != b.type || b.code != code) return false;
+            if (!b.modifier) return true;
+            if (!in.gamepadButtons[b.modifier - 1]) return false;
+            in.waiting[b.modifier - 1] = false;
+            return true;
+        });
+    };
+    // Arm prefixes before processing the second button, regardless of its index.
+    for (int i = 0; i < 32; ++i) {
+        if (!in.gamepadButtons[i] || in.previousGamepadButtons[i]) continue;
+        for (size_t j = 0; j < INPUT_ACTION_COUNT; ++j) {
+            const auto a = InputAction(j);
+            if (contextFor(a) == scene)
+                eachBinding(effectiveBinding(m_settings.gamepadBindings, a), [&](const auto& b) {
+                    if (b.modifier == i + 1) {
+                        in.waiting[i] = true;
+                        in.deferred[i] = resolve(GamepadBindingType::Button, i);
+                    }
+                });
+        }
+    }
+    for (int i = 0; i < 32; ++i) {
+        if (in.previousGamepadButtons[i] == in.gamepadButtons[i]) continue;
+        if (!in.gamepadButtons[i]) {
+            if (in.waiting[i]) {
+                in.waiting[i] = false;
+                dispatch(in.deferred[i], ButtonAction::Press);
+            } else if (in.padActions[i] == InputAction::Attack || in.padActions[i] == InputAction::Use)
+                dispatchButton(Key::Count+MouseButton::Count+i,in.padActions[i],ButtonAction::Release);
+            in.padActions[i] = InputAction::Count;
+        } else {
+            const auto id = resolve(GamepadBindingType::Button, i);
+            in.padActions[i] = id;
+            bool prefix = false;
+            for (size_t j = 0; j < INPUT_ACTION_COUNT; ++j) {
+                const auto a = InputAction(j);
+                if (contextFor(a) == scene)
+                    eachBinding(effectiveBinding(m_settings.gamepadBindings, a),
+                                [&](const auto& b) { prefix |= b.modifier == i + 1; });
+            }
+            in.padPrefix[i] = prefix;
+            if(!prefix && !(scene==InputContext::Menu && id>=InputAction::MenuUp && id<=InputAction::MenuRight))
+                dispatchButton(Key::Count+MouseButton::Count+i,id,ButtonAction::Press);
+        }
+        if(context()!=scene) return;
+    }
+    for (int i = 0; i < 32; ++i) {
+        const float strength = in.gamepadAxes[i / 2] * (i % 2 ? -1.f : 1.f);
+        const bool down = strength > (in.axisDown[i] ? .35f : .55f);
+        if (in.axisDown[i] == down) continue;
+        in.axisDown[i] = down;
+        dispatchButton(Key::Count+MouseButton::Count+32+i,resolve(i % 2 ? GamepadBindingType::AxisNegative : GamepadBindingType::AxisPositive, i / 2),
+                 down ? ButtonAction::Press : ButtonAction::Release);
+        if (context() != scene) return;
     }
 }
 
@@ -522,39 +587,45 @@ void ApplicationInputRouter::dispatchTouchCommands(
     const std::vector<TouchCommandEvent>& commands) {
     if (m_ui.activeMenu) return;
     for (const auto& command : commands) {
+        InputAction id = InputAction::Count;
+        auto phase = ButtonAction::Press;
         switch (command.command) {
-            case TouchCommand::AttackPress: handleGameplayAction(false, ButtonAction::Press); break;
-            case TouchCommand::AttackRelease: handleGameplayAction(false, ButtonAction::Release); break;
-            case TouchCommand::UsePress: handleGameplayAction(true, ButtonAction::Press); break;
-            case TouchCommand::UseRelease: handleGameplayAction(true, ButtonAction::Release); break;
-            case TouchCommand::OpenInventory:
-                if (!m_session.playerState().isSpectator()) {
-                    handleGameplayAction(false, ButtonAction::Release);
-                    handleGameplayAction(true, ButtonAction::Release);
-                    m_inputs.touchControls.cancelAll();
-                    m_flow.openInventory();
-                }
-                break;
-            case TouchCommand::OpenCommand:
-                if (!m_session.isPlayerDead()) {
-                    handleGameplayAction(false, ButtonAction::Release);
-                    handleGameplayAction(true, ButtonAction::Release);
-                    m_inputs.touchControls.cancelAll();
-                    m_flow.openCommandInput();
-                }
-                break;
-            case TouchCommand::Pause:
-                handleGameplayAction(false, ButtonAction::Release);
-                handleGameplayAction(true, ButtonAction::Release);
-                m_inputs.touchControls.cancelAll();
-                m_flow.pause();
-                break;
-            case TouchCommand::ChangePerspective: cyclePerspective(); break;
-            case TouchCommand::SelectHotbar:
-                m_ui.hotbar.selectSlot(command.value);
-                m_session.queueSlot(command.value);
-                break;
+        case TouchCommand::Release:
+            phase = ButtonAction::Release;
+            [[fallthrough]];
+        case TouchCommand::Press:
+            id = InputAction(command.value);
+            break;
+        case TouchCommand::AttackRelease:
+            phase = ButtonAction::Release;
+            [[fallthrough]];
+        case TouchCommand::AttackPress:
+            id = InputAction::Attack;
+            break;
+        case TouchCommand::UseRelease:
+            phase = ButtonAction::Release;
+            [[fallthrough]];
+        case TouchCommand::UsePress:
+            id = InputAction::Use;
+            break;
+        case TouchCommand::OpenInventory:
+            id = InputAction::Inventory;
+            break;
+        case TouchCommand::OpenCommand:
+            id = InputAction::Command;
+            break;
+        case TouchCommand::Pause:
+            id = InputAction::Pause;
+            break;
+        case TouchCommand::ChangePerspective:
+            id = InputAction::Perspective;
+            break;
+        case TouchCommand::SelectHotbar:
+            id = InputAction(int(InputAction::Hotbar1) + command.value);
+            break;
         }
+        dispatchButton(Key::Count+MouseButton::Count+64+int(id),id,phase);
+        if (context() != InputContext::Game) break;
     }
 }
 
@@ -659,9 +730,8 @@ void ApplicationInputRouter::updateLongPress() {
 
 void ApplicationInputRouter::handleTouch(const TouchEvent& event) {
     if (event.phase == TouchPhase::Cancel) {
-        handleGameplayAction(false, ButtonAction::Release);
-        handleGameplayAction(true, ButtonAction::Release);
-        m_inputs.touchControls.cancelAll(); m_inputs.touchGameplay.clear();
+        releaseGameplayActions();
+        m_inputs.touchGameplay.clear();
         if (m_ui.activeMenu) m_ui.activeMenu->onPointerCancel();
         m_ui.survivalInventory.onPointerCancel();
         m_ui.containerScreen.onPointerCancel();
@@ -795,14 +865,31 @@ void ApplicationInputRouter::updateGamepadUi(RuntimeClock::Tick now) {
         m_inputs.previousGamepadButtons = m_inputs.gamepadButtons; return;
     }
     m_inputs.gamepadCaptureArmed = false;
-    const bool pressA = m_inputs.gamepadButtons[0] && !m_inputs.previousGamepadButtons[0];
+    // A resolved binding owns its button until release, including chord prefixes.
+    auto fallback = [&](int button) {
+        return m_inputs.gamepadButtons[button] && !m_inputs.padPrefix[button] &&
+               m_inputs.padActions[button] == InputAction::Count;
+    };
+    const bool pressA = fallback(0) && !m_inputs.previousGamepadButtons[0];
     const bool pressB = m_inputs.gamepadButtons[1] && !m_inputs.previousGamepadButtons[1];
-    const bool pressX = m_inputs.gamepadButtons[2] && !m_inputs.previousGamepadButtons[2];
-    const bool pressY = m_inputs.gamepadButtons[3] && !m_inputs.previousGamepadButtons[3];
-    int navX = (m_inputs.gamepadButtons[14] || m_inputs.gamepadAxes[0] > .65f) ? 1 :
-               (m_inputs.gamepadButtons[13] || m_inputs.gamepadAxes[0] < -.65f) ? -1 : 0;
-    int navY = (m_inputs.gamepadButtons[12] || m_inputs.gamepadAxes[1] > .65f) ? 1 :
-               (m_inputs.gamepadButtons[11] || m_inputs.gamepadAxes[1] < -.65f) ? -1 : 0;
+    const bool pressX = fallback(2) && !m_inputs.previousGamepadButtons[2];
+    const bool pressY = fallback(3) && !m_inputs.previousGamepadButtons[3];
+    int navX = (fallback(14) || m_inputs.gamepadAxes[0] > .65f) ? 1 :
+               (fallback(13) || m_inputs.gamepadAxes[0] < -.65f) ? -1 : 0;
+    int navY = (fallback(12) || m_inputs.gamepadAxes[1] > .65f) ? 1 :
+               (fallback(11) || m_inputs.gamepadAxes[1] < -.65f) ? -1 : 0;
+    if (m_ui.activeMenu) {
+        auto held = [&](InputAction a) {
+            for (size_t i = 0; i < m_inputs.padActions.size(); ++i)
+                if (m_inputs.gamepadButtons[i] && !m_inputs.padPrefix[i] && m_inputs.padActions[i] == a)
+                    return 1;
+            return 0;
+        };
+        navX = held(InputAction::MenuRight) - held(InputAction::MenuLeft);
+        navY = held(InputAction::MenuDown) - held(InputAction::MenuUp);
+        if (std::abs(m_inputs.gamepadAxes[0]) > .65f) navX = m_inputs.gamepadAxes[0] > 0 ? 1 : -1;
+        if (std::abs(m_inputs.gamepadAxes[1]) > .65f) navY = m_inputs.gamepadAxes[1] > 0 ? 1 : -1;
+    }
     bool navigate = navX != m_inputs.gamepadNavX || navY != m_inputs.gamepadNavY;
     if ((navX || navY) && now >= m_inputs.gamepadRepeatTick) {
         navigate = true;
@@ -836,16 +923,12 @@ void ApplicationInputRouter::updateGamepadUi(RuntimeClock::Tick now) {
             if (pressA) m_ui.inventory.onGamepadAction(true, [this](ItemId id) { m_flow.giveCreativeItem(id); });
             if (pressX) m_flow.openPlayerInventoryView();
         }
-        if (pressB) m_flow.closeInventory();
-    } else if (m_ui.activeMenu) {
-        if (navigate) {
-            if (navY < 0) m_ui.activeMenu->onKeyPress(Key::Up);
-            else if (navY > 0) m_ui.activeMenu->onKeyPress(Key::Down);
-            else if (navX < 0) m_ui.activeMenu->onKeyPress(Key::Left);
-            else if (navX > 0) m_ui.activeMenu->onKeyPress(Key::Right);
-        }
-        if (pressA) m_ui.activeMenu->onKeyPress(Key::Enter);
-        if (pressB) m_ui.activeMenu->onKeyPress(Key::Escape);
+
+    } else if (m_ui.activeMenu && navigate) {
+        if (navY)
+            dispatch(navY < 0 ? InputAction::MenuUp : InputAction::MenuDown, ButtonAction::Press);
+        else if (navX)
+            dispatch(navX < 0 ? InputAction::MenuLeft : InputAction::MenuRight, ButtonAction::Press);
     }
     m_inputs.previousGamepadButtons = m_inputs.gamepadButtons;
 }

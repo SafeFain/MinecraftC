@@ -83,6 +83,13 @@ void ApplicationInputController::beginFrame(
 
 void ApplicationInputController::clearPhysical(
     const ClientSettings& settings) {
+    waiting.fill(false);
+    axisDown.fill(false);
+    padActions.fill(InputAction::Count);
+    activeButtons.clear();
+    touchControls.cancelAll();
+    state.clearVirtual();
+    state.updateGamepad(settings.gamepadBindings,{}, {},settings.gamepadDeadzone);
     state.clearPhysical();
     state.update(settings.bindings);
     keys.fill(false);

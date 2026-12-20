@@ -185,7 +185,7 @@ public:
     void onScroll(double yOffset) override;
     void onPointerCancel() override;
     void onChar(unsigned int codepoint) override;
-    bool wantsTextInput() const override { return m_lodDistanceEditing; }
+    bool wantsTextInput() const override { return m_lodDistanceEditing || m_naming || m_searching; }
     bool capturesPointerDrag(double x, double y) const override;
     bool capturingGamepad() const {
         return m_page == SettingsPage::Controller && m_captureAction >= 0;
@@ -215,6 +215,24 @@ private:
     int m_buttonControlOffset = 0;
     int m_controlOffset = 0;
     int m_captureAction = -1;
+    int m_detail=-1, m_slot=0, m_conflict=-1, m_modifier=0;
+    bool m_chord=false;
+    InputBinding m_keyCandidate;
+    GamepadBinding m_padCandidate;
+    template<class B> void changeBinding(BindingTable<B>& table,B candidate,int choice);
+    void bindingList();
+    void editBindings();
+    void profileButtons();
+    int m_device=-1, m_group=-1;
+    bool m_naming=false;
+    int m_contextFilter=-1;
+    bool m_searching=false;
+    TextEditBuffer m_search{"",32};
+    TextEditBuffer m_name{"",24};
+    int m_widget=-1;
+    bool m_arrange=false,m_moving=false;
+    int m_width=1,m_height=1;
+    void touchButtons();
     int m_pressedButton = -1;
     int m_frameRateButton = -1;
     std::array<int, 4> m_volumeButtons{{-1, -1, -1, -1}};

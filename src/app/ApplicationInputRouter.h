@@ -50,6 +50,11 @@ public:
     void handleTouch(const TouchEvent& event);
 
 private:
+    InputContext context() const;
+    InputAction lookup(InputDevice device, int code, int mods) const;
+    bool dispatch(InputAction id, ButtonAction phase, int mods=0);
+    bool dispatchButton(int source,InputAction id,ButtonAction phase,int mods=0);
+    void samplePadActions();
     void handleGameplayAction(bool use, ButtonAction action);
     void handleUiTouch(const TouchEvent& event, const glm::vec2& position);
     void dispatchTouchCommands(const std::vector<TouchCommandEvent>& commands);

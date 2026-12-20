@@ -1298,6 +1298,83 @@ int main(int argc,char** argv) try {
         require(harness.flow.state() == GameState::Playing,
                 "router harness reaches the playing state");
 
+        {
+            auto& next = harness.settings.bindings[actionIndex(InputAction::NextSlot)];
+            next.more.push_back({InputDevice::Keyboard, Key::F4});
+            harness.ui.hotbar.selectSlot(0);
+            harness.router.handleKeyEvent(Key::F4, 0, ButtonAction::Press, 0);
+            require(harness.ui.hotbar.getSelectedSlot() == 1, "secondary key advances exactly one slot");
+            harness.router.handleScrollEvent(0, 1);
+            require(harness.ui.hotbar.getSelectedSlot() == 0, "wheel uses the same slot dispatcher");
+            next.more.clear();
+
+            const char* oldHint = SDL_GetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS);
+            const std::string oldValue = oldHint ? oldHint : "";
+            require(
+                SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1", SDL_HINT_OVERRIDE),
+                "sample background controller");
+            SDL_VirtualJoystickDesc pad{};
+            SDL_INIT_INTERFACE(&pad);
+            pad.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+            pad.naxes = 6;
+            pad.nbuttons = 15;
+            // SDL packs the enabled buttons into consecutive joystick indices.
+            pad.button_mask = (1u << pad.nbuttons) - 1;
+            pad.name = "Binding chord";
+            const auto device = SDL_AttachVirtualJoystick(&pad);
+            require(device != 0, "attach chord test controller");
+            SDL_Event added{};
+            added.type = SDL_EVENT_GAMEPAD_ADDED;
+            added.gdevice.which = device;
+            window->handleEvent(&added);
+            auto* joystick = SDL_OpenJoystick(device);
+            require(joystick != nullptr, "open chord controller");
+            auto press = [&](int button, bool down) {
+                require(SDL_SetJoystickVirtualButton(joystick, button, down), "set chord state");
+                SDL_UpdateJoysticks();
+                harness.router.beginFrame(harness.clock.now(), false);
+                require(harness.inputs.gamepadButtons[button] == down, "controller delivers chord button");
+            };
+            auto& slot = harness.settings.gamepadBindings[actionIndex(InputAction::Hotbar3)];
+            slot = {GamepadBindingType::Button, 3, 10};
+            press(9, true);
+            require(harness.ui.hotbar.getSelectedSlot() == 0, "defer shoulder tap");
+            press(3, true);
+            press(9, false);
+            press(3, false);
+            require(!harness.ui.inventoryOpen && harness.ui.hotbar.getSelectedSlot() == 2,
+                    "chord consumes both buttons");
+            press(9, true);
+            press(9, false);
+            require(harness.ui.hotbar.getSelectedSlot() == 1, "released shoulder switches one slot");
+            slot = {GamepadBindingType::Button, 14};
+            press(3, true);
+            press(3, false);
+            require(harness.ui.inventoryOpen, "open inventory with controller");
+            press(14, true);
+            require(harness.inputs.gamepadNavX == 0, "inherited slot binding suppresses D-pad navigation");
+            press(14, false);
+            slot = {};
+            press(14, true);
+            require(harness.inputs.gamepadNavX == 1, "unbound D-pad returns to inventory navigation");
+            press(14, false);
+            press(1, true);
+            press(1, false);
+            require(!harness.ui.inventoryOpen, "close inventory with controller");
+            harness.ui.hotbar.selectSlot(0);
+            SDL_CloseJoystick(joystick);
+            require(SDL_DetachVirtualJoystick(device), "detach chord pad");
+            SDL_Event removed{};
+            removed.type = SDL_EVENT_GAMEPAD_REMOVED;
+            removed.gdevice.which = device;
+            window->handleEvent(&removed);
+            if (oldHint)
+                SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, oldValue.c_str(),
+                                        SDL_HINT_OVERRIDE);
+            else
+                SDL_ResetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS);
+        }
+
         // ESC pauses through the router; the pause menu's resume callback
         // returns to playing.
         harness.router.handleKeyEvent(Key::Escape, 0, ButtonAction::Press, 0);

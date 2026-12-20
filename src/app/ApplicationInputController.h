@@ -45,6 +45,14 @@ public:
               Callbacks callbacks);
 
     InputState state;
+    std::array<InputAction,32> deferred{};
+    std::array<bool,32> waiting{};
+    std::array<bool,32> padPrefix{};
+    // Remember the press owner even when a modifier is released first.
+    std::unordered_map<int,InputAction> activeButtons;
+    std::array<InputAction,32> padActions{};
+    std::array<bool,32> axisDown{};
+    InputContext padContext=InputContext::Game;
     std::array<bool, 32> gamepadButtons{};
     std::array<float, 16> gamepadAxes{};
     std::array<bool, 32> previousGamepadButtons{};

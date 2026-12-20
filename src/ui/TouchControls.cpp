@@ -42,14 +42,17 @@ void TouchControls::configure(int width, int height, const TouchControlConfig& c
 }
 
 TouchControls::Target TouchControls::targetAt(float x, float y, int& slot) const {
+    const bool custom=m_config.widgets && !m_config.widgets->empty();
+    if (m_pause.contains(x,y)) return Target::Pause;
+    if (!custom) {
     if (m_inventory.contains(x,y)) return Target::Inventory;
     if (m_command.contains(x,y)) return Target::Command;
     if (m_perspective.contains(x,y)) return Target::Perspective;
-    if (m_pause.contains(x,y)) return Target::Pause;
     if (m_jump.contains(x,y)) return Target::Jump;
     if (m_sneak.contains(x,y)) return Target::Sneak;
     if (m_attack.contains(x,y)) return Target::Attack;
     if (m_use.contains(x,y)) return Target::Use;
+    }
     for (int i=0;i<9;++i) if(m_hotbar[static_cast<size_t>(i)].contains(x,y)){slot=i;return Target::Hotbar;}
     if (m_moveArea.contains(x,y)) return Target::Move;
     return Target::Look;
@@ -68,6 +71,23 @@ std::vector<TouchCommandEvent> TouchControls::onTouch(const TouchEvent& event) {
     if (event.phase == TouchPhase::Cancel) { cancelAll(); return commands; }
     const float x=static_cast<float>(event.x), y=static_cast<float>(event.y);
     if (event.phase == TouchPhase::Begin) {
+        if (!m_pause.contains(x, y) && m_config.widgets)
+            for (int i = int(m_config.widgets->size()) - 1; i >= 0; --i) {
+                const auto& w = (*m_config.widgets)[i];
+                if (!widgetRect(w, m_width, m_height).contains(x, y)) continue;
+                bool fire = w.gesture == 0;
+                if (w.gesture == 2) {
+                    auto last = m_lastTap.find(i);
+                    fire = last != m_lastTap.end() && m_time - last->second < .32;
+                    if (fire)
+                        m_lastTap.erase(last);
+                    else
+                        m_lastTap[i] = m_time;
+                }
+                m_touches[event.id] = {Target::Look, {x, y}, -1, i, m_time, fire};
+                if (fire) commands.push_back({TouchCommand::Press, int(w.action)});
+                return commands;
+            }
         int slot=-1; const Target target=targetAt(x,y,slot);
         const bool occupied=std::any_of(m_touches.begin(),m_touches.end(),
             [target](const auto& entry){return entry.second.target==target;});
@@ -92,6 +112,34 @@ std::vector<TouchCommandEvent> TouchControls::onTouch(const TouchEvent& event) {
     }
     const auto found=m_touches.find(event.id); if(found==m_touches.end()) return commands;
     auto& capture=found->second;
+    if (capture.widget >= 0) {
+        if (!m_config.widgets || capture.widget >= int(m_config.widgets->size())) {
+            m_touches.erase(found);
+            return commands;
+        }
+        const auto w = (*m_config.widgets)[capture.widget];
+        if (event.phase == TouchPhase::Move) {
+            const glm::vec2 d = glm::vec2(x, y) - capture.last;
+            if (w.gesture >= 3 && !capture.fired && glm::length(d) > 18.f) {
+                int direction = std::abs(d.x) > std::abs(d.y) ? (d.x < 0 ? 5 : 6) : (d.y > 0 ? 3 : 4);
+                if (direction == w.gesture) {
+                    capture.fired = true;
+                    commands.push_back({TouchCommand::Press, int(w.action)});
+                }
+            }
+        } else {
+            bool fired = capture.fired;
+            m_touches.erase(found);
+            for (const auto& entry : m_touches) {
+                auto& c = entry.second;
+                if (c.fired && c.widget >= 0 && c.widget < int(m_config.widgets->size()) &&
+                    (*m_config.widgets)[c.widget].action == w.action)
+                    fired = false;
+            }
+            if (fired) commands.push_back({TouchCommand::Release, int(w.action)});
+        }
+        return commands;
+    }
     if(event.phase==TouchPhase::Move){
         if(capture.target==Target::Move)updateMove(x,y);
         else if(capture.target==Target::Look){
@@ -115,6 +163,22 @@ std::vector<TouchCommandEvent> TouchControls::release(Capture capture) {
     return {};
 }
 
+std::vector<TouchCommandEvent> TouchControls::pollGestures(double now) {
+    m_time = now;
+    std::vector<TouchCommandEvent> events;
+    if (m_config.widgets)
+        for (auto& entry : m_touches) {
+            auto& c = entry.second;
+            if (c.widget < 0 || c.fired || c.widget >= int(m_config.widgets->size())) continue;
+            const auto& w = (*m_config.widgets)[c.widget];
+            if (w.gesture == 1 && now - c.started >= .45) {
+                c.fired = true;
+                events.push_back({TouchCommand::Press, int(w.action)});
+            }
+        }
+    return events;
+}
+
 void TouchControls::applyTo(InputState& input) const {
     input.setVirtual(InputAction::MoveRight,std::max(0.0f,m_move.x));
     input.setVirtual(InputAction::MoveLeft,std::max(0.0f,-m_move.x));
@@ -123,10 +187,16 @@ void TouchControls::applyTo(InputState& input) const {
     input.setVirtual(InputAction::Sprint,glm::length(m_move)>=.90f?1.0f:0.0f);
     input.setVirtual(InputAction::Jump,m_jumpHeld?1.0f:0.0f);
     input.setVirtual(InputAction::Sneak,m_sneakHeld?1.0f:0.0f);
+    if (m_config.widgets)
+        for (auto& entry : m_touches) {
+            const auto& c = entry.second;
+            if (c.fired && c.widget >= 0 && c.widget < int(m_config.widgets->size()))
+                input.setVirtual((*m_config.widgets)[c.widget].action, 1);
+        }
 }
 
 glm::vec2 TouchControls::consumeLookDelta(){const glm::vec2 value=m_lookDelta;m_lookDelta={0,0};return value;}
-void TouchControls::cancelAll(){m_touches.clear();m_move={0,0};m_lookDelta={0,0};m_jumpHeld=false;m_sneakHeld=false;m_feedback={};}
+void TouchControls::cancelAll(){m_lastTap.clear();m_touches.clear();m_move={0,0};m_lookDelta={0,0};m_jumpHeld=false;m_sneakHeld=false;m_feedback={};}
 
 void TouchControls::render(UIRenderer& ui) const {
     const float alpha=std::clamp(m_config.opacity,.35f,1.0f);
@@ -146,6 +216,7 @@ void TouchControls::render(UIRenderer& ui) const {
     const float knobR=m_moveRadius*.36f;
     UiTheme::rounded(ui,knob.x-knobR,knob.y-knobR,knobR*2,knobR*2,knobR,
         UiTheme::withAlpha(glm::length(m_move)>.01f?UiTheme::ACCENT:UiTheme::BUTTON_HOVER,alpha));
+    if(!m_config.widgets||m_config.widgets->empty()) {
     draw(m_jump,ui.localization().text("touch.jump"),Target::Jump);
     draw(m_sneak,ui.localization().text("touch.sneak"),Target::Sneak);
     draw(m_attack,ui.localization().text("touch.attack"),Target::Attack);
@@ -153,5 +224,13 @@ void TouchControls::render(UIRenderer& ui) const {
     draw(m_inventory,ui.localization().text("touch.inventory"),Target::Inventory);
     draw(m_command,ui.localization().text("touch.command"),Target::Command);
     draw(m_perspective,ui.localization().text("touch.perspective"),Target::Perspective);
+    }
+    if (m_config.widgets)
+        for (const auto& w : *m_config.widgets) {
+            const auto r = widgetRect(w, m_width, m_height);
+            UiTheme::button(ui, r.x, r.y, r.w, r.h,
+                            ui.localization().text("action." + std::to_string(int(w.action))),
+                            UiTheme::WidgetState::Normal, false, 0, w.opacity);
+        }
     draw(m_pause,"II",Target::Pause);
 }

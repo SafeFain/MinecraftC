@@ -4,14 +4,56 @@
 #include <cmath>
 
 namespace {
-constexpr const char* ACTION_NAMES[] = {
-    "Move Forward", "Move Backward", "Move Left", "Move Right",
-    "Jump", "Sneak", "Sprint", "Inventory", "Open Chat", "Attack", "Use",
-    "Hotbar 1", "Hotbar 2", "Hotbar 3", "Hotbar 4", "Hotbar 5",
-    "Hotbar 6", "Hotbar 7", "Hotbar 8", "Hotbar 9",
-    "Previous Slot", "Next Slot", "Change Perspective", "Drop Item",
-    "Open Command", "Pick Block", "Swap Offhand", "Toggle Fullscreen"
-};
+constexpr const char* ACTION_NAMES[] = {"Move Forward",
+                                        "Move Backward",
+                                        "Move Left",
+                                        "Move Right",
+                                        "Jump",
+                                        "Sneak",
+                                        "Sprint",
+                                        "Inventory",
+                                        "Open Chat",
+                                        "Attack",
+                                        "Use",
+                                        "Hotbar 1",
+                                        "Hotbar 2",
+                                        "Hotbar 3",
+                                        "Hotbar 4",
+                                        "Hotbar 5",
+                                        "Hotbar 6",
+                                        "Hotbar 7",
+                                        "Hotbar 8",
+                                        "Hotbar 9",
+                                        "Previous Slot",
+                                        "Next Slot",
+                                        "Change Perspective",
+                                        "Drop Item",
+                                        "Open Command",
+                                        "Pick Block",
+                                        "Swap Offhand",
+                                        "Toggle Fullscreen",
+                                        "Up",
+                                        "Down",
+                                        "Left",
+                                        "Right",
+                                        "Confirm",
+                                        "Back",
+                                        "Send",
+                                        "Complete",
+                                        "Cancel",
+                                        "Pause",
+                                        "Swap 1",
+                                        "Swap 2",
+                                        "Swap 3",
+                                        "Swap 4",
+                                        "Swap 5",
+                                        "Swap 6",
+                                        "Swap 7",
+                                        "Swap 8",
+                                        "Swap 9",
+                                        "Drop hovered",
+                                        "Swap offhand",
+                                        "Close inventory"};
 }
 
 std::string gamepadBindingName(const GamepadBinding& binding) {
@@ -98,17 +140,31 @@ void InputState::setVirtual(InputAction action, float strength) {
 void InputState::clearVirtual() { m_virtual.fill(0.0f); }
 
 void InputState::update(const std::array<InputBinding, INPUT_ACTION_COUNT>& bindings) {
+    const int modifiers=(m_keys[224]||m_keys[228]?KeyModifier::Control:0) |
+                        (m_keys[225]||m_keys[229]?KeyModifier::Shift:0) |
+                        (m_keys[226]||m_keys[230]?KeyModifier::Alt:0) |
+                        (m_keys[227]||m_keys[231]?KeyModifier::Super:0);
     for (size_t i = 0; i < bindings.size(); ++i) {
         const auto& binding = bindings[i];
         bool now = false;
-        if (binding.device == InputDevice::Keyboard && binding.code >= 0 &&
-            binding.code < static_cast<int>(m_keys.size()))
-            now = m_keys[static_cast<size_t>(binding.code)];
-        else if (binding.device == InputDevice::Mouse && binding.code >= 0 &&
-                 binding.code < static_cast<int>(m_mouse.size()))
-            now = m_mouse[static_cast<size_t>(binding.code)];
-        else if (binding.device == InputDevice::Wheel)
-            now = m_wheelDirection == binding.code;
+        eachBinding(binding, [&](const InputBinding& option) {
+            if((modifiers&option.modifier)!=option.modifier) return;
+            if (now) return;
+            if (option.device == InputDevice::Keyboard && option.code >= 0 &&
+                option.code < static_cast<int>(m_keys.size()))
+                now = m_keys[static_cast<size_t>(option.code)];
+            else if (option.device == InputDevice::Mouse && option.code >= 0 &&
+                     option.code < static_cast<int>(m_mouse.size()))
+                now = m_mouse[static_cast<size_t>(option.code)];
+            else if (option.device == InputDevice::Wheel)
+                now = m_wheelDirection == option.code;
+            if(now && modifiers && i<=actionIndex(InputAction::Sprint)) {
+                auto resolved=resolveAction(bindings,InputContext::Game,[&](const InputBinding& b) {
+                    return b.device==option.device && b.code==option.code && (modifiers&b.modifier)==b.modifier;
+                });
+                now=resolved==InputAction(i);
+            }
+        });
         m_values[i] = std::max({now ? 1.0f : 0.0f, m_virtual[i], m_gamepad[i]});
         const bool combined = m_values[i] > 0.001f;
         m_pressed[i] = m_pressed[i] || (combined && !m_held[i]);
@@ -123,18 +179,30 @@ void InputState::updateGamepad(
         float deadzone) {
     for (size_t i = 0; i < bindings.size(); ++i) {
         const auto& binding = bindings[i];
+        float strongest=0;
+        eachBinding(binding,[&](const GamepadBinding& option) {
+        if (option.modifier && (option.modifier<1 || option.modifier>32 || !buttons[option.modifier-1])) return;
         float value = 0.0f;
-        if (binding.type == GamepadBindingType::Button && binding.code >= 0 &&
-            binding.code < static_cast<int>(buttons.size())) {
-            value = buttons[static_cast<size_t>(binding.code)] ? 1.0f : 0.0f;
-        } else if ((binding.type == GamepadBindingType::AxisPositive ||
-                    binding.type == GamepadBindingType::AxisNegative) &&
-                   binding.code >= 0 && binding.code < static_cast<int>(axes.size())) {
-            float axis = normalizeGamepadAxis(axes[static_cast<size_t>(binding.code)], deadzone);
-            if (binding.type == GamepadBindingType::AxisNegative) axis = -axis;
+        if (option.type == GamepadBindingType::Button && option.code >= 0 &&
+            option.code < static_cast<int>(buttons.size())) {
+            value = buttons[static_cast<size_t>(option.code)] ? 1.0f : 0.0f;
+        } else if ((option.type == GamepadBindingType::AxisPositive ||
+                    option.type == GamepadBindingType::AxisNegative) &&
+                   option.code >= 0 && option.code < static_cast<int>(axes.size())) {
+            float axis = normalizeGamepadAxis(axes[static_cast<size_t>(option.code)], deadzone);
+            if (option.type == GamepadBindingType::AxisNegative) axis = -axis;
             value = std::max(0.0f, axis);
         }
-        m_gamepad[i] = value;
+        if(value>0 && i<=actionIndex(InputAction::Sprint)) {
+            auto resolved=resolveAction(bindings,InputContext::Game,[&](const GamepadBinding& b) {
+                return b.type==option.type && b.code==option.code &&
+                    (!b.modifier || (b.modifier>0 && b.modifier<=32 && buttons[b.modifier-1]));
+            });
+            if(resolved!=InputAction(i)) return;
+        }
+        strongest=std::max(strongest,value);
+        });
+        m_gamepad[i] = strongest;
     }
 }
 

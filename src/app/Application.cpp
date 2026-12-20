@@ -115,7 +115,8 @@ public:
                 m_backgrounded = true;
                 if (m_startup != Startup::Playing) break;
                 m_lanDiscovery.stopBrowsing(); m_lanDiscovery.stopAdvertising();
-                m_inputs.touchControls.cancelAll();
+                m_router.releaseGameplayActions();
+                m_inputs.clearPhysical(m_clientSettings);
                 m_flow.saveCurrentWorld();
                 if (m_session.joiningLan()) m_flow.backToMainMenu();
                 else m_session.closeLanRoom();
@@ -319,6 +320,15 @@ private:
         m_plugins.operations.hudText=[this](float x,float y,const std::string& text,const glm::vec4& c){m_ui.renderer.renderTextAlpha(text,x,y,1,glm::vec3(c),c.a);};
         m_plugins.operations.hudImage=[this](float x,float y,float w,float h,uint16_t tile,const glm::vec4& c){m_ui.renderer.drawAtlasIcon(x,y,w,h,tile,c);};
         m_clientSettings = ClientSettings::load(m_paths.settingsFile());
+        if(m_clientSettings.backupPending) {
+            m_clientSettings.resetBindings();
+            m_clientSettings.resetGamepadBindings();
+            m_clientSettings.touchLeftHanded=false;
+            m_clientSettings.touchControlSize=1;
+            m_clientSettings.touchControlOpacity=.65f;
+            if(m_clientSettings.save(m_paths.settingsFile())) m_clientSettings.backupPending=false;
+            else LOG_WARN("Controls upgrade could not save backup or defaults");
+        }
         m_ui.localization.load(m_paths.assetRoot);
         m_ui.localization.setLanguage(m_clientSettings.language);
         m_ui.renderer.setLocalization(m_ui.localization);

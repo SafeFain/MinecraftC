@@ -433,7 +433,7 @@ int main()try {
     const std::string migratedText(
         (std::istreambuf_iterator<char>(migratedInput)), {});
     migratedInput.close();
-    require(migratedText.find("version=26\n")!=std::string::npos&&
+    require(migratedText.find("version="+std::to_string(ClientSettings::FORMAT_VERSION)+"\n")!=std::string::npos&&
             migratedText.find("renderer=")==std::string::npos,
             "legacy renderer setting was not removed during migration");
     require(legacySettings.graphicsPreset==GraphicsPreset::Custom&&
@@ -608,6 +608,50 @@ int main()try {
             "left-handed layout mirrors the movement joystick");
     touch.cancelAll();
 
+    {
+        const auto oldFile = root / "legacy-controls.txt";
+        {
+            std::ofstream old(oldFile);
+            old << "version=26\\nbinding.4=1,26\\n";
+        }
+        auto upgrade = ClientSettings::load(oldFile);
+        require(upgrade.backupPending, "detect old settings");
+        upgrade.resetBindings();
+        upgrade.resetGamepadBindings();
+        require(upgrade.save(oldFile) && std::filesystem::exists(root / "legacy-controls.txt.pre-controls"),
+                "backup before upgrading");
+        require(!ClientSettings::load(oldFile).backupPending, "upgrade runs once");
+        ClientSettings custom;
+        auto& jump = custom.bindings[actionIndex(InputAction::Jump)];
+        jump.more.push_back({InputDevice::Mouse, 4});
+        custom.profiles[0].push_back({"Builder", custom.snapshot(0)});
+        require(custom.selectProfile(0, 1), "select independent profile");
+        custom.groups.push_back({"Shared profile", custom.active});
+        custom.widgets.push_back({.5f, .5f, .2f, .7f, InputAction::Perspective, 3});
+        require(custom.save(root / "controls.txt"), "save profiles");
+        auto saved = ClientSettings::load(root / "controls.txt");
+        require(saved.active[0] == 1 && saved.groups.size() == 1 && saved.groups[0].slots == saved.active &&
+                    saved.widgets.size() == 1 &&
+                    saved.bindings[actionIndex(InputAction::Jump)].more.size() == 1,
+                "profile roundtrip");
+        InputState alternate;
+        alternate.mouseEvent(4, ButtonAction::Press);
+        alternate.update(saved.bindings);
+        require(alternate.pressed(InputAction::Jump), "secondary jump binding");
+        auto& pack = saved.bindings[actionIndex(InputAction::Pack1)];
+        require(effectiveBinding(saved.bindings, InputAction::Pack1).code == Key::Num1, "inherits hotbar");
+        pack = {InputDevice::Mouse, 3, 0, true};
+        require(effectiveBinding(saved.bindings, InputAction::Pack1).code == 3, "pack override");
+        TouchControlConfig layout;
+        layout.widgets = &saved.widgets;
+        touch.configure(1000, 600, layout);
+        touch.onTouch({{0, 1}, TouchPhase::Begin, 500, 300});
+        auto swipe = touch.onTouch({{0, 1}, TouchPhase::Move, 500, 420});
+        require(swipe.size() == 1 && swipe[0].value == int(InputAction::Perspective) &&
+                    touch.consumeLookDelta() == glm::vec2(0),
+                "swipe captures contact without turning");
+        touch.cancelAll();
+    }
     ItemStack cursor{ItemId::COAL,8,0},slot{ItemId::COAL,60,0};
     InventoryInteraction::click(cursor,slot,false);
     require(slot.count==64&&cursor.count==4,"click merges up to stack limit");

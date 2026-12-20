@@ -2,6 +2,8 @@
 #include "ui/UIRenderer.h"
 #include "ui/UIStyle.h"
 #include "Config.h"
+#include "core/Utf8.h"
+#include "ui/TouchControls.h"
 
 #include <algorithm>
 #include <iomanip>
@@ -14,7 +16,11 @@ SettingsMenu::SettingsMenu(ClientSettings& settings,
                            std::function<VoxelGiStatus()> giStatus, MenuBackdrop backdrop)
     : m_backdrop(backdrop), m_onBack(std::move(onBack)), m_onChanged(std::move(onChanged)),
       m_settings(settings), m_localization(localization),
-      m_giStatus(std::move(giStatus)) { refreshButtons(); }
+      m_giStatus(std::move(giStatus)) {
+    for (int i=0;i<int(settings.groups.size());++i)
+        if(settings.active==settings.groups[i].slots) {m_group=i;break;}
+    refreshButtons();
+}
 
 std::string SettingsMenu::labelForRenderDist() const {
     return m_localization.format(
@@ -58,6 +64,10 @@ void SettingsMenu::toggleAutoJump() {
 }
 
 void SettingsMenu::showPage(SettingsPage page) {
+    m_detail=m_device=m_conflict=-1;
+    m_naming=m_arrange=m_searching=false;
+    m_search.setText("");
+    m_contextFilter=-1;
     m_page = page;
     resetTransition();
     m_rowOffset=0;m_layoutSelection=-1;
@@ -81,7 +91,9 @@ void SettingsMenu::refreshButtons() {
     m_backButton = -1;
     m_frameRateDragging = false;
     m_volumeDragging = -1;
-    if (m_page == SettingsPage::General) {
+    if(m_device>=0) profileButtons();
+    else if(m_detail>=0) editBindings();
+    else if (m_page == SettingsPage::General) {
         m_buttons.emplace_back(labelForAutoJump(), [this]{ toggleAutoJump(); });
         m_buttons.emplace_back(m_localization.text("settings.video"), [this]{
             showPage(SettingsPage::Video);
@@ -351,6 +363,7 @@ void SettingsMenu::refreshButtons() {
         m_buttons.emplace_back(m_localization.text("settings.touch_controls"), [this]{
             showPage(SettingsPage::Touch);
         });
+        m_buttons.emplace_back(m_localization.text("controls.profiles"),[this]{m_device=0;refreshButtons();});
         m_backButton = static_cast<int>(m_buttons.size());
         m_buttons.emplace_back(m_localization.text("settings.back"), [this]{
             showPage(SettingsPage::General);
@@ -373,15 +386,7 @@ void SettingsMenu::refreshButtons() {
                 m_settings.toggleSneak = !m_settings.toggleSneak;
                 m_onChanged(); refreshButtons();
             });
-        constexpr int visible = 8;
-        const int end = std::min<int>(INPUT_ACTION_COUNT, m_controlOffset + visible);
-        for (int i = m_controlOffset; i < end; ++i) {
-            const InputAction action = static_cast<InputAction>(i);
-            const std::string label = m_localization.actionName(action) + ": " +
-                (m_captureAction == i ? m_localization.text("settings.capture") :
-                 m_localization.bindingName(m_settings.bindings[static_cast<size_t>(i)]));
-            m_buttons.emplace_back(label, [this, i]{ m_captureAction = i; refreshButtons(); });
-        }
+        bindingList();
         m_buttons.emplace_back(m_localization.text("settings.reset"), [this]{
             m_settings.resetBindings(); m_onChanged(); refreshButtons();
         });
@@ -390,18 +395,7 @@ void SettingsMenu::refreshButtons() {
             showPage(SettingsPage::KeyBindings);
         });
     } else if (m_page == SettingsPage::Controller) {
-        constexpr int visible = 6;
-        const int end = std::min<int>(INPUT_ACTION_COUNT, m_controlOffset + visible);
-        for (int i = m_controlOffset; i < end; ++i) {
-            const InputAction action = static_cast<InputAction>(i);
-            m_buttons.emplace_back(
-                m_localization.actionName(action) + ": " +
-                    (m_captureAction == i
-                        ? m_localization.text("settings.controller_capture")
-                        : gamepadBindingName(
-                            m_settings.gamepadBindings[static_cast<size_t>(i)])),
-                [this, i] { m_captureAction = i; refreshButtons(); });
-        }
+        bindingList();
         const auto decimal = [](float value) {
             std::ostringstream out;
             out << std::fixed << std::setprecision(2) << value;
@@ -442,6 +436,7 @@ void SettingsMenu::refreshButtons() {
             showPage(SettingsPage::KeyBindings);
         });
     } else if (m_page == SettingsPage::Touch) {
+        touchButtons();
         const char* modeKey = m_settings.controlMode == ControlMode::Auto ? "settings.touch_mode_auto" :
             m_settings.controlMode == ControlMode::KeyboardMouse ? "settings.touch_mode_keyboard" : "settings.touch_mode_touch";
         m_buttons.emplace_back(m_localization.format("settings.touch_mode",{m_localization.text(modeKey)}),[this]{
@@ -467,18 +462,21 @@ void SettingsMenu::refreshButtons() {
 }
 
 void SettingsMenu::assignBinding(InputBinding binding) {
-    if (m_captureAction < 0) return;
-    m_settings.bindings[static_cast<size_t>(m_captureAction)] = binding;
-    m_captureAction = -1;
-    m_settings.validate();
-    m_onChanged();
-    refreshButtons();
+    if (m_captureAction < 0 || (m_chord && !m_modifier)) return;
+    binding.modifier = m_modifier;
+    m_keyCandidate = binding;
+    changeBinding(m_settings.bindings, binding, 0);
 }
-
 void SettingsMenu::assignGamepadBinding(GamepadBinding binding) {
-    if(m_captureAction<0)return;
-    m_settings.gamepadBindings[static_cast<size_t>(m_captureAction)]=binding;
-    m_captureAction=-1;m_settings.validate();m_onChanged();refreshButtons();
+    if (m_captureAction < 0) return;
+    if (m_chord && !m_modifier) {
+        if (binding.type == GamepadBindingType::Button) m_modifier = binding.code + 1;
+        return;
+    }
+    if (m_modifier && binding.type == GamepadBindingType::Button && m_modifier == binding.code + 1) return;
+    binding.modifier = m_modifier;
+    m_padCandidate = binding;
+    changeBinding(m_settings.gamepadBindings, binding, 0);
 }
 
 void SettingsMenu::onGamepadBinding(GamepadBinding binding) {
@@ -493,7 +491,23 @@ void SettingsMenu::render(UIRenderer& ui, int width, int height) {
             refreshButtons();
     }
     const auto glass = drawBackdrop(ui,float(width),float(height),m_backdrop);
-    const std::string title = m_page == SettingsPage::Quality && m_settings.graphicsPreset == GraphicsPreset::Custom
+    if (m_arrange) {
+        m_width = width;
+        m_height = height;
+        for (int i = 0; i < int(m_settings.widgets.size()); ++i) {
+            const auto& w = m_settings.widgets[i];
+            auto rect = widgetRect(w, width, height);
+            UiTheme::button(ui, rect.x, rect.y, rect.w, rect.h, m_localization.actionName(w.action),
+                            i == m_widget ? UiTheme::WidgetState::Pressed : UiTheme::WidgetState::Normal,
+                            false, 0, 1.f);
+        }
+        UiTheme::textWithShadow(ui, m_localization.text("controls.move"), 12, 12, 1.4f, UiTheme::TEXT_TITLE,
+                                1.f, 1.f, -1.f);
+        return;
+    }
+    const std::string title = m_device>=0 ? m_localization.text("controls.profiles") :
+        m_detail>=0 ? m_localization.actionName(InputAction(m_detail)) :
+        m_page == SettingsPage::Quality && m_settings.graphicsPreset == GraphicsPreset::Custom
         ? m_localization.format("settings.visual_quality", {m_localization.text("settings.visual_custom")})
         : m_localization.text(
         m_page == SettingsPage::KeyboardMouse ? "settings.keyboard_mouse_title" :
@@ -534,7 +548,8 @@ void SettingsMenu::render(UIRenderer& ui, int width, int height) {
         static_cast<float>(width), titleY, m_buttons.size(), hasHelp,
         standaloneBack);
     if (hasHelp) {
-        const std::string help = m_localization.text(
+        const std::string help = m_conflict>=0 ? m_localization.text("controls.conflict") :
+            m_captureAction>=0 ? m_localization.text("settings.capture") : m_localization.text(
             m_page == SettingsPage::Lod
                 ? (m_lodWarningPending ? "settings.lod_warning" :
                    m_lodDistanceInvalid ? "settings.lod_distance_invalid" :
@@ -706,6 +721,30 @@ void SettingsMenu::renderQualityTable(UIRenderer& ui, int width, int height, flo
 }
 
 void SettingsMenu::onKeyPress(int key, int mods) {
+    if (m_arrange) {
+        if (key == Key::Escape) m_arrange = false;
+        return;
+    }
+    if (m_searching) {
+        if (key == Key::Backspace) m_search.backspace();
+        if (key == Key::Escape) m_search.setText("");
+        if (key == Key::Enter || key == Key::Escape) m_searching = false;
+        refreshButtons();
+        return;
+    }
+    if (m_naming) {
+        if (key == Key::Backspace) m_name.backspace();
+        if (key == Key::Enter && !m_name.text().empty()) {
+            if (m_device == 3)
+                m_settings.groups[m_group].name = m_name.text();
+            else
+                m_settings.profiles[m_device][m_settings.active[m_device]].name = m_name.text();
+            m_onChanged();
+        }
+        if (key == Key::Enter || key == Key::Escape) m_naming = false;
+        refreshButtons();
+        return;
+    }
     navigationFocus();
     if (m_page == SettingsPage::Quality) {
         const int count = static_cast<int>(m_buttons.size());
@@ -751,10 +790,16 @@ void SettingsMenu::onKeyPress(int key, int mods) {
     }
     if (m_captureAction >= 0) {
         if (key == Key::Escape) { m_captureAction = -1; refreshButtons(); }
-        else if (key == Key::Backspace &&
-                 inputActionCanUnbind(static_cast<InputAction>(m_captureAction)))
-            assignBinding({});
-        else if (m_page != SettingsPage::Controller)
+        else if(m_chord && m_page==SettingsPage::KeyboardMouse && key>=224 && key<=231)
+            m_modifier|=1<<((key%4==0)?1:(key%4==1)?0:key%4);
+        else if (key == Key::Backspace && inputActionCanUnbind(static_cast<InputAction>(m_captureAction))) {
+            m_chord = false;
+            m_modifier = 0;
+            if (m_page == SettingsPage::Controller)
+                assignGamepadBinding({});
+            else
+                assignBinding({});
+        } else if (m_page != SettingsPage::Controller)
             assignBinding({InputDevice::Keyboard, key});
         return;
     }
@@ -798,6 +843,14 @@ void SettingsMenu::onKeyPress(int key, int mods) {
         case Key::Right: case Key::D: selectNeighbor(1, 0); break;
         case Key::Enter: case Key::Space: activateSelected(m_buttons, m_selectedIdx); break;
         case Key::Escape:
+            if (m_detail >= 0 || m_device >= 0) {
+                if (m_conflict >= 0)
+                    m_conflict = -1;
+                else
+                    m_detail = m_device = -1;
+                refreshButtons();
+                break;
+            }
             if (m_page != SettingsPage::General)
                 showPage(settingsParentPage(m_page));
             else
@@ -808,6 +861,24 @@ void SettingsMenu::onKeyPress(int key, int mods) {
 }
 
 void SettingsMenu::onChar(unsigned int codepoint) {
+    if (m_searching) {
+        if (codepoint >= 32) {
+            std::string value;
+            appendUtf8(value, codepoint);
+            m_search.insert(value);
+            refreshButtons();
+        }
+        return;
+    }
+    if (m_naming) {
+        if (codepoint >= 32) {
+            std::string value;
+            appendUtf8(value, codepoint);
+            m_name.insert(value);
+            refreshButtons();
+        }
+        return;
+    }
     if (!m_lodDistanceEditing || codepoint < '0' || codepoint > '9') return;
     m_lodDistanceText.insert(std::string(1, static_cast<char>(codepoint)));
     m_lodDistanceInvalid = false;
@@ -845,6 +916,14 @@ void SettingsMenu::commitLodDistanceEdit() {
 }
 
 void SettingsMenu::onMouseMove(double x, double y) {
+    if (m_arrange) {
+        if (m_moving) {
+            auto& w = m_settings.widgets[m_widget];
+            w.x = std::clamp(float(x) / m_width, 0.f, 1.f);
+            w.y = std::clamp(float(y) / m_height, 0.f, 1.f);
+        }
+        return;
+    }
     pointerFocus(x,y);
     if (m_frameRateDragging) setFrameRateFromPointer(x);
     if (m_volumeDragging >= 0)
@@ -854,6 +933,16 @@ void SettingsMenu::onMouseMove(double x, double y) {
 }
 
 void SettingsMenu::onMouseButton(int button, ButtonAction action, double x, double y) {
+    if (m_arrange) {
+        m_moving = true;
+        onMouseMove(x, y);
+        if (action == ButtonAction::Release) {
+            m_moving = m_arrange = false;
+            m_onChanged();
+            refreshButtons();
+        }
+        return;
+    }
     onMouseMove(x,y);
     if (m_captureAction >= 0 && action == ButtonAction::Press) {
         if (m_page == SettingsPage::KeyboardMouse)
@@ -917,6 +1006,7 @@ void SettingsMenu::onMouseButton(int button, ButtonAction action, double x, doub
 }
 
 bool SettingsMenu::capturesPointerDrag(double x, double y) const {
+    if(m_arrange) return true;
     if (m_volumeDragging >= 0) return true;
     for (const int buttonIndex : m_volumeButtons)
         if (buttonIndex >= 0 && buttonIndex < static_cast<int>(m_buttons.size()) &&
@@ -993,17 +1083,449 @@ void SettingsMenu::onScroll(double yOffset) {
         const int next=std::clamp(m_rowOffset+(yOffset<0?1:-1),0,m_totalRows-m_visibleRows);
         if (next!=m_rowOffset) { m_rowOffset=next;return; }
     }
-    if (m_page != SettingsPage::KeyboardMouse &&
-        m_page != SettingsPage::Controller) return;
-    const int visible = m_page == SettingsPage::Controller ? 6 : 8;
-    const int maximum = std::max(0, static_cast<int>(INPUT_ACTION_COUNT) - visible);
-    m_controlOffset = std::clamp(m_controlOffset + (yOffset < 0 ? 1 : -1), 0, maximum);
-    refreshButtons();
+
 }
 
 void SettingsMenu::onPointerCancel() {
     m_pressedButton=-1;
+    m_moving=false;
     m_frameRateDragging=false;
     m_volumeDragging=-1;
     cancelButtons(m_buttons);
+}
+
+namespace {
+template <class B> std::string describe(const B& b, const Localization& lang) {
+    if constexpr (requires { b.device; }) {
+        std::string label;
+        if (b.modifier & 1) label += "Shift+";
+        if (b.modifier & 2) label += "Ctrl+";
+        if (b.modifier & 4) label += "Alt+";
+        if (b.modifier & 8) label += "Super+";
+        return label + lang.bindingName(b);
+    } else
+        return (b.modifier ? gamepadBindingName({GamepadBindingType::Button, b.modifier - 1}) + " + " : "") +
+               gamepadBindingName(b);
+}
+template <class B> bool emptyKey(const B& key) {
+    if constexpr (requires { key.device; })
+        return key.device == InputDevice::None;
+    else
+        return key.type == GamepadBindingType::None;
+}
+} // namespace
+
+void SettingsMenu::bindingList() {
+    m_buttons.emplace_back(
+        m_localization.text("controls.search") + "  " + m_search.text() + (m_searching ? "_" : ""), [this] {
+            m_searching = !m_searching;
+            m_search.selectAll();
+            refreshButtons();
+        });
+    const char* contexts[]={"settings.key_bindings","controls.game","action.7","controls.menu","action.8"};
+    m_buttons.emplace_back(m_localization.text(contexts[m_contextFilter+1]),[this]{
+        m_contextFilter=(m_contextFilter+2)%5-1;
+        m_rowOffset=0;
+        refreshButtons();
+    });
+    auto lower = [](std::string str) {
+        for (char& c : str)
+            if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+        return str;
+    };
+    auto build = [&](const auto& table) {
+        for (int i = 0; i < int(INPUT_ACTION_COUNT); ++i) {
+            const auto a = InputAction(i);
+            if(m_contextFilter>=0&&int(contextFor(a))!=m_contextFilter) continue;
+            const auto& b = effectiveBinding(table, a);
+            auto label = m_localization.actionName(a) + "  " + describe(b, m_localization);
+            if (!b.more.empty()) label += " / " + describe(b.more.front(), m_localization);
+            if (b.more.size() > 1) label += " +" + std::to_string(b.more.size() - 1);
+            std::string searchable = label;
+            for (const auto& extra : b.more)
+                searchable += " " + describe(extra, m_localization);
+            if (lower(searchable).find(lower(m_search.text())) == std::string::npos) continue;
+            m_buttons.emplace_back(label, [this, i] {
+                m_searching = false;
+                m_detail = i;
+                m_selectedIdx = m_rowOffset = 0;
+                refreshButtons();
+            });
+        }
+    };
+    if (m_page == SettingsPage::Controller)
+        build(m_settings.gamepadBindings);
+    else
+        build(m_settings.bindings);
+}
+
+template <class B> void SettingsMenu::changeBinding(BindingTable<B>& table, B candidate, int choice) {
+    m_captureAction = -1;
+    const auto a = InputAction(m_detail);
+    auto next = table;
+    auto& target = next[m_detail];
+    target = effectiveBinding(table, a);
+    target.overridden = a != inheritedAction(a);
+    auto previous = m_slot == 0 ? target : m_slot <= int(target.more.size()) ? target.more[m_slot - 1] : B{};
+    previous.more.clear();
+    auto update = [](B& primary, int slot, B value) {
+        if (slot == 0) {
+            if (emptyKey(value) && !primary.more.empty()) {
+                value = primary.more.front();
+                primary.more.erase(primary.more.begin());
+            }
+            value.more = std::move(primary.more);
+            value.overridden = primary.overridden;
+            primary = std::move(value);
+        } else if (slot <= int(primary.more.size())) {
+            if (emptyKey(value))
+                primary.more.erase(primary.more.begin() + slot - 1);
+            else
+                primary.more[slot - 1] = value;
+        } else if (!emptyKey(value))
+            primary.more.push_back(value);
+    };
+    if (emptyKey(target) || choice == 3) m_slot = 0;
+    if (choice != 4 && choice != 3) update(target, m_slot, candidate);
+    if (choice == 3) {
+        target = {};
+        m_slot = 0;
+        if constexpr (requires { candidate.type; })
+            m_padCandidate = effectiveBinding(next, a);
+        else
+            m_keyCandidate = effectiveBinding(next, a);
+    }
+    m_conflict = -1;
+    for (size_t i = 0; i < table.size(); ++i) {
+        const auto lhs = InputAction(i);
+        const auto& first = effectiveBinding(next, lhs);
+        if (!inputActionCanUnbind(lhs) && emptyKey(first)) {
+            m_conflict = int(i);
+            break;
+        }
+        for (size_t j = 0; j <= i; ++j) {
+            const auto rhs = InputAction(j);
+            if (contextFor(lhs) != contextFor(rhs) && rhs != InputAction::Fullscreen &&
+                lhs != InputAction::Fullscreen)
+                continue;
+            const auto& second = effectiveBinding(next, rhs);
+            for (size_t x = 0; x <= first.more.size(); ++x)
+                for (size_t y = 0; y <= second.more.size(); ++y) {
+                    if (i == j && y >= x) continue;
+                    const auto& one = x ? first.more[x - 1] : first;
+                    const auto& two = y ? second.more[y - 1] : second;
+                    if (emptyKey(one) || emptyKey(two)) continue;
+                    if constexpr (requires { one.type; }) {
+                        auto unsafe = [](InputAction id, const auto& key, const auto& combination) {
+                            return combination.modifier && key.type == GamepadBindingType::Button &&
+                                   combination.modifier == key.code + 1 &&
+                                   (id <= InputAction::Sprint || id == InputAction::Attack ||
+                                    id == InputAction::Use);
+                        };
+                        if (unsafe(lhs, one, two) || unsafe(rhs, two, one)) {
+                            m_conflict = m_detail;
+                            refreshButtons();
+                            return;
+                        }
+                    }
+                    if (!(one == two)) continue;
+                    const bool left = lhs == a || (inheritedAction(lhs) == a && !next[i].overridden);
+                    const int other = int(left ? j : i);
+                    if ((choice == 1 || choice == 2) && other != m_detail && i != j) {
+                        auto& dest = next[other];
+                        dest = effectiveBinding(next, InputAction(other));
+                        dest.overridden = inheritedAction(InputAction(other)) != InputAction(other);
+                        update(dest, int(left ? y : x), choice == 2 ? previous : B{});
+                        // Validate the entire proposed swap before publishing either side.
+                        changeBinding(next, candidate, 4);
+                        return;
+                    }
+                    m_conflict = other;
+                    refreshButtons();
+                    return;
+                }
+        }
+    }
+    if (m_conflict < 0) {
+        if constexpr (requires { candidate.type; })
+            m_settings.gamepadBindings = std::move(next);
+        else
+            m_settings.bindings = std::move(next);
+        m_onChanged();
+    }
+    refreshButtons();
+}
+
+void SettingsMenu::editBindings() {
+    auto text = [&](const char* id) { return m_localization.text(id); };
+    const auto a = InputAction(m_detail);
+    const auto name = m_localization.actionName(a);
+    auto resolve = [this](int choice) {
+        if (m_page == SettingsPage::Controller)
+            changeBinding(m_settings.gamepadBindings, m_padCandidate, choice);
+        else
+            changeBinding(m_settings.bindings, m_keyCandidate, choice);
+    };
+    if (m_conflict >= 0) {
+        const auto input = m_page == SettingsPage::Controller ? describe(m_padCandidate, m_localization)
+                                                              : describe(m_keyCandidate, m_localization);
+        m_buttons.emplace_back(m_localization.text("controls.conflict") + " / " + input, [] {});
+        m_buttons.emplace_back(name + " / " + m_localization.actionName(InputAction(m_conflict)), [] {});
+        if (m_conflict != m_detail) {
+            m_buttons.emplace_back(text("controls.replace"), [resolve] { resolve(1); });
+            m_buttons.emplace_back(text("controls.swap"), [resolve] { resolve(2); });
+        }
+    } else {
+        auto build = [&](const auto& table) {
+            const auto& primary = effectiveBinding(table, a);
+            int slot = 0;
+            eachBinding(primary, [&](const auto& key) {
+                int n = slot++;
+                auto label = m_captureAction >= 0 && m_slot == n ? text("settings.capture")
+                                                                 : describe(key, m_localization);
+                m_buttons.emplace_back(name + " / " + label, [this, n] {
+                    m_slot = n;
+                    m_modifier = 0;
+                    m_chord = false;
+                    m_captureAction = m_detail;
+                    refreshButtons();
+                });
+                if (!emptyKey(key) && (inputActionCanUnbind(a) || !primary.more.empty()))
+                    m_buttons.emplace_back("- " + label, [this, n] {
+                        m_slot = n;
+                        m_modifier = 0;
+                        m_chord = false;
+                        m_captureAction = m_detail;
+                        if (m_page == SettingsPage::Controller)
+                            assignGamepadBinding({});
+                        else
+                            assignBinding({});
+                    });
+            });
+            for (bool chord : {false, true})
+                m_buttons.emplace_back(m_captureAction >= 0 && m_slot == slot && chord == m_chord
+                                           ? text("settings.capture")
+                                           : text(chord ? "controls.chord" : "controls.add"),
+                                       [this, slot, chord] {
+                                           m_modifier = 0;
+                                           m_chord = chord;
+                                           m_slot = slot;
+                                           m_captureAction = m_detail;
+                                           refreshButtons();
+                                       });
+            if (inheritedAction(a) != a)
+                m_buttons.emplace_back(
+                    text(table[m_detail].overridden ? "controls.inherit" : "controls.linked"),
+                    [resolve] { resolve(3); });
+        };
+        if (m_page == SettingsPage::Controller)
+            build(m_settings.gamepadBindings);
+        else
+            build(m_settings.bindings);
+    }
+    const int device = m_page == SettingsPage::Controller ? 1 : 0;
+    for (const auto& group : m_settings.groups)
+        if (group.slots[device] == m_settings.active[device])
+            m_buttons.emplace_back(text("controls.linked") + " / " + group.name, [] {});
+    m_backButton = int(m_buttons.size());
+    m_buttons.emplace_back(text("common.back"), [this] { onKeyPress(Key::Escape); });
+}
+
+void SettingsMenu::profileButtons() {
+    auto label = [&](const char* key) { return m_localization.text(key); };
+    const char* devices[] = {"settings.keyboard_mouse", "settings.controller", "settings.touch_controls",
+                             "controls.group"};
+    auto commit = [this] {
+        m_onChanged();
+        refreshButtons();
+    };
+    auto& config = m_settings;
+    auto& groups = config.groups;
+    if (m_naming) {
+        m_buttons.emplace_back(m_name.text() + "_", [] {});
+        m_buttons.emplace_back(label("controls.save"), [this] { onKeyPress(Key::Enter); });
+    } else {
+        for (int i = 0; i < 4; ++i)
+            m_buttons.emplace_back((m_device == i ? "* " : "") + label(devices[i]), [this, i] {
+                m_device = i;
+                refreshButtons();
+            });
+        const int d = m_device;
+        const bool bundle = d == 3;
+        if (bundle) {
+            for (size_t i = 0; i < groups.size(); ++i) {
+                m_buttons.emplace_back((m_group == int(i) ? "* " : "") + groups[i].name, [this, i, commit] {
+                    auto next = m_settings;
+                    for (int k = 0; k < 3; ++k)
+                        if (!next.selectProfile(k, next.groups[i].slots[k])) return;
+                    m_settings = std::move(next);
+                    m_group = int(i);
+                    commit();
+                });
+            }
+        } else {
+            auto& list = config.profiles[d];
+            for (size_t i = 0; i < list.size(); ++i)
+                m_buttons.emplace_back((config.active[d] == i ? "* " : "") + list[i].name,
+                                       [this, d, i, commit] {
+                                           if (m_settings.selectProfile(d, i)) {
+                                               m_group = -1;
+                                               commit();
+                                           }
+                                       });
+            for (const auto& g : groups)
+                if (g.slots[d] == config.active[d])
+                    m_buttons.emplace_back(label("controls.linked") + " / " + g.name, [] {});
+        }
+        auto create = [this, d, commit](bool copy) {
+            auto& c = m_settings;
+            if (d == 3) {
+                auto slots = copy && m_group >= 0 ? c.groups[m_group].slots : c.active;
+                m_group = int(c.groups.size());
+                c.groups.push_back({"#" + std::to_string(m_group + 1), slots});
+            } else {
+                auto& list = c.profiles[d];
+                list.push_back({"#" + std::to_string(list.size() + 1),
+                                copy ? c.snapshot(d) : ClientSettings{}.snapshot(d)});
+                c.selectProfile(d, list.size() - 1);
+                if (m_group >= 0 && copy)
+                    c.groups[m_group].slots[d] = c.active[d];
+                else
+                    m_group = -1;
+            }
+            commit();
+        };
+        m_buttons.emplace_back(label("controls.new"), [create] { create(false); });
+        if (!bundle || m_group >= 0) {
+            m_buttons.emplace_back(label("controls.copy"), [create] { create(true); });
+            m_buttons.emplace_back(label("controls.rename"), [this, d] {
+                m_name.setText(d == 3 ? m_settings.groups[m_group].name
+                                      : m_settings.profiles[d][m_settings.active[d]].name);
+                m_name.selectAll();
+                m_naming = true;
+                refreshButtons();
+            });
+            m_buttons.emplace_back(label("settings.reset"), [this, d, commit] {
+                if (d == 3) {
+                    for (int k = 0; k < 3; ++k)
+                        m_settings.restore(k, ClientSettings{}.snapshot(k));
+                } else
+                    m_settings.restore(d, ClientSettings{}.snapshot(d));
+                commit();
+            });
+            bool used = false;
+            if (!bundle)
+                for (const auto& g : groups)
+                    used |= g.slots[d] == config.active[d];
+            if (bundle || (!used && config.profiles[d].size() > 1))
+                m_buttons.emplace_back(label("controls.delete"), [this, d, commit] {
+                    auto& c = m_settings;
+                    if (d == 3)
+                        c.groups.erase(c.groups.begin() + m_group);
+                    else {
+                        auto index = c.active[d];
+                        if (!c.selectProfile(d, index ? 0 : 1)) return;
+                        c.profiles[d].erase(c.profiles[d].begin() + index);
+                        c.active[d] = 0;
+                        for (auto& g : c.groups)
+                            if (g.slots[d] > index) --g.slots[d];
+                    }
+                    m_group = -1;
+                    commit();
+                });
+        }
+    }
+    m_backButton = int(m_buttons.size());
+    m_buttons.emplace_back(label("common.back"), [this] { onKeyPress(Key::Escape); });
+}
+
+void SettingsMenu::touchButtons() {
+    auto& items = m_settings.widgets;
+    for(const auto& group:m_settings.groups)
+        if(group.slots[2]==m_settings.active[2])
+            m_buttons.emplace_back(m_localization.text("controls.linked")+" / "+group.name,[]{});
+    auto text = [this](const char* key) { return m_localization.text(key); };
+    auto commit = [this] {
+        m_settings.customTouch = true;
+        m_onChanged();
+        refreshButtons();
+    };
+    auto preset = [this](bool left) {
+        auto& c = m_settings;
+        c.touchLeftHanded = left;
+        c.widgets.clear();
+        auto add = [&](float x, float y, InputAction action) {
+            c.widgets.push_back({left ? 1 - x : x, y, .11f, c.touchControlOpacity, action, 0});
+        };
+        add(.92f, .43f, InputAction::Jump);
+        add(.92f, .27f, InputAction::Sneak);
+        add(.82f, .43f, InputAction::Attack);
+        add(.82f, .27f, InputAction::Use);
+        add(.18f, .88f, InputAction::Inventory);
+        add(.42f, .88f, InputAction::Command);
+        add(.55f, .88f, InputAction::Perspective);
+        m_widget = 0;
+    };
+    for (bool left : {false, true})
+        m_buttons.emplace_back(text(left ? "settings.touch_left" : "settings.touch_right"),
+                               [preset, left, commit] {
+                                   preset(left);
+                                   commit();
+                               });
+    m_buttons.emplace_back(text("controls.add"), [this, preset, commit] {
+        if (m_settings.widgets.empty()) preset(m_settings.touchLeftHanded);
+        m_widget = int(m_settings.widgets.size());
+        m_settings.widgets.emplace_back();
+        commit();
+    });
+    m_buttons.emplace_back(text("settings.reset"), [this] {
+        m_settings.widgets.clear();
+        m_settings.customTouch = false;
+        m_widget = -1;
+        m_onChanged();
+        refreshButtons();
+    });
+    if (items.empty()) return;
+    m_widget = std::clamp(m_widget, 0, int(items.size() - 1));
+    const auto w = items[m_widget];
+    m_buttons.emplace_back("#" + std::to_string(m_widget + 1) + " / " + std::to_string(items.size()), [this] {
+        m_widget = (m_widget + 1) % int(m_settings.widgets.size());
+        refreshButtons();
+    });
+    m_buttons.emplace_back(m_localization.actionName(w.action), [this, commit] {
+        auto& item = m_settings.widgets[m_widget];
+        item.action = InputAction((int(item.action) + 1) % int(InputAction::MenuUp));
+        commit();
+    });
+    m_buttons.emplace_back(text("controls.move"), [this] { m_arrange = true; });
+    m_buttons.emplace_back(text("controls.delete"), [this, commit] {
+        m_settings.widgets.erase(m_settings.widgets.begin() + m_widget);
+        commit();
+    });
+    m_buttons.emplace_back(m_localization.format("settings.touch_size", {std::to_string(int(w.size * 100))}),
+                           [this, commit] {
+                               auto& v = m_settings.widgets[m_widget].size;
+                               v = v >= .29f ? .06f : v + .03f;
+                               commit();
+                           });
+    m_buttons.emplace_back(
+        m_localization.format("settings.touch_opacity", {std::to_string(int(w.opacity * 100))}),
+        [this, commit] {
+            auto& v = m_settings.widgets[m_widget].opacity;
+            v = v > .94f ? 0.f : v + .1f;
+            commit();
+        });
+    for (int i = 0; i < int(items.size()); ++i)
+        m_buttons.emplace_back("#" + std::to_string(i + 1) + " " + m_localization.actionName(items[i].action),
+                               [this, i] {
+                                   m_widget = i;
+                                   refreshButtons();
+                               });
+    const char* gestures[] = {"controls.tap", "controls.hold", "controls.double", "action.28",
+                              "action.29",    "action.30",     "action.31"};
+    m_buttons.emplace_back(text(gestures[w.gesture]), [this, commit] {
+        auto& v = m_settings.widgets[m_widget].gesture;
+        v = (v + 1) % 7;
+        commit();
+    });
 }
