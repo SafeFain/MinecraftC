@@ -201,7 +201,7 @@ public:
     }
 
     // Sets a block and marks affected chunks dirty
-    void placePlayerBlock(glm::ivec3 p,BlockId id);
+    bool placePlayerBlock(glm::ivec3 p,BlockId id);
     uint64_t circuitDeviceSamples() const {return m_redstone.deviceSamples;}
     uint64_t circuitConsumerVisits() const {return m_redstone.consumerVisits;}
     uint64_t circuitGraphVisits() const {return m_redstone.graphVisits;}
@@ -477,7 +477,7 @@ private:
     std::set<Redstone::Position> m_notified;
     bool m_draining=false;
     size_t m_neighborBudget=Config::NEIGHBOR_BUDGET;
-    void checkSupport(const glm::ivec3& q);
+    void checkSupport(const glm::ivec3& q, bool resolveLegacyTorch = false);
     void retireRedstoneChunkUnlocked(int,int,bool);
     void registerRedstone(const glm::ivec3&,BlockId,bool notifyObservers,const std::vector<uint8_t>* saved=nullptr);
     void redstoneChanged(const glm::ivec3&,BlockId previous,BlockId current);
@@ -540,6 +540,7 @@ private:
         int cx, int cz, uint32_t localIndex, BlockId id,
         StructureLootProfile lootProfile, uint64_t lootSeed,
         const RegionGenerationData::PendingBlock* metadata = nullptr) override;
+    void scheduleLoadedTorchesUnlocked(const Chunk& chunk) override;
     void markStreamingLightDirty() override;
     void scheduleStreamingFluid(const glm::ivec3& position) override;
     void rebuildStreamingLightingIfDirty() override;

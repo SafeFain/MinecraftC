@@ -1340,7 +1340,15 @@ bool Player::placeBlockImpl() {
         }
     }
 
-    if (isNaturalDecoration(placed) &&
+    FaceDir clickedFace = FaceDir::TOP;
+    for (int f = 0; f < FACE_COUNT; ++f)
+        if (faceOffset(FaceDir(f)) == hit->faceNormal) clickedFace = FaceDir(f);
+    if (placed == BlockId::TORCH || isCrystalCluster(placed)) {
+        placed = orientedDecoration(placed,clickedFace);
+        if (placed == BlockId::AIR) return false;
+    }
+    if (isBiomePlant(placed) && placed != BlockId::WEEPING_VINES &&
+        placed != BlockId::TWISTING_VINES &&
         (hit->faceNormal.y <= 0 ||
          m_world->getBlock(placePos.x, placePos.y, placePos.z) != BlockId::AIR ||
          !supportsNaturalDecoration(placed, m_world->getBlock(
@@ -1386,7 +1394,7 @@ bool Player::placeBlockImpl() {
     if(auto state=Redstone::blockState(placed)) {
         const auto flat=std::abs(m_forward.x)>std::abs(m_forward.z)?(m_forward.x>0?Redstone::Face::East:Redstone::Face::West):(m_forward.z>0?Redstone::Face::South:Redstone::Face::North);
         if(state->kind==Redstone::Kind::Lever || state->kind==Redstone::Kind::Torch) {
-            for(uint8_t face=0;face<6;++face)if(Redstone::vector(Redstone::offset(static_cast<Redstone::Face>(face)))==hit->faceNormal)state->facing=static_cast<Redstone::Face>(face);
+            state->facing = Redstone::Face(clickedFace);
             if(state->kind==Redstone::Kind::Torch && state->facing==Redstone::Face::Down)return false;
         } else if(state->kind==Redstone::Kind::Repeater || state->kind==Redstone::Kind::Comparator)state->facing=flat;
         else if(state->kind==Redstone::Kind::Piston || state->kind==Redstone::Kind::Observer)state->facing=std::abs(m_forward.y)>.7f?(m_forward.y>0?Redstone::Face::Up:Redstone::Face::Down):Redstone::opposite(flat);
@@ -1395,8 +1403,7 @@ bool Player::placeBlockImpl() {
         return true;
     }
     if(decodeButton(placed,buttonState)) {
-        for(uint8_t f=0;f<6;++f)
-            if(faceOffset(static_cast<FaceDir>(f))==hit->faceNormal) buttonState.attachment=static_cast<FaceDir>(f);
+        buttonState.attachment = clickedFace;
         const float yawRadians=glm::radians(m_yaw);
         buttonState.direction=bedDirectionFromHorizontal({std::sin(yawRadians),std::cos(yawRadians)});
         if(!m_world->placeButton(placePos,buttonState)) return false;
@@ -1404,10 +1411,6 @@ bool Player::placeBlockImpl() {
         return true;
     }
 
-    if(const auto* behavior=Plugins::blockBehavior(placed)) {
-        const auto support=placePos+glm::ivec3(0,behavior->support==2?1:-1,0);
-        if(behavior->support&&!blockSupportsFace(m_world->getBlock(support.x,support.y,support.z),behavior->support==2?FaceDir::BOTTOM:FaceDir::TOP))return false;
-    }
     ArchitecturalBlockState selectedArchitecture;
     if (activeItem == ItemId::POINTED_DRIPSTONE) {
         if (hit->faceNormal.y == 0) return false;
@@ -1488,9 +1491,7 @@ bool Player::placeBlockImpl() {
                 return false;
         }
         if(!BlockBehaviorRegistry::canSurvive(placed,m_world->getBlock(placePos.x,placePos.y-1,placePos.z)))return false;
-        m_world->placePlayerBlock(placePos,placed);
-        if(placed==BlockId::SUNFLOWER_BOTTOM &&
-           m_world->getLoadedBlock(placePos.x,placePos.y,placePos.z)!=placed)return false;
+        if (!m_world->placePlayerBlock(placePos,placed)) return false;
         if (m_gameMode == GameMode::Survival) {
             auto& stack = m_inventory.slot(static_cast<size_t>(m_selectedSlot));
             if (--stack.count == 0) stack.clear();

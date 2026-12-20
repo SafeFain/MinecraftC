@@ -297,6 +297,11 @@ enum class BlockId : uint16_t {
     GRINDSTONE_STATE_LAST = GRINDSTONE_STATE_FIRST + 10,
     REDSTONE_FIRST,
     REDSTONE_LAST = REDSTONE_FIRST + static_cast<uint16_t>(Redstone::NativeBlock::Count) - 1,
+    WALL_TORCH_NORTH, WALL_TORCH_SOUTH, WALL_TORCH_EAST, WALL_TORCH_WEST,
+    AMETHYST_CLUSTER_DOWN, AMETHYST_CLUSTER_NORTH, AMETHYST_CLUSTER_SOUTH,
+    AMETHYST_CLUSTER_EAST, AMETHYST_CLUSTER_WEST,
+    QUARTZ_CLUSTER_DOWN, QUARTZ_CLUSTER_NORTH, QUARTZ_CLUSTER_SOUTH,
+    QUARTZ_CLUSTER_EAST, QUARTZ_CLUSTER_WEST,
     COUNT,
     POPPY        = FLOWER
 };
@@ -627,6 +632,23 @@ BlockId doorBlock(const DoorState& state);
 bool decodeButton(BlockId id, ButtonState& state);
 BlockId buttonBlock(const ButtonState& state);
 glm::ivec3 faceOffset(FaceDir face);
+// Facing always points out of the supporting block, into the occupied cell.
+constexpr bool isTorch(BlockId id) {
+    return id == BlockId::TORCH ||
+        (id >= BlockId::WALL_TORCH_NORTH && id <= BlockId::WALL_TORCH_WEST);
+}
+constexpr BlockId decorationBase(BlockId id) {
+    if (isTorch(id)) return BlockId::TORCH;
+    if (id >= BlockId::AMETHYST_CLUSTER_DOWN && id <= BlockId::AMETHYST_CLUSTER_WEST)
+        return BlockId::AMETHYST_CLUSTER;
+    if (id >= BlockId::QUARTZ_CLUSTER_DOWN && id <= BlockId::QUARTZ_CLUSTER_WEST)
+        return BlockId::QUARTZ_CLUSTER;
+    return id;
+}
+BlockId orientedDecoration(BlockId base, FaceDir face);
+std::optional<FaceDir> torchFace(BlockId id);
+std::optional<FaceDir> attachmentFace(BlockId id);
+bool supportsAttachment(BlockId support, BlockId attached, FaceDir face);
 BlockCollisionBoxes blockSelectionBoxes(BlockId id);
 BlockId woodPlanks(DoorMaterial material);
 

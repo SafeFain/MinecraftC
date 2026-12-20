@@ -247,6 +247,8 @@ std::array<BlockSurvivalProperties, static_cast<size_t>(BlockId::COUNT)> buildBl
         if (raw != static_cast<uint16_t>(BlockId::FROSTED_ICE)) set(static_cast<BlockId>(raw), 5, ToolKind::Pickaxe, ToolTier::Wood);
     for (uint16_t raw = static_cast<uint16_t>(BlockId::GRINDSTONE_STATE_FIRST); raw <= static_cast<uint16_t>(BlockId::GRINDSTONE_STATE_LAST); ++raw) set(static_cast<BlockId>(raw),3.5f,ToolKind::Pickaxe,ToolTier::Wood);
     set(BlockId::FROSTED_ICE, .5f);
+    for (unsigned raw = unsigned(BlockId::WALL_TORCH_NORTH); raw <= unsigned(BlockId::QUARTZ_CLUSTER_WEST); ++raw)
+        values[raw] = values[unsigned(decorationBase(BlockId(raw)))];
     return values;
 }
 

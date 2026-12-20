@@ -178,6 +178,24 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         EntityAiScenarios::Scene scene(assets);
         rule(scene.world,GameRuleId::BlockDrops,GameRuleValue::boolean(enabled));
         scene.player.setMouseLocked(true);scene.player.setEntityManager(&scene.mobs);
+        auto& stack=scene.player.inventory().slot(0);
+        stack={ItemId::TORCH,2,0};
+        scene.player.setOrientation(0,0);
+        scene.block(0,2,3,BlockId::GLASS);
+        scene.player.handleMouseButton(MouseButton::Right,ButtonAction::Press);
+        check(scene.world.getBlock(0,2,2)==BlockId::WALL_TORCH_NORTH && stack.count==1,
+              "wall placement did not follow the clicked face or consume one torch");
+        scene.world.setBlock(0,2,3,BlockId::AIR);
+        check(scene.world.getBlock(0,2,2)==BlockId::AIR &&
+              scene.world.takeSupportDrops().size()==(enabled ? 1u : 0u),"torch drop rule ignored");
+        scene.player.update(.3f);
+        scene.player.setOrientation(0,89);
+        scene.block(0,4,0,BlockId::STONE);
+        scene.player.handleMouseButton(MouseButton::Right,ButtonAction::Press);
+        check(scene.world.getBlock(0,3,0)==BlockId::AIR && stack.count==1,
+              "ceiling placement installed or consumed a torch");
+        scene.player.setOrientation(0,0);
+        stack.clear();
         scene.block(0,2,3,BlockId::DIRT);
         scene.player.handleMouseButton(MouseButton::Left,ButtonAction::Press);scene.player.update(5);
         check(scene.world.getBlock(0,2,3)==BlockId::AIR,"mining fixture did not break dirt");

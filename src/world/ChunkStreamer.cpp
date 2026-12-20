@@ -935,6 +935,7 @@ void ChunkStreamer::processCompletedGenerations(bool rebuildLightingNow,
             if (firstApply) {
                 m_world.applySavedChunkDataUnlocked(key.first, key.second);
             }
+            m_world.scheduleLoadedTorchesUnlocked(*chunk);
             if (firstApply) {
                 generationStateChanged = true;
                 m_world.markStreamingLightDirty();

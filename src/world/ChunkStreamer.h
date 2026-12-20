@@ -46,6 +46,7 @@ public:
         int cx, int cz, uint32_t localIndex, BlockId id,
         StructureLootProfile lootProfile, uint64_t lootSeed,
         const RegionGenerationData::PendingBlock* metadata = nullptr) = 0;
+    virtual void scheduleLoadedTorchesUnlocked(const Chunk& chunk) = 0;
     virtual void markStreamingLightDirty() = 0;
     virtual void scheduleStreamingFluid(const glm::ivec3& position) = 0;
     virtual void rebuildStreamingLightingIfDirty() = 0;

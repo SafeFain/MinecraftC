@@ -849,6 +849,7 @@ const ItemProperties& getItemProps(ItemId id) {
 }
 
 ItemId itemForBlock(BlockId id) {
+    id = decorationBase(id);
     if(const auto state=Redstone::blockState(id)) {
         switch(state->kind) {
             case Redstone::Kind::Dust:return ItemId::REDSTONE_DUST;

@@ -14,6 +14,7 @@
 
 #include "Config.h"
 #include "world/Block.h"
+#include "world/BiomeBlockLogic.h"
 #include "world/RedstoneWiring.h"
 #include "world/BlockLightLogic.h"
 #include "world/ChunkMesh.h"
@@ -428,6 +429,7 @@
                         shape != RenderShape::Spike && shape != RenderShape::Door &&
                         shape != RenderShape::Button && shape != RenderShape::Boxes)
                         continue;
+                    const auto torch = torchFace(id);
                     BlockCollisionBoxes geometry = blockModelBoxes(id);
                     if(const auto state=Redstone::blockState(id);state && state->kind==Redstone::Kind::Dust) {
                         const auto connections=Redstone::connections({chunkWorldX+x,y,chunkWorldZ+z},state->alternate,[&](Redstone::Position p){
@@ -601,7 +603,7 @@
                                 }
                             }
                         }
-                        if (neighborOccludes(face, box)) return;
+                        if (!torch && neighborOccludes(face, box)) return;
                         const float x0 = x + box.min.x, x1 = x + box.max.x;
                         const float y0 = y + box.min.y, y1 = y + box.max.y;
                         const float z0 = z + box.min.z, z1 = z + box.max.z;
@@ -626,17 +628,43 @@
                                 p[0]={x0,y1,z0}; p[1]={x0,y0,z0};
                                 p[2]={x0,y0,z1}; p[3]={x0,y1,z1}; break;
                         }
+                        const bool redTorch = torch && Redstone::native(id);
+                        const bool shaft = redTorch && box.max.y <= .5f;
                         const float tile = encodeFlatLight(
-                            static_cast<float>(getFaceTextureIndex(id, face)),
+                            static_cast<float>(getFaceTextureIndex(shaft ? BlockId::PLANKS : id, face)),
                             static_cast<uint8_t>(std::round(sampled.x * 15.0f)),
                             static_cast<uint8_t>(std::round(sampled.y * 15.0f)));
                         const unsigned int base =
                             static_cast<unsigned int>(vertices.size());
                         const glm::vec2 uv[4]={{1,1},{1,0},{0,0},{0,1}};
-                        for (int i = 0; i < 4; ++i)
+                        for (int i = 0; i < 4; ++i) {
+                            auto tex = uv[i];
+                            if (torch) {
+                                // Ordinary torches use a transparent sprite. Circuit tiles are opaque.
+                                tex.x = (7.125f + 1.75f * tex.x) / 16.f;
+                                tex.y = (face == FaceDir::TOP ? 12.f + tex.y :
+                                         face == FaceDir::BOTTOM ? 1.f + tex.y :
+                                         .25f + 13.5f * tex.y) / 16.f;
+                                if (redTorch) {
+                                    tex.x = (2.f + 2.f * uv[i].x) / 16.f;
+                                    tex.y = (shaft ? 3.f + 8.f * uv[i].y : 10.f + 4.f * uv[i].y) / 16.f;
+                                }
+                                if (*torch != FaceDir::TOP) {
+                                    // Rotate 22.5 degrees away from the wall, about the foot.
+                                    constexpr float c = .92387953f, s = .38268343f;
+                                    const glm::vec3 n(faceOffset(*torch));
+                                    const glm::vec3 foot = glm::vec3(x,y,z) + glm::vec3(.5f,0,.5f);
+                                    const float d = glm::dot(p[i] - foot, n);
+                                    // Keep the rotated end caps inside the ten-pixel selection height.
+                                    const float h = (p[i].y - foot.y) * .995f;
+                                    p[i] += n * (-.5f + c*.0625f + (c - 1.f)*d + s*h);
+                                    p[i].y = foot.y + .2125f + c*h - s*d;
+                                }
+                            }
                             vertices.push_back({p[i].x,p[i].y,p[i].z,1.0f,
-                                sampled.x,sampled.y,getBlockProps(id).alpha,uv[i].x,uv[i].y,tile,
+                                sampled.x,sampled.y,getBlockProps(id).alpha,tex.x,tex.y,tile,
                                 static_cast<float>(face)});
+                        }
                         auto& indices=getBlockProps(id).layer==RenderLayer::Translucent?translucentIndices:opaqueIndices;
                         for (unsigned int index : {0u,1u,2u,0u,2u,3u}) {
                             indices.push_back(base + index);
@@ -808,6 +836,19 @@
                                    fx + 0.88f, fz + 0.88f, fy, sky, props);
                     emitCrossPlane(fx + 0.88f, fz + 0.12f,
                                    fx + 0.12f, fz + 0.88f, fy, sky, props);
+                    if (isCrystalCluster(id)) {
+                        const auto face = Redstone::Face(*attachmentFace(id));
+                        const glm::vec3 origin(fx,fy,fz);
+                        for (size_t i = first; i < vertices.size(); ++i) {
+                            auto& vertex = vertices[i];
+                            glm::vec3 local = glm::vec3(vertex.px,vertex.py,vertex.pz) - origin;
+                            local.y *= .4375f;
+                            const auto pos = origin + Redstone::orient({local,local},face).min;
+                            vertex.px = pos.x;
+                            vertex.py = pos.y;
+                            vertex.pz = pos.z;
+                        }
+                    }
                     if (id == BlockId::TALL_GRASS) {
                         // Keep roots fixed and use the same shape for shadow casters.
                         uint32_t h = (uint32_t(chunkWorldX)+uint32_t(x))*0x9e3779b9u ^

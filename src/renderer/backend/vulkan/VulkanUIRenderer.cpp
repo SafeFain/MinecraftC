@@ -143,7 +143,7 @@ public:
            getBlockProps(block).shape==RenderShape::CeilingCross)
             face=FaceDir::FRONT;
         const auto shape=getBlockProps(block).shape;
-        if(shape==RenderShape::Slab||shape==RenderShape::Stair||shape==RenderShape::Door||shape==RenderShape::Button||shape==RenderShape::Boxes) {
+        if(shape==RenderShape::Slab||shape==RenderShape::Stair||shape==RenderShape::Door||shape==RenderShape::Button||(shape==RenderShape::Boxes&&!isTorch(block))) {
             int horizontal=0;ArchitecturalBlockState architecture;
             if(shape==RenderShape::Stair&&decodeArchitecturalBlock(block,architecture)&&static_cast<uint8_t>(architecture.direction)%2==0)horizontal=2;
             const auto boxes=blockModelBoxes(block);const int tile=static_cast<int>(getFaceTextureIndex(block,horizontal==2?FaceDir::RIGHT:FaceDir::FRONT));

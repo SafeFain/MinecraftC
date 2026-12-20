@@ -229,11 +229,7 @@ void World::touchRedstoneOre(const glm::ivec3& p) {
 bool World::placeRedstone(const glm::ivec3& p,BlockId id) {
     const auto state=Redstone::blockState(id);if(!state)return false;
     if(!dimensionRules(dimension()).contains(p.y) || getLoadedBlock(p.x,p.y,p.z)!=BlockId::AIR)return false;
-    if(Redstone::thin(state->kind)) {
-        const auto direction=(state->kind==Kind::Lever || state->kind==Kind::Torch)?state->facing:Face::Up;
-        const auto support=p-Redstone::vector(Redstone::offset(direction));
-        if(!supportsFace(support,static_cast<FaceDir>(direction)))return false;
-    }
+    if (Redstone::thin(state->kind)) return placePlayerBlock(p,id);
     setBlock(p.x,p.y,p.z,id);return true;
 }
 bool World::interactRedstone(const glm::ivec3& p) {
@@ -863,7 +859,7 @@ Redstone::PushReaction pistonReaction(BlockId id) {
     }
     if(Redstone::native(id) && Redstone::pistonHead(Redstone::nativeSlot(id)))return Reaction::Block;
     ButtonState button;DoorState door;
-    if(decodeButton(id,button)||decodeDoor(id,door)||isBed(id)||(getBlockProps(id).shape==RenderShape::Cross || getBlockProps(id).shape==RenderShape::CeilingCross || getBlockProps(id).shape==RenderShape::Spike))return Reaction::Destroy;
+    if(isTorch(id)||decodeButton(id,button)||decodeDoor(id,door)||isBed(id)||(getBlockProps(id).shape==RenderShape::Cross || getBlockProps(id).shape==RenderShape::CeilingCross || getBlockProps(id).shape==RenderShape::Spike))return Reaction::Destroy;
     return Reaction::Move;
 }
 }

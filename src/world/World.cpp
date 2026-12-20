@@ -268,9 +268,7 @@ void World::applySavedChunkDataUnlocked(int cx, int cz) {
         const glm::ivec3 position{cx*16+int(index%16),Config::WORLD_MIN_Y+int(index/256),cz*16+int((index/16)%16)};
         const auto entity=m_persistence.getBlockEntityUnlocked(position);
         ButtonState button;
-        const auto circuit=Redstone::blockState(id);
-        if(isGravityBlock(id) || decodeButton(id,button) || isGrindstone(id) ||
-           (circuit && Redstone::thin(circuit->kind)))
+        if (isGravityBlock(id) || attachmentFace(id))
             if(!m_scheduler.hasScheduledTick({Redstone::position(position),0,Redstone::EventKind::Support}))
                 scheduleOrdinary(position,Redstone::EventKind::Support,id,1);
         if(entity && (entity->type==BlockEntityType::Resource ||
@@ -293,6 +291,22 @@ void World::registerGeneratedBlockEntityUnlocked(
     const RegionGenerationData::PendingBlock* metadata) {
     m_persistence.registerGeneratedBlockEntityUnlocked(
         cx, cz, localIndex, id, lootProfile, lootSeed, metadata);
+}
+
+void World::scheduleLoadedTorchesUnlocked(const Chunk& chunk) {
+    // v23 structures and old saves only encode a standing torch. Inspect the
+    // published blocks after overrides without changing the seeded base cache.
+    const auto* begin = chunk.rawBlocks();
+    const auto* end = begin + Config::CHUNK_VOLUME;
+    for (auto* it = begin; (it = std::find(it, end, uint16_t(BlockId::TORCH))) != end; ++it) {
+        const int i = static_cast<int>(it - begin);
+        constexpr int layer = Config::CHUNK_SIZE_X * Config::CHUNK_SIZE_Z;
+        if (i >= layer && supportsAttachment(BlockId(it[-layer]),BlockId::TORCH,FaceDir::TOP)) continue;
+        int x,z,y;
+        decodeChunkIndex(static_cast<uint32_t>(i),x,z,y);
+        const glm::ivec3 p{chunk.worldX()+x,y,chunk.worldZ()+z};
+        scheduleOrdinary(p, Redstone::EventKind::Support, BlockId::TORCH, 1);
+    }
 }
 
 void World::markStreamingLightDirty() {
@@ -481,18 +495,28 @@ glm::dvec3 World::findSafeSpawn(int maximumRadius) const {
             static_cast<double>(best.y) + 0.5};
 }
 
-void World::placePlayerBlock(glm::ivec3 p,BlockId id) {
+bool World::placePlayerBlock(glm::ivec3 p,BlockId id) {
+    if (const auto face = attachmentFace(id)) {
+        const auto q = p - faceOffset(*face);
+        const auto support = getLoadedBlock(q.x,q.y,q.z);
+        if (!support || !supportsAttachment(*support,id,*face)) return false;
+        const auto old = getLoadedBlock(p.x,p.y,p.z);
+        if (!old) return false;
+        const auto* behavior = Plugins::blockBehavior(*old);
+        if (*old != BlockId::AIR && *old != BlockId::SNOW_LAYER &&
+            !(behavior && behavior->replaceable)) return false;
+    }
     if(id==BlockId::SUNFLOWER_BOTTOM) {
         auto batch=beginBlockEditBatch();
         batch.setBlock(p,id);
         batch.setBlock(p+glm::ivec3(0,1,0),BlockId::SUNFLOWER_TOP);
-        batch.commit();
-        return;
+        return batch.commit() && getLoadedBlock(p.x,p.y,p.z)==id;
     }
     auto batch=beginBlockEditBatch(BlockEditMode::Normal);
     batch.setBlock(p,id);
-    if(!batch.commit())return;
-    if(isLeafBlock(id) && getLoadedBlock(p.x,p.y,p.z)==id)m_persistence.protectLeaf(p);
+    if(!batch.commit() || getLoadedBlock(p.x,p.y,p.z)!=id)return false;
+    if(isLeafBlock(id))m_persistence.protectLeaf(p);
+    return true;
 }
 
 namespace {
@@ -745,7 +769,7 @@ void World::finishBlockChange(const glm::ivec3& position,BlockId previous,BlockI
         m_portalValidationActive=true;
         NetherPortal::invalidateAround(*this,position);
     }
-    if(const auto state=Redstone::blockState(previous);state && Redstone::thin(state->kind) && isFluid(id)) {
+    if(const auto state=Redstone::blockState(previous);(isTorch(previous) || (state && Redstone::thin(state->kind))) && isFluid(id)) {
         if(!recordOverride)m_persistence.recordOverride(cx,cz,localIndex,BlockId::AIR);
         if(gameRules().boolean(GameRuleId::BlockDrops))m_supportDrops.push_back({position,{itemForBlock(previous),1,0}});
     }
@@ -834,6 +858,7 @@ std::optional<World::RaycastHit> World::raycast(const glm::dvec3& origin,
             if (id == BlockId::AIR) return false;
             const BlockProperties& props = getBlockProps(id);
             if (props.solid || props.shape==RenderShape::Button || Redstone::native(id) ||
+                isTorch(id) || isCrystalCluster(id) ||
                 (Plugins::pluginBlock(id)&&Plugins::pluginBlock(id)->selection)) {
                 const BlockCollisionBoxes boxes = blockSelectionBoxes(id);
                 double nearest = maxDistance + 1.0;
@@ -911,7 +936,7 @@ bool World::interactDoor(const glm::ivec3& p) {
 bool World::placeButton(const glm::ivec3& p, ButtonState state) {
     if(!generatedAt(p.x,p.z) || !dimensionRules(dimension()).contains(p.y) ||
        getBlock(p.x,p.y,p.z)!=BlockId::AIR || !supportsFace(p-faceOffset(state.attachment),state.attachment)) return false;
-    state.pressed=false;setBlock(p.x,p.y,p.z,buttonBlock(state));return true;
+    state.pressed=false;return placePlayerBlock(p,buttonBlock(state));
 }
 bool World::activateButton(const glm::ivec3& p) {
     ButtonState state;
@@ -1013,7 +1038,7 @@ void World::drainNeighbors() {
     }
     m_draining=false;
 }
-void World::checkSupport(const glm::ivec3& q) {
+void World::checkSupport(const glm::ivec3& q, bool resolveLegacyTorch) {
         const auto loadedCell=getLoadedBlock(q.x,q.y,q.z);
         if(!loadedCell || *loadedCell==BlockId::AIR || isFluid(*loadedCell))return;
         if(pistonReserved(q)) {
@@ -1021,46 +1046,40 @@ void World::checkSupport(const glm::ivec3& q) {
             return;
         }
         const BlockId id=*loadedCell;
-        DoorState door; ButtonState button;
+        DoorState door;
         bool invalid=false;
-        if(const auto circuit=Redstone::blockState(id);circuit && Redstone::thin(circuit->kind)) {
-            const auto direction=(circuit->kind==Redstone::Kind::Lever || circuit->kind==Redstone::Kind::Torch)?circuit->facing:Redstone::Face::Up;
-            const auto support=q-Redstone::vector(Redstone::offset(direction));
-            const auto cell=getLoadedBlock(support.x,support.y,support.z);
-            if(!cell) {
+        if (const auto face = attachmentFace(id)) {
+            const auto support = q - faceOffset(*face);
+            const auto cell = getLoadedBlock(support.x,support.y,support.z);
+            if (!cell && dimensionRules(dimension()).contains(support.y)) {
                 waitForBoundary(q,Redstone::EventKind::Support,id,
                                 {worldToChunkX(support.x),worldToChunkZ(support.z)});
                 return;
             }
-            invalid=!blockSupportsFace(*cell,static_cast<FaceDir>(direction));
+            invalid = !cell || !supportsAttachment(*cell,id,*face);
+            // Do not reattach to a different wall when a live support breaks.
+            if (invalid && resolveLegacyTorch && id == BlockId::TORCH) {
+                for (auto side : {FaceDir::FRONT,FaceDir::BACK,FaceDir::RIGHT,FaceDir::LEFT}) {
+                    const auto wall = q - faceOffset(side);
+                    const auto block = getLoadedBlock(wall.x,wall.y,wall.z);
+                    if (!block) {
+                        waitForBoundary(q,Redstone::EventKind::Support,id,
+                                        {worldToChunkX(wall.x),worldToChunkZ(wall.z)});
+                        return;
+                    }
+                    if (supportsAttachment(*block,id,side)) {
+                        setBlock(q.x,q.y,q.z,orientedDecoration(id,side));
+                        return;
+                    }
+                }
+            }
         } else if(decodeDoor(id,door)) {
             const glm::ivec3 bottom=q-glm::ivec3(0,door.upper?1:0,0);
             invalid=!supportsFace(bottom-glm::ivec3(0,1,0),FaceDir::TOP);
-        } else if (isGrindstone(id)) {
-            const auto state = grindstoneState(id);
-            const auto outward = state / 4 == 0 ? glm::ivec3(0,1,0) : state / 4 == 2 ? glm::ivec3(0,-1,0) : bedDirectionOffset(static_cast<BedDirection>(state % 4));
-            const auto support = q - outward;
-            const auto loaded = getLoadedBlock(support.x,support.y,support.z);
-            if (loaded) invalid = !isFullCollisionBlock(*loaded);
-            else waitForBoundary(q,Redstone::EventKind::Support,id,
-                                {worldToChunkX(support.x),worldToChunkZ(support.z)});
         } else if (isGravityBlock(id)) {
             auto below=getLoadedBlock(q.x,q.y-1,q.z);
             if(below && !blockCollisionBoxes(*below).count)
                 scheduleOrdinary(q,Redstone::EventKind::Gravity,id,2);
-        } else if(decodeButton(id,button)) {
-            const auto support=q-faceOffset(button.attachment);
-            const auto cell=getLoadedBlock(support.x,support.y,support.z);
-            if(!cell) {
-                waitForBoundary(q,Redstone::EventKind::Support,id,
-                                {worldToChunkX(support.x),worldToChunkZ(support.z)});
-                return;
-            }
-            invalid=!blockSupportsFace(*cell,button.attachment);
-        } else if(const auto* behavior=Plugins::blockBehavior(id)) {
-            if(behavior->support){const auto offset=glm::ivec3(0,behavior->support==2?1:-1,0);const auto support=getLoadedBlock(q.x,q.y+offset.y,q.z);
-                if(support)invalid=!blockSupportsFace(*support,behavior->support==2?FaceDir::BOTTOM:FaceDir::TOP);}
-            if(behavior->fields&MC_BLOCK_SUBSTRATE){const auto soil=getLoadedBlock(q.x,q.y-1,q.z);if(soil)invalid=invalid||!supportsBiomePlant(id,*soil);}
         }
         const bool needsSoil=!BlockBehaviorRegistry::canSurvive(id,BlockId::AIR);
         const auto soil=needsSoil?getLoadedBlock(q.x,q.y-1,q.z):std::nullopt;
@@ -1070,7 +1089,9 @@ void World::checkSupport(const glm::ivec3& q) {
                 if(uprooted) {
                     for(auto drop:getBlockDrops(id,{},uint32_t(WorldGenContext::hashPosition(m_generator.getSeed(),q.x,q.y,q.z))))
                         m_supportDrops.emplace_back(q,drop);
-                } else m_supportDrops.push_back({q,{itemForBlock(id),1,0}});
+                } else if (const auto item=itemForBlock(id); item!=ItemId::EMPTY) {
+                    m_supportDrops.push_back({q,{item,1,0}});
+                }
             }
             setBlock(q.x,q.y,q.z,BlockId::AIR);
         }
@@ -1346,7 +1367,7 @@ bool World::tickOrdinary(const std::function<bool(const glm::ivec3&)>& arrowPres
             }
         } else if(e.kind==K::Support) {
             canopy.nodes.clear();
-            if(*cell==id)checkSupport(p);
+            if(*cell==id)checkSupport(p,true);
         } else if(e.kind==K::Gravity || e.kind==K::Restore) {
             if(e.kind==K::Restore)canopy.nodes.clear();
             if(e.kind==K::Gravity)--gravity;

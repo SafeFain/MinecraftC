@@ -3,8 +3,97 @@
 #include "world/ChunkMeshBuilder.h"
 #include "world/RedstoneBlocks.h"
 
+void testAttachmentMeshes() {
+    require(orientedDecoration(BlockId::TORCH,FaceDir::BOTTOM)==BlockId::AIR,
+            "torches cannot hang from ceilings");
+    for (auto face : {FaceDir::TOP,FaceDir::FRONT,FaceDir::BACK,FaceDir::RIGHT,FaceDir::LEFT}) {
+        const auto torch=orientedDecoration(BlockId::TORCH,face);
+        require(attachmentFace(torch)==face && itemForBlock(torch)==ItemId::TORCH &&
+                getLightEmission(torch)==14 && isReplaceableByFluid(torch) &&
+                getFaceTexture(torch,face)==BlockTexture::Torch,"torch state lost its material or behavior");
+        const auto red=Redstone::block({Redstone::Kind::Torch,Redstone::Face(face),15});
+        for (auto id : {torch,red}) {
+            Chunk chunk(-1,-1);
+            chunk.setBlock(8,211,8,id);
+            int maxima[16][16];chunk.copyColumnMaxY(maxima);ChunkMesh mesh;
+            mesh.build(-16,-16,chunk.rawBlocks(),maxima,[](int,int,int){return BlockId::AIR;},
+                       [](int,int,int){return LightSample{15,0};});
+            const size_t faces = id==red ? 10 : 6;
+            require(mesh.vertices.size()==faces*4 && mesh.opaqueIndexCount==faces*6 && !mesh.translucentIndexCount &&
+                    mesh.shadowCasterIndexOffset==faces*6 && mesh.shadowCasterIndexCount==faces*6 &&
+                    mesh.indexCount==faces*12,"torch shaft or shadow indices missing");
+            const auto selection=blockSelectionBoxes(id);
+            require(!blockCollisionBoxes(id).count && selection.count==1,"torch collision or selection");
+            const auto n=glm::vec3(faceOffset(face));
+            for (const auto& v:mesh.vertices) {
+                const auto p=glm::vec3(v.px-8,v.py-211,v.pz-8);
+                require(glm::all(glm::greaterThanEqual(p,selection.boxes[0].min)) &&
+                        glm::all(glm::lessThanEqual(p,selection.boxes[0].max)),"torch outside selection");
+                if (face==FaceDir::TOP) continue;
+                const float d=glm::dot(p-glm::vec3(.5f),n)+.5f;
+                if (p.y < .3f) require(d < .13f,"wall torch foot left the support");
+                else if (p.y > .75f) require(d > .23f,"wall torch tip did not slope away from support");
+                else require(id==red && p.y>.64f && p.y<.71f && d>.18f && d<.32f,
+                             "redstone cap seam separated from the shaft");
+            }
+        }
+    }
+}
+
+void testAttachmentSupport(World& world) {
+    const glm::ivec3 pos(2,212,3);
+    const auto wall=BlockId::WALL_TORCH_EAST;
+    require(!world.placePlayerBlock(pos,wall) && !world.placePlayerBlock(pos,BlockId::TORCH) &&
+            world.takeSupportDrops().empty(),"unsupported placement produced loot");
+    world.setBlock(2,211,3,BlockId::PLANKS_SLAB_BOTTOM);
+    require(!world.placePlayerBlock(pos,BlockId::TORCH),"lower slab supported torch");
+    world.setBlock(2,211,3,BlockId::PLANKS_SLAB_TOP);
+    require(world.placePlayerBlock(pos,BlockId::TORCH),"upper slab rejected torch");
+    world.setBlock(1,212,3,BlockId::STONE);
+    world.setBlock(2,211,3,BlockId::AIR);
+    require(world.getBlock(2,212,3)==BlockId::AIR && world.takeSupportDrops().size()==1,
+            "floor torch switched to nearby wall");
+    require(world.placePlayerBlock(pos,wall),"wall placement failed");
+    const auto hit=world.raycast({4.5,212.5,3.5},{-1,0,0},5);
+    const auto miss=world.raycast({4.5,212.95,3.5},{-1,0,0},5);
+    require(hit && hit->blockPos==pos && miss && miss->blockPos.x==1,"wall torch selection filled the voxel");
+    world.setBlock(2,211,3,BlockId::STONE);
+    world.setBlock(1,212,3,BlockId::PLANKS_SLAB_TOP);
+    const auto drops=world.takeSupportDrops();
+    require(world.getBlock(2,212,3)==BlockId::AIR && drops.size()==1 &&
+            drops[0].second.id==ItemId::TORCH && drops[0].second.count==1,"wall torch support loss");
+    world.setBlock(2,211,3,BlockId::AIR);
+    world.setBlock(1,212,3,BlockId::STONE);
+    require(world.placePlayerBlock(pos,wall),"water fixture placement");
+    world.setBlock(2,212,3,BlockId::WATER);
+    require(world.takeSupportDrops().size()==1,"water displaced a torch without a drop");
+    world.setBlock(2,212,3,BlockId::AIR);
+    for (auto base : {BlockId::AMETHYST_CLUSTER,BlockId::QUARTZ_CLUSTER}) {
+        for (int f=0;f<FACE_COUNT;++f) {
+            const auto face=FaceDir(f);
+            const auto id=orientedDecoration(base,face);
+            const auto q=pos-faceOffset(face);
+            world.setBlock(q.x,q.y,q.z,BlockId::STONE);
+            require(world.placePlayerBlock(pos,id) && itemForBlock(id)==itemForBlock(base),"cluster facing");
+            world.setBlock(q.x,q.y,q.z,BlockId::AIR);
+            require(world.getBlock(2,212,3)==BlockId::AIR && world.takeSupportDrops().size()==1,"cluster survived");
+        }
+    }
+    for (auto id : {BlockId::HANGING_ROOTS,BlockId::WEEPING_VINES,BlockId::POINTED_DRIPSTONE_DOWN}) {
+        require(!world.placePlayerBlock(pos,id),"missing ceiling accepted");
+        world.setBlock(2,213,3,BlockId::STONE);
+        require(world.placePlayerBlock(pos,id),"ceiling placement failed");
+        const bool chain=id!=BlockId::HANGING_ROOTS;
+        if (chain) require(world.placePlayerBlock({2,211,3},id),"chain refused extension");
+        world.setBlock(2,213,3,BlockId::AIR);
+        require(world.getBlock(2,212,3)==BlockId::AIR && world.getBlock(2,211,3)==BlockId::AIR &&
+                world.takeSupportDrops().size()==(chain ? 2u : 1u),"hanging support did not cascade");
+    }
+}
+
 // Behavioral integration: power follows local geometry and survives disk/streaming.
 void testDoorsAndButtons() {
+    testAttachmentMeshes();
     size_t stateCount=0;
     for(uint16_t raw=static_cast<uint16_t>(BlockId::DOOR_FIRST);raw<static_cast<uint16_t>(BlockId::COUNT);++raw) {
         const auto id=static_cast<BlockId>(raw);
@@ -76,14 +165,30 @@ void testDoorsAndButtons() {
             "last pulse did not close iron door or repeated use extended pulse");
         world.activateButton(woodPos);
         for(int tick=0;tick<10;++tick)world.tickInteractiveBlocks([](const auto&){return false;});
+        world.setBlock(0,213,2,BlockId::STONE);
+        require(world.placePlayerBlock({-1,213,2},BlockId::WALL_TORCH_WEST),"cross-chunk torch placement");
         world.beginModifiedChunkAutosave();
         while(!world.flushModifiedChunks(32)) {}
         drainWorkers(world,pool);world.resetForNewSeed(1001);
+        // Simulate a save from before wall states existed, including an orphan.
+        auto overrides=store.loadChunkOverrides(0,0);
+        const auto legacy=uint32_t(Config::worldYToStorageY(240)*256+8*16+8);
+        overrides.push_back({legacy,BlockId::TORCH});
+        overrides.push_back({legacy+1,BlockId::STONE});
+        overrides.push_back({legacy+4,BlockId::TORCH});
+        store.saveChunkOverrides(0,0,overrides);
         loadTarget(world);generateTarget(world,pool);
         for(int tick=0;tick<19;++tick)world.tickInteractiveBlocks([](const auto&){return false;});
         require(decodeDoor(world.getBlock(0,211,1),door) && door.open,"saved button timer expired early");
         world.tickInteractiveBlocks([](const auto&){return false;});
         require(decodeDoor(world.getBlock(0,211,1),door) && !door.open,"saved button timer failed to release");
+        require(world.getBlock(8,240,8)==BlockId::WALL_TORCH_WEST &&
+                world.getBlock(12,240,8)==BlockId::AIR && world.takeSupportDrops().size()==1,
+                "legacy torches must find a wall or detach once");
+        require(world.getBlock(-1,213,2)==BlockId::WALL_TORCH_WEST,"saved torch lost its wall");
+        world.setBlock(0,213,2,BlockId::AIR);
+        require(world.getBlock(-1,213,2)==BlockId::AIR && world.takeSupportDrops().size()==1,
+                "cross-chunk torch did not detach exactly once");
         world.activateButton(woodPos);
         for(int tick=0;tick<60;++tick)world.tickInteractiveBlocks([&](const auto& p){return p==woodPos;});
         require(decodeButton(world.getBlock(1,211,0),wood) && wood.pressed,"arrow did not hold wooden button");
@@ -122,6 +227,7 @@ void testDoorsAndButtons() {
         require(world.getBlock(1,211,0)==BlockId::AIR && world.getBlock(1,211,2)==BlockId::AIR,
             "unsupported buttons remained installed");
         require(world.takeSupportDrops().size()==2,"unsupported buttons did not drop once each");
+        testAttachmentSupport(world);
         drainWorkers(world,pool);
     }
     Config::RENDER_DISTANCE=oldDistance;

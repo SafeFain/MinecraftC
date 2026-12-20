@@ -93,7 +93,8 @@ int main() {
             static_cast<uint16_t>(BlockId::NETHER_WART_CROP_2) == 1155 &&
             static_cast<uint16_t>(BlockId::LAPIS_ORE) == 1156 &&
             static_cast<uint16_t>(BlockId::REDSTONE_FIRST) == static_cast<uint16_t>(BlockId::GRINDSTONE_STATE_LAST)+1 &&
-            static_cast<uint16_t>(BlockId::COUNT) == static_cast<uint16_t>(BlockId::REDSTONE_LAST)+1 &&
+            static_cast<uint16_t>(BlockId::WALL_TORCH_NORTH) == static_cast<uint16_t>(BlockId::REDSTONE_LAST)+1 &&
+            static_cast<uint16_t>(BlockId::COUNT) == static_cast<uint16_t>(BlockId::REDSTONE_LAST)+15 &&
             getBlockProps(BlockId::WHITE_BED).shape == RenderShape::Bed &&
             std::abs(blockCollisionHeight(BlockId::WHITE_BED) - 9.0f / 16.0f) <
                 0.0001f,

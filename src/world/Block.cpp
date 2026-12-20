@@ -200,7 +200,7 @@ const std::array<BlockProperties, static_cast<size_t>(BlockId::COUNT)> BLOCK_TAB
     { BlockId::FURNACE,       "Furnace",       glm::vec3(0.38f), true, false },
     { BlockId::CHEST,         "Chest",         glm::vec3(0.58f, 0.36f, 0.12f), true, false },
     { BlockId::TORCH,         "Torch",         glm::vec3(0.95f, 0.72f, 0.25f), false, true,
-      RenderShape::Cross, RenderLayer::Cutout, 1.0f },
+      RenderShape::Boxes, RenderLayer::Cutout, 1.0f },
     { BlockId::WHITE_WOOL,    "White Wool",    glm::vec3(0.92f), true, false },
     { BlockId::WHITE_BED,     "White Bed", glm::vec3(0.88f), true, true,
       RenderShape::Bed, RenderLayer::Opaque, 1.0f },
@@ -518,10 +518,16 @@ const std::array<BlockProperties, static_cast<size_t>(BlockId::COUNT)> BLOCK_TAB
         } else name=Redstone::ore(Redstone::nativeSlot(id))?"Redstone Ore":"Piston Head";
         table[raw]={id,name+" State "+std::to_string(raw),glm::vec3(.6f,.18f,.12f),!thin || (state && (state->kind==Redstone::Kind::Repeater || state->kind==Redstone::Kind::Comparator)),thin,boxes?RenderShape::Boxes:RenderShape::Cube,thin?RenderLayer::Cutout:RenderLayer::Opaque};
     }
+    for (unsigned raw = unsigned(BlockId::WALL_TORCH_NORTH); raw <= unsigned(BlockId::QUARTZ_CLUSTER_WEST); ++raw) {
+        table[raw] = table[unsigned(decorationBase(BlockId(raw)))];
+        table[raw].id = BlockId(raw);
+        table[raw].name += " State " + std::to_string(raw);
+    }
     return table;
 }();
 
 BlockTexture getFaceTexture(BlockId id, FaceDir face, const BlockTextureDefinitions& definitions) {
+    id = decorationBase(id);
     if(const auto s=Redstone::blockState(id)) {
         const auto dir=static_cast<Redstone::Face>(face);
         switch(s->kind) {
@@ -1240,7 +1246,7 @@ uint8_t getLightEmission(BlockId id) {
         default: break;
     }
     if (const auto* block = Plugins::pluginBlock(id)) return block->emission;
-    if (id == BlockId::TORCH) return 14;
+    if (isTorch(id)) return 14;
     if (id == BlockId::GLOW_FERN) return 4;
     if (id == BlockId::CAVE_GLOWSHROOM) return 5;
     if (id == BlockId::RESONANT_CRYSTAL) return 8;
@@ -1374,7 +1380,7 @@ bool isReplaceableByFluid(BlockId id) {
     if (isNaturalDecoration(id)) return true;
     if (id == BlockId::REEDS) return false;
     if (id == BlockId::AIR || id == BlockId::FIRE || id == BlockId::SNOW_LAYER ||
-        id == BlockId::TORCH || id == BlockId::TALL_GRASS || isFlower(id) ||
+        isTorch(id) || id == BlockId::TALL_GRASS || isFlower(id) ||
         isSapling(id)) return true;
     return id >= BlockId::WHEAT_0 && id <= BlockId::WHEAT_7;
 }
@@ -1588,7 +1594,95 @@ BlockId woodPlanks(DoorMaterial material) {
         BlockId::JUNGLE_PLANKS, BlockId::ACACIA_PLANKS, BlockId::SKYROOT_PLANKS, BlockId::STONE, BlockId::CRIMSON_PLANKS, BlockId::WARPED_PLANKS};
     return woods[static_cast<uint8_t>(material)];
 }
+BlockId orientedDecoration(BlockId base, FaceDir face) {
+    if (face == FaceDir::TOP) return base;
+    if (base == BlockId::TORCH) {
+        if (face == FaceDir::BOTTOM) return BlockId::AIR;
+        return BlockId(unsigned(BlockId::WALL_TORCH_NORTH) + unsigned(face) - unsigned(FaceDir::FRONT));
+    }
+    if (!isCrystalCluster(base)) return base;
+    const auto first = base == BlockId::AMETHYST_CLUSTER ?
+        BlockId::AMETHYST_CLUSTER_DOWN : BlockId::QUARTZ_CLUSTER_DOWN;
+    return BlockId(unsigned(first) + unsigned(face) - 1);
+}
+
+std::optional<FaceDir> torchFace(BlockId id) {
+    if (id == BlockId::TORCH) return FaceDir::TOP;
+    if (isTorch(id)) return FaceDir(unsigned(id) - unsigned(BlockId::WALL_TORCH_NORTH) + 2);
+    if (const auto s = Redstone::blockState(id); s && s->kind == Redstone::Kind::Torch)
+        return FaceDir(s->facing);
+    return {};
+}
+
+std::optional<FaceDir> attachmentFace(BlockId id) {
+    if (isTorch(id)) return torchFace(id);
+    if (isCrystalCluster(id)) {
+        const auto base = decorationBase(id);
+        if (base == id) return FaceDir::TOP;
+        return FaceDir(unsigned(id) - unsigned(orientedDecoration(base, FaceDir::BOTTOM)) + 1);
+    }
+    if (const auto s = Redstone::blockState(id); s && Redstone::thin(s->kind))
+        return s->kind == Redstone::Kind::Lever || s->kind == Redstone::Kind::Torch ?
+            FaceDir(s->facing) : FaceDir::TOP;
+    ButtonState button;
+    if (decodeButton(id, button)) return button.attachment;
+    if (isGrindstone(id)) {
+        const unsigned state = grindstoneState(id);
+        constexpr FaceDir walls[]{FaceDir::FRONT, FaceDir::RIGHT, FaceDir::BACK, FaceDir::LEFT};
+        return state < 4 ? FaceDir::TOP : state >= 8 ? FaceDir::BOTTOM : walls[state % 4];
+    }
+    switch (id) {
+        case BlockId::POINTED_DRIPSTONE_DOWN: case BlockId::HANGING_ROOTS:
+        case BlockId::WEEPING_VINES: case BlockId::HANGING_CLOUD_VINE:
+            return FaceDir::BOTTOM;
+        case BlockId::POINTED_DRIPSTONE_UP: case BlockId::GLOW_FERN:
+        case BlockId::RESONANT_CRYSTAL: case BlockId::TWISTING_VINES:
+        case BlockId::SNOW_LAYER: return FaceDir::TOP;
+        default: break;
+    }
+    if (const auto* b = Plugins::blockBehavior(id); b && b->support)
+        return b->support == 2 ? FaceDir::BOTTOM : FaceDir::TOP;
+    return {};
+}
+
+static bool coversSupportArea(BlockId id, FaceDir face, float inset);
+
+bool supportsAttachment(BlockId support, BlockId attached, FaceDir face) {
+    if (support == attached && (attached == BlockId::POINTED_DRIPSTONE_DOWN ||
+        attached == BlockId::POINTED_DRIPSTONE_UP || attached == BlockId::WEEPING_VINES ||
+        attached == BlockId::TWISTING_VINES || attached == BlockId::HANGING_CLOUD_VINE)) return true;
+    if (torchFace(attached)) {
+        if (face == FaceDir::BOTTOM) return false;
+        // A standing torch needs the central 2x2 pixels; wall mounts need the whole face.
+        if (face == FaceDir::TOP && getBlockProps(support).shape != RenderShape::Spike)
+            return coversSupportArea(support, face, 7.f/16.f);
+    }
+    return blockSupportsFace(support, face);
+}
+
 BlockCollisionBoxes blockSelectionBoxes(BlockId id) {
+    if (const auto face = torchFace(id)) {
+        BlockCollisionBoxes boxes;
+        boxes.count = 1;
+        auto& box = boxes.boxes[0];
+        box = {{.375f, 0, .375f}, {.625f, .625f, .625f}};
+        if (*face != FaceDir::TOP) {
+            const auto n = faceOffset(*face);
+            const int axis = n.x ? 0 : 2;
+            box.min.y = .1875f;
+            box.max.y = .8125f;
+            box.min[axis] = n[axis] > 0 ? 0.f : .625f;
+            box.max[axis] = box.min[axis] + .375f;
+        }
+        return boxes;
+    }
+    if (isCrystalCluster(id)) {
+        BlockCollisionBoxes boxes;
+        boxes.count = 1;
+        boxes.boxes[0] = Redstone::orient({{.1875f,0,.1875f},{.8125f,.4375f,.8125f}},
+                                         Redstone::Face(*attachmentFace(id)));
+        return boxes;
+    }
     if(Redstone::native(id))return Redstone::geometry(id);
     if(const auto* b=Plugins::pluginBlock(id))if(b->selection)return *b->selection;
     ButtonState button;
@@ -1625,6 +1719,19 @@ bool doorVillagerOpen(const DoorState& s) {return s.family?Plugins::pluginBlock(
 bool buttonArrowTrigger(const ButtonState& s) {return s.family?Plugins::pluginBlock(static_cast<BlockId>(s.family))->arrowTrigger:s.material!=DoorMaterial::Iron;}
 uint32_t buttonReleaseTicks(const ButtonState& s) {return s.family?Plugins::pluginBlock(static_cast<BlockId>(s.family))->releaseTicks:s.material==DoorMaterial::Iron?20:30;}
 BlockCollisionBoxes blockModelBoxes(BlockId id) {
+    if (torchFace(id)) {
+        // Local upright shaft. The mesher rotates this around the foot.
+        BlockCollisionBoxes boxes;
+        boxes.count = 1;
+        boxes.boxes[0] = {{.4375f,0,.4375f},{.5625f,.625f,.5625f}};
+        if (Redstone::native(id)) {
+            // Only the cap changes material when the circuit switches.
+            boxes.count = 2;
+            boxes.boxes[1] = boxes.boxes[0];
+            boxes.boxes[0].max.y = boxes.boxes[1].min.y = .5f;
+        }
+        return boxes;
+    }
     if(Redstone::native(id))return Redstone::geometry(id);
     if(const auto* b=Plugins::pluginBlock(id))if(b->model)return *b->model;
     if(getBlockProps(id).shape==RenderShape::Cube){BlockCollisionBoxes boxes;boxes.count=1;return boxes;}
@@ -1660,13 +1767,22 @@ std::vector<BlockModelFace> blockModelFaces(BlockId id) {
     return result;
 }
 bool blockSupportsFace(BlockId id,FaceDir face) {
-    if(getBlockProps(id).shape==RenderShape::Door)return false;
+    return coversSupportArea(id,face,0.f);
+}
+
+static bool coversSupportArea(BlockId id, FaceDir face, float inset) {
+    if (getBlockProps(id).shape == RenderShape::Door || isLeafBlock(id) ||
+        id == BlockId::CHEST || id == BlockId::BREWING_STAND || id == BlockId::CACTUS_BLOCK ||
+        id == BlockId::CAULDRON || id == BlockId::STONECUTTER || id == BlockId::LECTERN ||
+        (isFarmland(id) && face != FaceDir::BOTTOM)) return false;
     const auto geometry=blockCollisionBoxes(id);const auto normal=faceOffset(face);
     const int axis=normal.x?0:normal.y?1:2,u=(axis+1)%3,v=(axis+2)%3;
-    std::vector<float> uc{0,1},vc{0,1};
+    std::vector<float> uc{inset,1-inset},vc{inset,1-inset};
     auto boundary=[&](const BlockCollisionBox& box){return normal[axis]>0?box.max[axis]==1:box.min[axis]==0;};
     for(uint8_t i=0;i<geometry.count;++i)if(boundary(geometry.boxes[i])) {
-        const auto& b=geometry.boxes[i];uc.push_back(b.min[u]);uc.push_back(b.max[u]);vc.push_back(b.min[v]);vc.push_back(b.max[v]);
+        const auto& b=geometry.boxes[i];
+        for (float cut : {b.min[u], b.max[u]}) if (cut>inset && cut<1-inset) uc.push_back(cut);
+        for (float cut : {b.min[v], b.max[v]}) if (cut>inset && cut<1-inset) vc.push_back(cut);
     }
     std::sort(uc.begin(),uc.end());uc.erase(std::unique(uc.begin(),uc.end()),uc.end());
     std::sort(vc.begin(),vc.end());vc.erase(std::unique(vc.begin(),vc.end()),vc.end());

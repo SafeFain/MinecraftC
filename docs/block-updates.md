@@ -17,6 +17,21 @@ nodes. A suspended search retries the current leaf with a fresh node allowance
 and retains the ordinary event and gravity counters.
 
 
+## Attachments
+
+Standing torches use the existing ID 40. Wall torches and oriented crystal clusters
+append 14 states after the redstone range. The face points from the support into
+the attachment. Player placement and neighbor updates validate the same face.
+Torches have selection bounds but no movement collision. Losing the original
+support removes the attachment once, even if another wall is nearby. Unloaded
+supports defer validation until the neighbor is available.
+
+After loading overrides and structure writes, a legacy torch without a usable
+floor is checked for a wall in north, south, east, west facing order. This runs
+as an ordinary support update and leaves the v23 generation cache unchanged.
+
+## Scheduled updates
+
 For blocks with an outstanding transition, redstone keeps the first transition.
 Ordinary events at the same deadline use kind and coordinates as tie breakers.
 Equal-deadline fluid updates follow registration order. An unloaded chunk retains

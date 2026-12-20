@@ -15,6 +15,7 @@ inline bool isNaturalRock(BlockId block) {
 }
 
 inline bool isCrystalCluster(BlockId block) {
+    block = decorationBase(block);
     return block == BlockId::AMETHYST_CLUSTER || block == BlockId::QUARTZ_CLUSTER;
 }
 
@@ -102,6 +103,7 @@ struct BlockBehaviorRegistry {
         if(id==BlockId::CACTUS_BLOCK)return soil==id || (blockSemanticTags(soil)&MC_TAG_SAND);
         if(id==BlockId::FLOWER || id==BlockId::TALL_GRASS || (id>=BlockId::DANDELION && id<=BlockId::OXEYE_DAISY))
             return (blockSemanticTags(soil)&MC_TAG_FERTILE)!=0;
+        if(id==BlockId::WEEPING_VINES || id==BlockId::TWISTING_VINES)return true;
         if(isBiomePlant(id))return supportsBiomePlant(id,soil);
         return true;
     }
