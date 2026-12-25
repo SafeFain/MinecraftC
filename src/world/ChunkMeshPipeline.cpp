@@ -180,6 +180,7 @@ void ChunkMeshPipeline::enqueueMeshBuilds(int maxInFlight) {
 
         m_threadPool->enqueuePriority(
             [this, chunkPtr, revision, fluidRevision, nonFluidRevision]() {
+                Perf::Scope trace{"mesh.build"};
                 MeshSnapshot snapshot;
                 bool valid = false;
                 m_chunks.withShared([&](ChunkStore& store) {

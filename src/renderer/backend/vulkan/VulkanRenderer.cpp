@@ -250,6 +250,27 @@ void VulkanRenderer::waitIdle() {
     if (m_impl->device) require(vkDeviceWaitIdle(m_impl->device), "vkDeviceWaitIdle");
 }
 
+uint64_t VulkanRenderer::submittedTimingId() const {
+    return m_impl ? m_impl->timingSequence : 0;
+}
+std::string VulkanRenderer::performanceDevice() const {
+    if (!m_impl) return "unavailable";
+    VkPhysicalDeviceProperties device{};
+    vkGetPhysicalDeviceProperties(m_impl->physicalDevice,&device);
+    const auto& target=m_impl->swapchain;
+    return std::string(device.deviceName)+" / driver "+std::to_string(device.driverVersion)+
+        " / "+std::to_string(target.swapchainExtent.width)+"x"+std::to_string(target.swapchainExtent.height)+
+        " / MSAA "+std::to_string(unsigned(target.sampleCount))+
+        " / GI "+(m_impl->voxelGiRuntime.active?"on":"off");
+}
+uint64_t VulkanRenderer::allocatedBytes() const {
+    if (!m_impl) return 0;
+    VmaBudget budgets[VK_MAX_MEMORY_HEAPS]{};
+    vmaGetHeapBudgets(m_impl->allocator,budgets);
+    uint64_t total=0;
+    for (const auto& budget:budgets) total+=budget.statistics.allocationBytes;
+    return total;
+}
 RendererPerformanceStats VulkanRenderer::performanceStats() const {
     return m_impl ? m_impl->performance : RendererPerformanceStats{};
 }

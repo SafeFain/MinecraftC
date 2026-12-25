@@ -3,6 +3,8 @@
   "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>UIFileSharingEnabled</key><true/>
+  <key>LSSupportsOpeningDocumentsInPlace</key><true/>
   <key>NSLocalNetworkUsageDescription</key>
   <string>Discover, host and join MinecraftC worlds on your local network.</string>
   <key>NSBonjourServices</key>

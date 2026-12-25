@@ -18,6 +18,7 @@
 #include "core/RuntimeClock.h"
 #include "core/TextEditBuffer.h"
 #include "platform/sdl/SdlClipboard.h"
+#include "platform/sdl/SdlPlatformPaths.h"
 #include "core/AssetStore.h"
 #include "renderer/Camera.h"
 #include "renderer/Frustum.h"
@@ -43,6 +44,7 @@
 #include "debug/Log.h"
 #include "debug/CrashHandler.h"
 #include "debug/Profiler.h"
+#include "debug/PerformanceReport.h"
 #include "game/SaveStore.h"
 #include "game/WorldCatalog.h"
 #include "game/Command.h"
@@ -77,6 +79,68 @@
 #include <iomanip>
 #include <unordered_map>
 
+namespace {
+class PerformanceMenu final : public Menu {
+    std::vector<Button> buttons;
+    int focus = 0, pressed = -1;
+
+  public:
+    std::function<std::string()> status;
+    void add(const std::string &text, std::function<void()> run) {
+        buttons.emplace_back(text, std::move(run));
+    }
+    void render(UIRenderer &ui, int width, int height) override {
+        auto glass = drawBackdrop(ui, float(width), float(height), MenuBackdrop::Blocks);
+        const float w = std::min(360.f, width - 24.f);
+        const float h = std::min(48.f, (height - 64.f) / float(buttons.size()));
+        const float x = (width - w) * .5f, bottom = (height - h * buttons.size() - 42.f) * .5f;
+        const auto title = status();
+        ui.renderText(title, x, bottom + h * buttons.size() + 12.f,
+                      std::min(1.1f, w / std::max(1.f, ui.measureText(title, 1.f).x)), glm::vec3(1));
+        for (int i = 0; i < int(buttons.size()); ++i) {
+            auto &b = buttons[i];
+            b.setPosition(x, bottom + h * (buttons.size() - 1 - i));
+            b.setSize(w, h - 4);
+            b.setSelected(i == focus);
+            b.setPressed(i == pressed);
+            prepareButton(b);
+            b.render(ui);
+        }
+    }
+    void activate(int index) {
+        auto copy = buttons[index];
+        copy.activate();
+    }
+    void onKeyPress(int key, int) override {
+        const int n = int(buttons.size());
+        if (key == Key::Escape)
+            activate(n - 1);
+        else if (key == Key::Up)
+            focus = (focus + n - 1) % n;
+        else if (key == Key::Down)
+            focus = (focus + 1) % n;
+        else if (key == Key::Enter)
+            activate(focus);
+    }
+    void onMouseMove(double x, double y) override {
+        for (int i = 0; i < int(buttons.size()); ++i)
+            if (buttons[i].containsPoint(float(x), float(y)))
+                focus = i;
+    }
+    void onPointerCancel() override { pressed = -1; }
+    void onMouseButton(int button, ButtonAction action, double x, double y) override {
+        if (button != MouseButton::Left)
+            return;
+        onMouseMove(x, y);
+        const bool inside = buttons[focus].containsPoint(float(x), float(y));
+        if (action == ButtonAction::Press)
+            pressed = inside ? focus : -1;
+        else if (action == ButtonAction::Release && std::exchange(pressed, -1) == focus && inside)
+            activate(focus);
+    }
+};
+} // namespace
+
 class Application final : public ApplicationHost {
 public:
     explicit Application(RuntimePaths paths, bool safeMode)
@@ -110,6 +174,7 @@ public:
         if (nativeEvent) m_window.handleEvent(nativeEvent);
         switch (event) {
             case ApplicationEvent::EnterBackground:
+                if(runningScene>=0)interrupted=finishRequested=true;
                 m_animation.pause();
                 m_renderer->suspendPresentation();
                 m_backgrounded = true;
@@ -127,6 +192,7 @@ public:
                 m_lastFrameTick = m_runtimeClock.now();
                 break;
             case ApplicationEvent::GraphicsReset:
+                if(runningScene>=0)interrupted=finishRequested=true;
                 m_graphicsResetPending = true;
                 break;
             case ApplicationEvent::LowMemory:
@@ -549,6 +615,8 @@ private:
                 m_flow.startGame(id, true);
                 }catch(const std::exception& error){LOG_ERROR(error.what());m_flow.showCommandMessage(error.what());}
             };
+        m_ui.menuCallbacks.onPerformance=[this]{openPerformance();};
+        m_ui.performanceHud=[this](UIRenderer& ui,int w,int h){drawPerformance(ui,w,h);};
         m_ui.menuCallbacks.onResume = [this]() { m_flow.resume(); };
         m_ui.menuCallbacks.onBackToMenu = [this]() { m_flow.backToMainMenu(); };
         m_ui.menuCallbacks.onQuit = [this]() { m_running = false; };
@@ -629,10 +697,257 @@ private:
             m_clientSettings.musicVolume / 100.0f,
             m_clientSettings.weatherVolume / 100.0f,
             m_clientSettings.soundEffectsVolume / 100.0f);
-        if (persist && !m_clientSettings.save(m_paths.settingsFile()))
+        if (persist && runningScene<0 && !m_clientSettings.save(m_paths.settingsFile()))
             LOG_WARN("Could not save client settings");
         if (m_clientSettings.controlMode == ControlMode::KeyboardMouse)
             m_router.releaseGameplayActions();
+    }
+
+    GameSession::SimulationStats sim;
+    Perf::Report report;
+    int scenario = 0, runningScene = -1;
+    bool panel = false, reopen = false, finishRequested = false, interrupted = false;
+    std::string perfMessage, testWorld;
+    std::filesystem::path runRoot;
+    glm::dvec3 origin{};
+    uint64_t runTick = 0, runStart = 0, initialSubmission = 0, measureStart = 0, frames = 0;
+    uint64_t workloadTicks() const {
+        constexpr uint64_t ticks[]{100, 600, 1800}, longTicks[]{1200, 12000, 72000};
+        return (scenario == 7 ? longTicks : ticks)[Perf::preset];
+    }
+    double initMs = 0, loadMs = 0, reopenMs = 0;
+    bool measuring = false;
+    ClientSettings originalSettings;
+    Perf::Tick startupStamp = Perf::now();
+    double startupMs = 0;
+    std::string description() {
+        return std::string(Config::GAME_VERSION) + " / " +
+               (runningScene < 0 ? "Session" : Perf::scenes[runningScene]) + " / " +
+               Perf::sizes[Perf::preset] + " / " + Perf::modes[Perf::level.load()] + " / platform " +
+               std::to_string(int(currentDesktopPlatform())) + " / " + m_renderer->performanceDevice() +
+               " / quality " + std::to_string(int(m_clientSettings.visualQuality)) + " / distance " +
+               std::to_string(m_clientSettings.renderDistance) + " / LOD " +
+               std::to_string(m_clientSettings.lodEnabled ? m_clientSettings.lodDistanceChunks : 0) +
+               " / limit " + std::to_string(m_clientSettings.frameRateLimit) + " / startup ms " +
+               std::to_string(startupMs) +
+               (runningScene < 0
+                    ? ""
+                    : " / seed 4271 / create ms " + std::to_string(initMs) + " / load ms " +
+                          std::to_string(loadMs) + " / reopen ms " + std::to_string(reopenMs) +
+                          " / measured ms " +
+                          std::to_string(measureStart ? double(Perf::now() - measureStart) / 1e6 : 0.) +
+                          " / frames " + std::to_string(frames) + " / steps " + std::to_string(runTick) +
+                          (interrupted ? " / interrupted" : " / completed"));
+    }
+    void exportReport() {
+        try {
+            const auto root = platform::sdl::reportDirectory(m_paths.dataRoot);
+            std::filesystem::create_directories(root);
+            const auto path = root / std::to_string(Perf::now());
+            if (!std::filesystem::create_directory(path))
+                throw std::runtime_error("Performance output already exists");
+            report.save(path, description());
+            LOG_INFO("Performance report: " + path.string());
+            perfMessage = "Saved: performance/" + path.filename().string();
+        } catch (const std::exception &e) {
+            LOG_ERROR(e.what());
+            perfMessage = "Report export failed";
+        }
+    }
+    void openPerformance() {
+        if (m_session.hostingLan() || m_session.joiningLan() || runningScene >= 0)
+            return;
+        perfMessage.clear();
+        auto menu = std::make_unique<PerformanceMenu>();
+        menu->status = [this] {
+            return perfMessage.empty() ? std::string(Perf::modes[Perf::level.load()]) +
+                                             (panel ? " | HUD on | " : " | HUD off | ") +
+                                             Perf::scenes[scenario] + " | " + Perf::sizes[Perf::preset]
+                                       : perfMessage;
+        };
+        {
+            menu->add(m_ui.localization.text("perf.mode"), [this] {
+                Perf::level = (Perf::level + 1) % 4;
+                report.clear();
+                perfMessage.clear();
+            });
+            menu->add(m_ui.localization.text("perf.hud"), [this] {
+                panel = !panel;
+                perfMessage.clear();
+            });
+            menu->add(m_ui.localization.text("perf.export"), [this] { exportReport(); });
+            if (m_flow.state() == GameState::MainMenu) {
+                menu->add(m_ui.localization.text("perf.next"), [this] {
+                    scenario = (scenario + 1) % 8;
+                    perfMessage.clear();
+                });
+                menu->add(m_ui.localization.text("perf.size"), [this] {
+                    Perf::preset = (Perf::preset + 1) % 3;
+                    perfMessage.clear();
+                });
+                menu->add(m_ui.localization.text("perf.run"), [this] {
+                    m_flow.closeSubmenu();
+                    startBenchmark();
+                });
+            }
+        }
+        menu->add(m_ui.localization.text("common.back"), [this] { m_flow.closeSubmenu(); });
+        m_flow.openSubmenu(std::move(menu));
+    }
+    void startBenchmark() {
+        originalSettings = m_clientSettings;
+        runningScene = scenario;
+        m_router.releaseGameplayActions();
+        m_ui.stopBenchmark = [this] { interrupted = finishRequested = true; };
+        runTick = 0;
+        initMs = 0;
+        frames = measureStart = 0;
+        loadMs = reopenMs = 0;
+        reopen = measuring = interrupted = finishRequested = false;
+        report.clear();
+        runRoot = m_paths.dataRoot / "performance" / "worlds" / std::to_string(report.start);
+        try {
+            if (scenario == 3) {
+                constexpr int distances[]{10, 12, 16};
+                m_clientSettings.renderDistance = distances[Perf::preset];
+                m_clientSettings.lodEnabled = true;
+                applyClientSettings(false);
+            }
+            std::filesystem::create_directories(runRoot.parent_path());
+            if (!std::filesystem::create_directory(runRoot))
+                throw std::runtime_error("Benchmark directory already exists");
+            m_session.useBenchmarkCatalog(runRoot);
+            testWorld = m_session.createWorld("Perf", 4271, GameMode::Creative, Difficulty::Normal, false);
+            initMs = double(Perf::now() - report.start) / 1e6;
+            runStart = Perf::now();
+            m_flow.startGame(testWorld, true);
+        } catch (const std::exception &e) {
+            LOG_ERROR(e.what());
+            interrupted = finishRequested = true;
+        }
+    }
+    void driveBenchmark() {
+        if (!startupMs)
+            startupMs = double(Perf::now() - startupStamp) / 1e6;
+        if (runningScene < 0) {
+            if (Perf::automatic >= 0 && m_flow.state() == GameState::MainMenu) {
+                scenario = Perf::automatic;
+                startBenchmark();
+            }
+            return;
+        }
+        if (m_flow.state() == GameState::MainMenu || m_flow.state() == GameState::Paused ||
+            m_window.shouldClose() || m_window.isMinimized())
+            interrupted = finishRequested = true;
+        if (finishRequested) {
+            m_sessionFeedback.tickCommitted = {};
+            m_session.benchmarkEndTick.reset();
+            m_ui.stopBenchmark = {};
+            exportReport();
+            if (m_flow.state() != GameState::MainMenu)
+                m_flow.backToMainMenu();
+            try {
+                if (!testWorld.empty() && !m_session.deleteWorld(testWorld))
+                    LOG_WARN("Benchmark world retained in isolated catalog");
+            } catch (const std::exception &e) {
+                LOG_WARN(e.what());
+            }
+            if (!testWorld.empty()) {
+                std::error_code cleanupError;
+                std::filesystem::remove(runRoot, cleanupError);
+                testWorld.clear();
+            }
+            m_session.useBenchmarkCatalog(m_paths.savesDirectory());
+            m_clientSettings = originalSettings;
+            applyClientSettings(false);
+            runningScene = -1;
+            report.clear();
+            m_flow.showMainMenu();
+            if (Perf::automatic >= 0)
+                m_running = false;
+            else {
+                const auto result = perfMessage;
+                openPerformance();
+                perfMessage = result;
+            }
+            return;
+        }
+        if (m_flow.state() != GameState::Playing)
+            return;
+        if (!measuring) {
+            const double elapsed = double(Perf::now() - runStart) / 1e6;
+            if (reopen)
+                reopenMs = elapsed;
+            else
+                loadMs = elapsed;
+            if (scenario == 0 && !reopen) {
+                m_flow.backToMainMenu();
+                reopen = true;
+                runStart = Perf::now();
+                m_flow.startGame(testWorld, false);
+                return;
+            }
+            measuring = true;
+            measureStart = Perf::now();
+            origin = m_session.playerState().getPosition();
+
+            m_session.setLocalControl(false);
+            if (scenario != 0)
+                report.clear();
+            // Apply the next action once per completed tick, even during catch-up.
+            m_session.benchmarkEndTick = m_session.performanceTick() + workloadTicks();
+            m_sessionFeedback.tickCommitted = [this] { advanceWorkload(); };
+            advanceWorkload();
+        }
+    }
+    void advanceWorkload() {
+        if (finishRequested)
+            return;
+        if (runTick >= workloadTicks()) {
+            finishRequested = true;
+            return;
+        }
+        m_session.benchmarkStep(scenario, 1 << Perf::preset, runTick++, origin);
+    }
+    void drawPerformance(UIRenderer &ui, int width, int height) {
+        if (width < 64 || height < 140)
+            return;
+        if (runningScene >= 0) {
+            const auto title = std::string(Perf::scenes[scenario]) + "  " +
+                               std::to_string(runTick * 100 / workloadTicks()) + "%  |  " +
+                               m_ui.localization.text("perf.stop");
+            ui.drawRect(8, height - 36.f, 232, 28, glm::vec4(.025f, .065f, .10f, .92f));
+            ui.renderText(title, 14, height - 28.f, .8f, glm::vec3(.8f, .96f, 1));
+        }
+        if (!panel || !Perf::level || report.rows.empty())
+            return;
+        const float w = std::min(340.f, width - 16.f), x = width - w - 8.f,
+                    y = height - (runningScene >= 0 ? 154.f : 120.f);
+        ui.drawRect(x, y, w, 112, glm::vec4(.025f, .065f, .10f, .92f));
+        auto print = [&](const std::string &s, float offset) {
+            ui.renderText(s, x + 8, y + offset,
+                          std::min(.9f, (w - 16) / std::max(1.f, ui.measureText(s, 1).x)),
+                          glm::vec3(.8f, .96f, 1));
+        };
+        const auto &v = report.rows.back().values;
+        auto num = [](double d) {
+            return d < 0 ? std::string("--")
+                         : std::to_string(int(d * 10) / 10) + "." + std::to_string(int(d * 10) % 10);
+        };
+        double gpu = -1;
+        for (auto it = report.rows.rbegin(); it != report.rows.rend() && it - report.rows.rbegin() < 8; ++it)
+            if ((gpu = it->values[8]) >= 0)
+                break;
+        print(std::string(Perf::modes[Perf::level.load()]) + "   Frame " + num(v[0]) + "   GPU " + num(gpu) +
+                  " ms",
+              90);
+        print("Sim " + num(v[4]) + "   Scene " + num(v[5]) + "   Queue " + num(v[14]), 71);
+        print("RSS " + num(v[12]) + "   VMA " + num(v[13]) + " MiB" + (v[16] > 0 ? "   WAIT" : ""), 52);
+        const size_t n = std::min(size_t(w - 16), report.rows.size());
+        for (size_t i = 0; i < n; ++i) {
+            float h = std::min(40.f, float(report.rows[report.rows.size() - n + i].values[0]));
+            ui.drawRect(x + 8 + float(i), y + 6, 1, h, glm::vec4(.28f, .85f, .74f, 1));
+        }
     }
 
     struct FrameContext {
@@ -722,8 +1037,10 @@ private:
             m_session, m_clientSettings, m_inputs, m_window, m_flow.state(),
             m_scene.perspective != CameraPerspective::ThirdPersonFront);
     }
+    uint64_t workEnd=0;
     void finishFramePhases(RuntimeClock::Tick frameStarted) {
         m_renderer->endFrame();
+        workEnd=Perf::now();
         m_runtimeClock.sleepUntil(frameStarted + RuntimeClock::fromSeconds(
             1.0 / static_cast<double>(m_clientSettings.frameRateLimit)));
         m_frameTimer.endFrame();
@@ -734,7 +1051,10 @@ private:
 
     bool runFrame() {
         if (m_window.shouldClose() || !m_running) return false;
+        driveBenchmark();
+        if(!m_running)return false;
         const FrameContext frame = beginFramePhases();
+        Perf::Scope frameTrace{"frame"};
         if (m_window.isMinimized()) {
             m_session.setLocalControl(false);
             if (Plugins::runtimeFault().empty()) updateFrameState(frame.dt, frame.now, frame.elapsed);
@@ -743,22 +1063,82 @@ private:
             return !m_window.shouldClose() && m_running;
         }
         m_plugins.pollFaults();
-        if (m_startup == Startup::Playing) m_router.handleFrameInput(frame.dt);
-        if(Plugins::runtimeFault().empty())updateFrameState(frame.dt, frame.now, frame.elapsed);
+        if (m_startup == Startup::Playing && runningScene<0) m_router.handleFrameInput(frame.dt);
+        Perf::stageMs.fill(0);
+        const auto updateStart=Perf::now();
+        {
+            Perf::Scope trace{"simulation"};
+            if(Plugins::runtimeFault().empty())updateFrameState(frame.dt, frame.now, frame.elapsed);
+        }
         if(!Plugins::runtimeFault().empty()) {
             if(m_flow.state()!=GameState::MainMenu)m_flow.abortPluginSession(Plugins::runtimeFault());
             m_plugins.discardOperations();
         } else if (!m_session.tickInProgress()) m_plugins.flushOperations();
-        renderFrameScene(frame.dt, frame.now);
-        renderFrameUi();
+        const auto sceneStart=Perf::now();
+        {Perf::Scope trace{"scene"};renderFrameScene(frame.dt,frame.now);}
+        const auto uiStart=Perf::now();
+        {Perf::Scope trace{"ui"};renderFrameUi();}
+        const auto presentStart=Perf::now();
         if(!Plugins::runtimeFault().empty()&&m_flow.state()!=GameState::MainMenu)m_flow.abortPluginSession(Plugins::runtimeFault());
-        finishFramePhases(frame.started);
+        {Perf::Scope trace{"present + limiter"};finishFramePhases(frame.started);}
+        if(runningScene>=0 && measuring)++frames;
+        if(Perf::level && !m_session.joiningLan() && !m_session.hostingLan()) {
+            const auto end=Perf::now();
+            const auto stats=m_renderer->performanceStats();
+            const auto gi=m_renderer->voxelGiStatus();
+            if(gi.gpuTimingAvailable)report.timing(gi.gpuSampleId,gi.gpuFrameMs,
+                gi.gpuInjectionMs,gi.gpuScreenMs,gi.gpuCompositeMs);
+            const auto submission=m_renderer->submittedTimingId();
+            const bool playing=m_flow.state()==GameState::Playing;
+            const bool detailed=Perf::level>=2;
+            if(!report.lastMemory || end-report.lastMemory>=500000000) {
+                report.lastMemory=end;
+                report.rss=processResidentBytes();
+                report.gpu=m_renderer->allocatedBytes();
+                sim=playing?m_session.simulationStats():GameSession::SimulationStats{};
+            }
+            const auto ms=[](uint64_t start,uint64_t stop){return double(stop-start)/1e6;};
+            Perf::Sample sample{{ms(frame.started,end),ms(frame.started,workEnd),ms(workEnd,end),
+                ms(frame.started,updateStart),ms(updateStart,sceneStart),ms(sceneStart,uiStart),
+                ms(uiStart,presentStart),ms(presentStart,workEnd),-1,-1,-1,-1,
+                report.rss?report.rss/1048576.:-1,report.gpu?report.gpu/1048576.:-1,
+                double(m_session.pendingWork()),playing?double(m_session.performanceTick()):-1,
+                playing?double(m_session.waitingForTerrain):-1,double(stats.drawCalls),stats.uploadBytes/1024.,
+                detailed?stats.cpuWaitMs:-1,detailed?stats.cpuPrepareMs:-1,
+                detailed?stats.cpuRecordMs:-1,detailed?stats.cpuSubmitMs:-1,
+                double(Perf::level.load()),ms(report.start,end),
+                submission!=initialSubmission?double(submission):-1,
+                playing?double(m_session.worldState().queuedUpdates()):-1,
+                playing?double(sim.debt):-1,playing?sim.mspt:-1,playing?sim.tps:-1,
+                playing?double(m_session.entityState().entities().size()):-1,
+                playing?double(m_session.entityState().aiStats().activeSearches):-1,
+                playing?double(m_session.entityState().aiStats().pathNodes):-1,
+                playing&&runningScene>=0?m_session.playerState().getPosition().x:0,
+                playing&&runningScene>=0?m_session.playerState().getPosition().z:0}};
+            for(size_t i=0;i<Perf::stageMs.size();++i)
+                sample.values[35+i]=playing&&detailed?Perf::stageMs[i]:-1;
+            if(playing) {
+                const size_t active=m_session.worldState().getActiveChunks().size();
+                sample.values[44]=double(active);
+                sample.values[45]=double(active)*Config::CHUNK_VOLUME*3./1048576.;
+                sample.values[46]=double(m_session.worldState().lodSubmissions().size());
+            } else sample.values[44]=sample.values[45]=sample.values[46]=-1;
+            sample.values[47]=runningScene>=0?double(runTick):-1;
+            if(!playing || runningScene<0)sample.values[33]=sample.values[34]=Perf::missingPosition;
+            report.add(sample,runningScene>=0);
+            initialSubmission=submission;
+        }
         m_window.finishEventFrame();
         return !m_window.shouldClose() && m_running;
     }
     void cleanup() {
         m_lanDiscovery.stopBrowsing(); m_lanDiscovery.stopAdvertising();
         if (m_startup == Startup::Playing) {
+            if(runningScene>=0) {
+                interrupted=true;
+                m_sessionFeedback.tickCommitted={};
+                exportReport();
+            }
             if(!Plugins::runtimeFault().empty())m_session.abortPluginWorld();
             else {if (!m_savedForTermination) m_flow.saveCurrentWorld();m_session.leaveWorld();}
         }

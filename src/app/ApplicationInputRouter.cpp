@@ -151,6 +151,10 @@ void ApplicationInputRouter::handleKeyEvent(
         return;
     }
     const auto id=lookup(InputDevice::Keyboard,key,mods);
+    if(m_ui.stopBenchmark) {
+        if(action==ButtonAction::Press && (key==Key::Escape || id==InputAction::Pause))m_ui.stopBenchmark();
+        return;
+    }
     if(action==ButtonAction::Release && m_inputs.activeButtons.contains(key)) {
         dispatchButton(key,id,action,mods);
         return;
@@ -258,7 +262,7 @@ void ApplicationInputRouter::handleTextEvent(std::string_view text) {
 
 void ApplicationInputRouter::handleMouseButtonEvent(
     int button, ButtonAction action, int mods) {
-    if (m_inputs.uiTouch.active) return;
+    if (m_ui.stopBenchmark || m_inputs.uiTouch.active) return;
     m_inputs.uiPointerVisible = true;
     if (action == ButtonAction::Press && m_settings.controlMode == ControlMode::Auto)
         m_inputs.touchHudVisible = false;
@@ -364,6 +368,10 @@ bool ApplicationInputRouter::dispatchButton(int source,InputAction id,ButtonActi
 }
 
 bool ApplicationInputRouter::dispatch(InputAction id, ButtonAction action, int mods) {
+    if(m_ui.stopBenchmark) {
+        if(action==ButtonAction::Press && (id==InputAction::Pause || id==InputAction::Back))m_ui.stopBenchmark();
+        return true;
+    }
     if (id == InputAction::Count) return false;
     if (id == InputAction::Fullscreen) {
         if (action == ButtonAction::Press) m_window.toggleFullscreen();
@@ -730,6 +738,10 @@ void ApplicationInputRouter::updateLongPress() {
 }
 
 void ApplicationInputRouter::handleTouch(const TouchEvent& event) {
+    if(m_ui.stopBenchmark) {
+        if(event.phase==TouchPhase::Begin)m_ui.stopBenchmark();
+        return;
+    }
     if (event.phase == TouchPhase::Cancel) {
         releaseGameplayActions();
         m_inputs.touchGameplay.clear();

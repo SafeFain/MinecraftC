@@ -1,3 +1,4 @@
+#include "debug/PerformanceStages.h"
 #include "app/GameSession.h"
 #include "entity/EntityPresenter.h"
 
@@ -177,7 +178,9 @@ void GameSession::updatePlaying(
     }
     // Streaming may progress while no logical time advances. Once the tick
     // starts, completing a worker job cannot change its active chunk list.
+    waitingForTerrain=false;
     const auto prepare=[&]() {
+        Perf::Phase trace{Perf::Streaming,{"stream.prepare"}};
         updateLanInterests();
         bool ready=true;
         std::vector<DimensionSimulation*> occupied;
@@ -244,6 +247,7 @@ void GameSession::updatePlaying(
             auto& guest=*entry.second;
             if (guest.pendingRespawn) travelLanPlayer(guest,deathDimension(guest.profile.dimension),true);
         }
+        waitingForTerrain=!ready;
         return ready;
     };
     // Commands and external damage can kill an actor between ticks. Commit
@@ -256,6 +260,7 @@ void GameSession::updatePlaying(
     // continuation can commit and start another partial tick in one frame.
     bool scenePublished=false;
     const auto publishScene=[&] {
+        Perf::Scope publishTrace{"mesh.upload + lod"};
         world().enqueueMeshBuilds();
         world().processCompletedMeshes(renderer, Config::MESH_UPLOADS_PER_FRAME);
         world().updateLod(player.getPosition());
@@ -330,6 +335,8 @@ void GameSession::updatePlaying(
             break;
         }
         if (!commitHostTick(feedback)) return;
+        // Do not simulate extra catch-up ticks after the last benchmark action.
+        if (benchmarkEndTick && performanceTick()>=*benchmarkEndTick) break;
         if(!scenePublished && coordinator.debtNs>=Config::GAME_TICK_NS &&
            starts<Config::MAX_TICK_STARTS)publishScene();
         // A catch-up frame may finish one tick and suspend the next.

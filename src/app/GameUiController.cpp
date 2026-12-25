@@ -125,6 +125,9 @@ void GameUiController::render(
     // Phase 2: Hotbar HUD (Playing, no inventory, no menu)
     if (state == GameState::Playing && !inventoryOpen && !activeMenu) {
         renderer.beginUIFrame(uiWidth, uiHeight);
+        if(performanceHud && !session.joiningLan() && !session.hostingLan() &&
+           !session.metadata().gameRules.boolean(GameRuleId::ReducedDebugInfo))
+            performanceHud(renderer,uiWidth,uiHeight);
         if (session.showSimulationStats && !session.joiningLan() &&
             !session.metadata().gameRules.boolean(GameRuleId::ReducedDebugInfo)) {
             const auto stats=session.simulationStats();

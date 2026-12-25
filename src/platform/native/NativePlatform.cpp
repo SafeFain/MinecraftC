@@ -11,12 +11,14 @@
 
 #if defined(__APPLE__)
 #  include <TargetConditionals.h>
+#  include <mach/mach.h>
 #endif
 
 #if defined(_WIN32)
 #  define NOMINMAX
 #  include <io.h>
 #  include <windows.h>
+#  include <psapi.h>
 #  include <shlobj.h>
 #elif defined(__APPLE__)
 #  include <unistd.h>
@@ -32,6 +34,27 @@
 #ifndef MINECRAFTC_INSTALL_DATADIR
 #  define MINECRAFTC_INSTALL_DATADIR "share"
 #endif
+
+uint64_t processResidentBytes() {
+#if defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS info{};
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &info, sizeof(info))) return info.WorkingSetSize;
+#elif defined(__APPLE__)
+    mach_task_basic_info_data_t info{};
+    mach_msg_type_number_t count=MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(),MACH_TASK_BASIC_INFO,reinterpret_cast<task_info_t>(&info),&count)==KERN_SUCCESS)
+        return info.resident_size;
+#elif defined(__linux__)
+    if (auto file=std::fopen("/proc/self/statm","r")) {
+        unsigned long long total=0,resident=0;
+        const int fields=std::fscanf(file,"%llu %llu",&total,&resident);
+        std::fclose(file);
+        const long page=sysconf(_SC_PAGESIZE);
+        if (fields==2 && page>0) return resident*page;
+    }
+#endif
+    return 0;
+}
 
 namespace {
 

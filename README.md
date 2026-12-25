@@ -38,6 +38,7 @@ and pause with Esc. Bindings are configurable; see [controls](docs/controls.md).
 
 | Topic | Guide |
 |---|---|
+| Performance | [Capture, benchmark and compare runs](docs/performance.md) |
 | Build and install | [Desktop and mobile setup](docs/building.md) |
 | Gameplay | [Built-in Nether](docs/nether.md), [Features](docs/project-features.md), [commands and saves](docs/saves-and-commands.md), [game rules](docs/game-rules.md) |
 | Multiplayer | [LAN setup and compatibility](docs/lan-multiplayer.md) |

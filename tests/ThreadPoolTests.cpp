@@ -1,4 +1,5 @@
 #include "threading/ThreadPool.h"
+#include "debug/PerformanceReport.h"
 #include "threading/ParallelRead.h"
 #include <array>
 #include <chrono>
@@ -10,6 +11,46 @@ using namespace std::chrono_literals;
 void require(bool value,const char* message){if(!value)throw std::runtime_error(message);}
 int main() {
     try {
+        {
+            Perf::Report history;
+            Perf::Sample sample;
+            sample.values[8]=-1;
+            sample.values[23]=2;
+            for(unsigned i=1;i<=3601;++i) {
+                sample.values[25]=double(i);
+                history.add(sample,false);
+            }
+            history.timing(3600,12,3,4,5);
+            require(history.rows.size()==3600 && history.lost==1 &&
+                    history.rows.front().values[25]==2,"bounded history");
+            require(history.rows.back().values[8]==-1 &&
+                    history.rows[3598].values[8]==12 && history.rows[3598].values[10]==4,
+                    "GPU timing must belong to the original submission");
+            Perf::level=3;
+            history.clear();
+            ThreadPool worker(1);
+            auto future=worker.enqueue([]{Perf::Scope inner{"test.inner"};return 31;});
+            require(future.get()==31,"trace preserves task results");
+            worker.waitIdle();
+            Perf::level=0;
+            const auto dir=std::filesystem::temp_directory_path()/("perf-"+std::to_string(Perf::now()));
+            history.add(sample,false);
+            history.save(dir,"test </script>");
+            const auto read=[&](const char* name){
+                std::ifstream in(dir/name);
+                return std::string(std::istreambuf_iterator<char>(in),{});
+            };
+            const auto trace=read("trace.json");
+            require(trace.find("test.inner")!=std::string::npos &&
+                    trace.find("\"ph\":\"s\"")!=std::string::npos &&
+                    trace.find("\"ph\":\"f\"")!=std::string::npos,"worker trace and flow");
+            require(read("run.json").find("null")!=std::string::npos &&
+                    read("index.html").find("test </script>")==std::string::npos,"offline report guards");
+            for(const auto name:{"trace.json","run.json","index.html"})std::filesystem::remove(dir/name);
+            std::filesystem::remove(dir);
+            history.clear();
+            Perf::level=1;
+        }
         for(size_t count:{1,2,4,8}) {
             ThreadPool readers(count);
             const auto owner=std::this_thread::get_id();

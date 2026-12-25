@@ -1,3 +1,4 @@
+#include "debug/PerformanceReport.h"
 #include "app/Application.h"
 #include "Config.h"
 
@@ -33,6 +34,8 @@ void printHelp() {
               << "Usage: minecraftc [--help] [--version]"
               << " [--renderer=vulkan|vulkan-demo|vulkan-textured-demo]"
               << " [--benchmark-frames=N] [--benchmark-models=128|512] [--benchmark-model-parts=1|4] [--benchmark-single-instance] [--benchmark-model-only] [--benchmark-model-mixed|--benchmark-model-clips] [--safe-mode]\n"
+              << "Profile: --perf=Load|Still|Flight|Vista|Village|Circuits|Edits|Endurance"
+              << " [--perf-standard|--perf-stress] [--perf-off|--perf-detailed|--perf-trace]\n"
               << "Worlds and settings are stored in the platform user-data directory.\n";
 }
 
@@ -101,6 +104,18 @@ std::unique_ptr<ApplicationHost> createApplication(int argc, char** argv) {
     if (benchmarkFrames > 0)
         throw CommandLineError("--benchmark-frames requires a renderer demo");
 
+    for(int i=1;i<argc;++i) {
+        const std::string_view arg(argv[i]);
+        if(arg.starts_with("--perf=")) {
+            const auto name=arg.substr(7);
+            for(int j=0;j<8;++j) if(name==Perf::scenes[j])Perf::automatic=j;
+            if(Perf::automatic<0)throw CommandLineError("Unknown performance scenario");
+        } else if(arg=="--perf-standard")Perf::preset=1;
+        else if(arg=="--perf-stress")Perf::preset=2;
+        else if(arg=="--perf-off")Perf::level=0;
+        else if(arg=="--perf-trace")Perf::level=3;
+        else if(arg=="--perf-detailed")Perf::level=2;
+    }
     bool safeMode=false;
     for(int i=1;i<argc;++i) if(std::string_view(argv[i])=="--safe-mode") safeMode=true;
     return createGameApplication(std::move(paths),safeMode);

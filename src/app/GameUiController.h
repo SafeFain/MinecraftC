@@ -34,6 +34,8 @@ public:
             x <= lanCancelRect.x + lanCancelRect.z && y <= lanCancelRect.y + lanCancelRect.w;
     }
     glm::vec4 lanCancelRect{0};
+    std::function<void(UIRenderer&,int,int)> performanceHud;
+    std::function<void()> stopBenchmark;
     void tick(float dt);
     void showMessage(const std::string& message);
     void openCommand();

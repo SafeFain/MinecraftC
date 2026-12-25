@@ -1,5 +1,6 @@
 #include "threading/ThreadPool.h"
 #include "debug/Log.h"
+#include "debug/PerformanceTrace.h"
 
 ThreadPool::ThreadPool(size_t numThreads) {
     if (numThreads == 0) {
@@ -72,7 +73,7 @@ void ThreadPool::enqueuePriority(std::function<void()> task, int priority) {
     };
     {
         std::lock_guard lock(m_queueMutex);
-        m_tasks.push({priority, std::move(safeTask)});
+        m_tasks.push({priority, Perf::queued(std::function<void()>(std::move(safeTask)))});
     }
     m_condition.notify_one();
 }
@@ -83,6 +84,7 @@ size_t ThreadPool::pendingCount() const {
 }
 
 void ThreadPool::waitIdle() const {
+    Perf::Scope waiting{"workers.wait"};
     std::unique_lock lock(m_queueMutex);
     m_idleCondition.wait(lock, [this] {
         return m_tasks.empty() && m_activeTasks.load() == 0;

@@ -411,6 +411,7 @@ void ChunkStreamer::enqueueCacheReads() {
         ++m_cacheReadTasksInFlight;
         ChunkStreamer* streamer = this;
         m_cacheIo.enqueue([streamer, directory, key, epoch, cacheVersion,fingerprint] {
+            Perf::Scope trace{"cache.read"};
             bool hit = false;
             std::vector<uint16_t> blocks;
             std::vector<BlockOverride> overrides;
@@ -550,6 +551,7 @@ void ChunkStreamer::queueBaseCacheWriteUnlocked(Chunk* chunk) {
     ++m_cacheWriteTasksInFlight;
     ChunkStreamer* streamer = this;
     m_cacheIo.enqueue([streamer, directory, cx, cz, epoch, blocks, cacheVersion,fingerprint] {
+        Perf::Scope trace{"cache.write"};
         bool success = false;
         try {
             SaveStore saver(directory);
@@ -667,6 +669,7 @@ void ChunkStreamer::enqueueGeneration(bool loading) {
 
         ++m_generationTasksInFlight;
         m_threadPool->enqueuePriority([streamerPtr, genPtr, reg = std::move(reg), R, PADDING]() {
+            Perf::Scope trace{"terrain.region"};
             struct Completion {
                 std::atomic<int>& count;
                 ~Completion() { --count; }
@@ -786,6 +789,7 @@ void ChunkStreamer::enqueueGeneration(bool loading) {
             ++scheduledTasks;
             const int distance2 = priorityDistance(cx, cz);
             m_threadPool->enqueuePriority([streamerPtr, chunkPtr, genPtr, neighborQuery, blockSetter, structureSetter]() {
+                Perf::Scope trace{"terrain.chunk"};
                 struct Completion {
                     std::atomic<int>& count;
                     ~Completion() { --count; }

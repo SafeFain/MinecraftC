@@ -9,6 +9,7 @@
 #include <future>
 #include <type_traits>
 #include <atomic>
+#include "debug/PerformanceTrace.h"
 
 class ThreadPool {
 public:
@@ -79,7 +80,7 @@ auto ThreadPool::enqueue(F&& f) -> std::future<decltype(f())> {
 
     {
         std::lock_guard lock(m_queueMutex);
-        m_tasks.push({0, std::move(wrappedTask)});
+        m_tasks.push({0, Perf::queued(std::function<void()>(std::move(wrappedTask)))});
     }
     m_condition.notify_one();
 

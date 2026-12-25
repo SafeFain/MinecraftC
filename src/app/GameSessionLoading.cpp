@@ -15,6 +15,45 @@
 #include <stdexcept>
 #include <utility>
 
+void GameSession::useBenchmarkCatalog(const std::filesystem::path& root) {
+    if (saveStore || hostingLan() || joiningLan()) throw std::logic_error("Active session");
+    worldCatalog=WorldCatalog(root);
+}
+
+void GameSession::benchmarkStep(int scenario,int scale,uint64_t step,glm::dvec3 origin) {
+    if (!terrainGenerated || tickInProgress()) return;
+    const int x=int(std::floor(origin.x)), y=int(origin.y)+5, z=int(std::floor(origin.z));
+    const auto red=[](Redstone::NativeBlock slot) {
+        return BlockId(unsigned(BlockId::REDSTONE_FIRST)+unsigned(slot));
+    };
+    const float yaw=scenario==2?90.f:(scenario==3||scenario==7?float(step%360):0.f);
+    player.setOrientation(yaw,scenario>=4 && scenario<=6?22.f:-18.f);
+    if(scenario==2)player.followMount(origin+glm::dvec3(double(step)*1.5,36,0));
+    if(scenario==4 && step==0) {
+        for(int i=0;i<24*scale;++i) {
+            const int a=x+i%12-6,b=z+i/12+4;
+            world().setBlock(a,y,b,BlockId::STONE);
+            entities().spawnMob(EntityType::Villager,{a+.5,y+1.,b+.5});
+        }
+    }
+    if(scenario==5 || scenario==6 || (scenario==7 && step%20==0)) {
+        const int count=(scenario==5?4:16)*scale;
+        for(int i=0;i<count;++i) {
+            const int a=x+(i%8)*2-8,b=z+(i/8)*2+4;
+            if(scenario==5) {
+                if(!step) {
+                    world().setBlock(a+1,y,b,red(Redstone::NativeBlock::REDSTONE_LAMP_FIRST));
+                    world().setBlock(a,y+2,b+1,BlockId::WATER);
+                }
+                world().setBlock(a,y,b,step%2?BlockId::AIR:red(Redstone::NativeBlock::REDSTONE_BLOCK));
+            } else {
+                const auto phase=scenario==7?step/20:step;
+                world().setBlock(a,y,b,phase%2?BlockId::AIR:BlockId::STONE);
+            }
+        }
+    }
+}
+
 GameSession::LoadingSnapshot GameSession::loadingSnapshot() const {
     if (pendingRespawn && simulations.size() > 2 && simulations[2]) {
         const auto progress = simulations[2]->world.generationProgress();

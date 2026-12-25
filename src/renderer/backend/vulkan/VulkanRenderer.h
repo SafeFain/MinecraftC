@@ -43,6 +43,9 @@ public:
     void endFrame() override;
     void resize(int width, int height) override;
     void waitIdle() override;
+    uint64_t submittedTimingId() const;
+    uint64_t allocatedBytes() const;
+    std::string performanceDevice() const;
     RendererPerformanceStats performanceStats() const override;
 
     void initialize(Window& window,

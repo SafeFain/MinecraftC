@@ -201,6 +201,12 @@ public:
     };
     SimulationStats simulationStats() const;
     bool showSimulationStats=false;
+    bool waitingForTerrain=false;
+    std::optional<uint64_t> benchmarkEndTick;
+    uint64_t performanceTick() const { return simulation().ticks; }
+    size_t pendingWork() const { return threadPool.pendingCount(); }
+    void useBenchmarkCatalog(const std::filesystem::path& root);
+    void benchmarkStep(int scenario, int scale, uint64_t step, glm::dvec3 origin);
     void simulationDebugKey(int key,int modifiers=0);
     bool tickInProgress() const { return coordinator.running; }
     bool simulationPaused() const { return coordinator.paused && !hostingLan() && !lanJoining; }
