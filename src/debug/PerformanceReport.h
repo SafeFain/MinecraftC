@@ -185,7 +185,7 @@ function refresh(){
 const r=runs.at(-1),i=+sel.value,k=view.selectedIndex,c=get('plot').getContext('2d');
 get('info').textContent=runs.map((a,n)=>'#'+(n+1)+' '+a.label+' · '+a.rows.length+' frames · dropped '+a.lostFrames+' frames / '+a.lostEvents+' events').join('  |  ');
 let a=k===3?(r.trend||[]).map(x=>x[i]):k===2?runs.map(x=>med(x,i)):r.rows.map(x=>x[i]),max=a.reduce((m,x)=>Math.max(m,x||0),0);
-let lo=a.reduce((m,x)=>Number.isFinite(x)?Math.min(m,x):m,0);
+let lo=a.reduce((m,x)=>Number.isFinite(x)?Math.min(m,x):m,Infinity);
 const ft=values(r,0),total=ft.reduce((s,x)=>s+x,0);
 get('range').textContent=fmt(lo)+' – '+fmt(max)+' '+first.columns[i]+'  ·  '+a.filter(Number.isFinite).length+' samples · '+fmt(total?1000*ft.length/total:NaN)+' FPS';
 if(lo<0){a=a.map(x=>Number.isFinite(x)?x-lo:null);max-=lo}
@@ -200,9 +200,9 @@ a.forEach((x,j)=>{
  else {c.moveTo(j*w,205-h);c.fillRect(j*w,205-h,1,1);connected=true}
 });c.stroke();
 let t=get('stats');t.replaceChildren();function row(list){let tr=t.insertRow();for(let x of list)tr.insertCell().textContent=x}
-row(['Metric','N','Baseline','Median','P95','P99','Max','Δ','Δ %']);
+row(['Metric','N','Baseline','Median','P95','P99','Max','Δ','Δ %','Mean','Min']);
 first.columns.map((name,j)=>{let v=sort(values(r,j)),m=q(v,.5),b=med(first,j),d=runs.length>1?m-b:NaN;
-return [name,v.length,runs.length>1?b:NaN,m,q(v,.95),q(v,.99),v.at(-1),d,b?100*d/b:NaN]
+return [name,v.length,runs.length>1?b:NaN,m,q(v,.95),q(v,.99),v.at(-1),d,b?100*d/b:NaN,v.length?v.reduce((s,x)=>s+x,0)/v.length:NaN,v[0]]
 }).sort((a,b)=>{
  const time=x=>x[0].endsWith(' ms')&&x[0]!=='Elapsed ms';
  if(time(a)!==time(b))return time(a)?-1:1;

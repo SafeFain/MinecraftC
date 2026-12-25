@@ -623,9 +623,9 @@ WorldGenerator::villageSpawnsForChunk(int chunkX, int chunkZ) const {
     m_structureGenerator.generateStructuresRegion(
         originX - margin, originZ - margin,
         Config::CHUNK_SIZE_X + margin * 2,
-        Config::CHUNK_SIZE_Z + margin * 2, placements);
+        Config::CHUNK_SIZE_Z + margin * 2, placements,
+        StructureGenerator::Selection::Villages);
     for (const StructurePlacement& placement : placements) {
-        if(!isVillageStructure(placement.type))continue;
         const auto layout=VillageLayout::create(placement,[&](int x,int z) {
             return m_heightPipeline.sampleColumn(x,z).height;
         },false);

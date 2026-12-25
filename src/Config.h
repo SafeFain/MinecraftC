@@ -306,10 +306,4 @@ namespace LogConfig {
     constexpr bool FILE_OUTPUT = false; // also write log to the platform data directory
 }
 
-// ── Profiler ──────────────────────────────────────────────────────────
-namespace ProfileConfig {
-    constexpr int  FRAME_LOG_INTERVAL = 300;       // frames between periodic frame-time stats
-    constexpr float SLOW_FRAME_THRESHOLD_MS = 33.0f; // warn if frame takes longer than this (~30 FPS)
-}
-
 } // namespace Config

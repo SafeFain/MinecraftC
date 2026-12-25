@@ -43,7 +43,6 @@
 #include "ui/TouchControls.h"
 #include "debug/Log.h"
 #include "debug/CrashHandler.h"
-#include "debug/Profiler.h"
 #include "debug/PerformanceReport.h"
 #include "game/SaveStore.h"
 #include "game/WorldCatalog.h"
@@ -230,8 +229,6 @@ private:
     bool        m_savedForTermination = false;
 
     // ── UI / State ────────────────────────────────────────────────────
-    Debug::FrameTimer     m_frameTimer{600};
-
     RuntimeClock m_runtimeClock;
     RuntimeClock::Tick m_lastFrameTick = 0;
     AudioSystem m_audio;
@@ -959,8 +956,7 @@ private:
 
     FrameContext beginFramePhases() {
         const RuntimeClock::Tick frameStarted = m_runtimeClock.now();
-        m_frameTimer.beginFrame();
-        const RuntimeClock::Tick now = m_runtimeClock.now();
+        const RuntimeClock::Tick now = frameStarted;
         const auto elapsed = RuntimeClock::elapsed(m_lastFrameTick, now);
         float dt = static_cast<float>(RuntimeClock::seconds(elapsed));
         m_lastFrameTick = now;
@@ -1043,7 +1039,6 @@ private:
         workEnd=Perf::now();
         m_runtimeClock.sleepUntil(frameStarted + RuntimeClock::fromSeconds(
             1.0 / static_cast<double>(m_clientSettings.frameRateLimit)));
-        m_frameTimer.endFrame();
         if (m_window.isKeyPressed(Key::F4) &&
             (m_inputs.keys[Key::LeftAlt] || m_inputs.keys[Key::RightAlt]))
             m_running = false;

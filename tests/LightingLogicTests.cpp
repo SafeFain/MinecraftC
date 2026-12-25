@@ -42,6 +42,39 @@ int main() {
     require(left->getBlockLight(15,64,8)==0 && right->getBlockLight(0,64,8)==0,
             "last source removal clears cross-border light");
 
+    // Loading the same seam in either order must match a joint rebuild,
+    // including a skylight gradient, a partially attenuated source and a roof.
+    const auto seam = [](int order) {
+        ChunkStore chunks;
+        WorldLighting lights(chunks);
+        for (int step = 0; step < 2; ++step) {
+            const int cz = (order == 2 ? 1 - step : step) - 1;
+            auto* chunk = chunks.get(-1, cz);
+            for (int x = 0; x < 16; ++x) for (int z = 0; z < 16; ++z) {
+                if (cz == 0 || x < 5) chunk->setBlock(x, 67, z, BlockId::STONE);
+                chunk->setBlock(x, 60, z, BlockId::STONE);
+            }
+            if (cz < 0) chunk->setBlock(9, 64, 14, BlockId::TORCH);
+            else chunk->setBlock(9, 64, 0, BlockId::WATER);
+            chunk->generated = true;
+            if (order || step) { lights.markDirty(); lights.rebuild(); }
+        }
+        const auto* south = chunks.find(-1, 0);
+        require(south->getSkyLight(9, 66, 0) == 14 && south->getBlockLight(9, 64, 0) == 11,
+                "skylight and attenuated torch cross a negative Z seam");
+        std::vector<uint8_t> result;
+        for (int cz : {-1, 0}) {
+            std::vector<uint16_t> blocks;
+            std::vector<uint8_t> packed;
+            chunks.find(-1, cz)->copyRawState(blocks, packed);
+            result.insert(result.end(), packed.begin(), packed.end());
+        }
+        return result;
+    };
+    const auto together = seam(0);
+    require(seam(1) == together && seam(2) == together,
+            "late lighting differs from joint lighting across a chunk seam");
+
     ChunkStore skyStore;
     auto* skyLeft = tunnel(skyStore,-1);
     auto* skyRight = tunnel(skyStore,0);

@@ -1007,9 +1007,11 @@ void ChunkStreamer::processCompletedGenerations(bool rebuildLightingNow,
     fluidSeeds.erase(std::unique(fluidSeeds.begin(),fluidSeeds.end()),fluidSeeds.end());
     for (const glm::ivec3& position : fluidSeeds)
         m_world.scheduleStreamingFluid(position);
-    if (rebuildLightingNow && !budgetExhausted)
-        m_world.rebuildStreamingLightingIfDirty();
     if (rebuildLightingNow && !budgetExhausted) {
+        {
+            Perf::Scope trace{"stream.lighting"};
+            m_world.rebuildStreamingLightingIfDirty();
+        }
         m_chunks.withUnique([&](ChunkStore& store) {
             for (const uint64_t packed : m_boundaryLightingChunks) {
                 const int cx = static_cast<int>(static_cast<int32_t>(packed >> 32));

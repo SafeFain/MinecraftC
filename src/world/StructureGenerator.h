@@ -45,8 +45,10 @@ public:
 
     // Anchors are restricted to [originX, originX+width) ×
     // [originZ, originZ+depth); footprints may extend beyond the window.
+    enum class Selection { All, Villages };
     void generateStructuresRegion(int originX, int originZ, int width, int depth,
-                                  std::vector<StructurePlacement>& out) const;
+                                  std::vector<StructurePlacement>& out,
+                                  Selection selection = Selection::All) const;
 
     std::vector<StructurePlacement> generateStructures(int chunkWorldX,
                                                        int chunkWorldZ) const;

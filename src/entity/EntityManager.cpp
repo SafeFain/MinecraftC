@@ -1,5 +1,6 @@
 #include "game/SimulationCheckpoint.h"
 #include "entity/EntityManager.h"
+#include "debug/PerformanceTrace.h"
 #include "entity/SlimeRules.h"
 #include "game/FallingBlockState.h"
 #include "game/EnchantmentHitContext.h"
@@ -206,6 +207,7 @@ void EntityManager::syncChunks() {
                 key.first, key.second);
         }
         if (populationVersion < 1u && populationEnabled) {
+            Perf::Scope trace{"population.initial"};
             const auto requests = m_world.villageSpawnsForChunk(
                 key.first, key.second);
             for (const auto& request : requests) {

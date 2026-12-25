@@ -2,11 +2,26 @@
 
 Use **Performance** on the main menu to choose a capture mode, toggle the live chart, export recent samples or run a benchmark. The pause menu offers capture controls during single-player play. The original F3 simulation panel and F9 exports remain available. The chart respects reduced debug information.
 
+## Choosing a measurement
+
+The in-game recorder is the single source for gameplay frame statistics. It replaces the separate 600-frame console timer. Export a capture to see FPS, mean, minimum, maximum, P95 and P99 for retained frames. Percentiles use nearest rank. A report can span more than one former logging interval.
+
+Use the focused tools when you need a narrower experiment. They exercise workloads outside the gameplay recorder.
+
+| Question | Tool |
+| --- | --- |
+| Which frames stall during actual play? | Performance menu or `--perf` |
+| Which blocks are waiting for an update? | F3 and [F8/F9 event and pressure exports](block-updates.md) |
+| Does a scheduler replay produce the same result? | `simulation_benchmark --check` in CTest |
+| How fast is terrain generation in isolation? | [terrain_benchmark](development.md) |
+| How much do model batching and animation cost? | `tools/model_benchmark.py` and the renderer demo |
+| How does GI affect the fixed renderer scene? | [vulkan_gi_benchmark](gi-performance.md) |
+
 ## Capture a hitch
 
 1. Leave **Basic** on during play. Pause soon after a hitch and export recent samples. Export before switching modes or starting a benchmark, since both reset the history.
 2. Open the saved **index.html** locally. Compare frame time, limiter time, simulation time, tick progress, terrain waits and the task backlog. A stationary tick counter alone is normal between 20 Hz updates.
-3. Reproduce the hitch in **Detailed** for simulation phases and CPU/GPU rendering timings. Choose **Trace** before the reproduction to record instrumented thread activity. Load **trace.json** in Perfetto to follow tasks from enqueue to dispatch and inspect nested worker scopes. Trace does not recover earlier events.
+3. Reproduce the hitch in **Detailed** for simulation phases and CPU/GPU rendering timings. Choose **Trace** before the reproduction to record instrumented thread activity. Load **trace.json** in Perfetto to follow tasks from enqueue to dispatch and inspect nested worker scopes. For terrain stalls, expand `stream.prepare` to distinguish chunk requests, generation handoff (including `stream.lighting`) and entity synchronization (including `population.initial`). Trace does not recover earlier events.
 4. Use **Off** as an overhead control. An Off benchmark records the run description, elapsed time and frame count without a frame series. Normal gameplay in Off skips new frame collection. Existing engine timing and logging remain in place.
 
 Basic keeps up to 3,600 recent frames. Benchmark runs retain up to 120,000 recent frames plus a separate series sampled about once a second for up to 14,400 samples. Inspect the whole-run view for endurance trends. Trace accepts up to 262,144 events per capture. Contention or a full buffer can drop events. Check the counters before interpreting a missing interval. Switch modes to reset a full trace. Tracing and the live chart add work, so match these settings across runs.

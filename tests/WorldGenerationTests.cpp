@@ -915,6 +915,19 @@ void testOverworldStructures() {
     std::vector<StructurePlacement> explorationStructures;
     structureGenerator.generateStructuresRegion(-8192, -8192, 16384, 16384,
                                                 explorationStructures);
+    // Population queries must preserve every accepted village anchor even
+    // when its terrain or spacing depends on cells outside the query window.
+    for (const auto& placement : explorationStructures) {
+        if (!isVillageStructure(placement.type)) continue;
+        std::vector<StructurePlacement> villages;
+        structureGenerator.generateStructuresRegion(
+            -8192 + placement.localX, -8192 + placement.localZ, 1, 1, villages,
+            StructureGenerator::Selection::Villages);
+        require(villages.size() == 1 && villages.front().type == placement.type &&
+                    villages.front().variant == placement.variant &&
+                    villages.front().baseY == placement.baseY,
+                "village population query disagrees with regional generation");
+    }
     bool seedDiffersStructures = false;
     for (const StructurePlacement& placement : explorationStructures) {
         ++structureCounts[static_cast<size_t>(placement.type)];

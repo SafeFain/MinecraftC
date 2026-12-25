@@ -207,11 +207,15 @@ void GameSession::updatePlaying(
             const int radius=terrainGenerated && runtime.world.hasGenerationWorkers()
                 ?services.simulationDistance:-1;
             if (mayGenerate) {
+                Perf::Scope traceUpdate{"stream.request"};
                 runtime.world.update(center, 0, index == static_cast<size_t>(dimension) ?
                     glm::dvec3(player.velocity()) : glm::dvec3(0),radius);
                 runtime.world.enqueueGeneration();
             }
-            runtime.world.processCompletedGenerations();
+            {
+                Perf::Scope traceCompleted{"stream.commit"};
+                runtime.world.processCompletedGenerations();
+            }
             if (!mayGenerate || !terrainGenerated) continue;
             const auto required=[&](const glm::dvec3& p,int viewDistance,int simulationRadius) {
                 const int cx=World::worldToChunkX(p.x),cz=World::worldToChunkZ(p.z);
@@ -239,6 +243,7 @@ void GameSession::updatePlaying(
             }
         }
         if(ready) {
+            Perf::Scope traceSync{"stream.entities"};
             for(auto* model:occupied)model->entities.syncChunks();
         }
         // Finish pending landing requests when their chunks arrive even if

@@ -1172,13 +1172,16 @@ bool StructureGenerator::winsOverlapSpacing(const Candidate& candidate) const {
         } else {
             reach = maxHalfSize(candidate.type) + maxHalfSize(otherType);
         }
-        const int range = static_cast<int>(std::ceil(
-            static_cast<float>(reach) / static_cast<float>(p.cell))) + 1;
-        for (int dz = -range; dz <= range; ++dz) {
-            for (int dx = -range; dx <= range; ++dx) {
-                if (otherType == candidate.type && dx == 0 && dz == 0) continue;
-                const int cellX = floorDiv(candidate.x, p.cell) + dx;
-                const int cellZ = floorDiv(candidate.z, p.cell) + dz;
+        // Only anchors within reach on both axes can conflict. In particular,
+        // avoid evaluating distant village terrain just to discard its anchor.
+        const int minX = floorDiv(candidate.x - reach, p.cell);
+        const int maxX = floorDiv(candidate.x + reach, p.cell);
+        const int minZ = floorDiv(candidate.z - reach, p.cell);
+        const int maxZ = floorDiv(candidate.z + reach, p.cell);
+        for (int cellZ = minZ; cellZ <= maxZ; ++cellZ) {
+            for (int cellX = minX; cellX <= maxX; ++cellX) {
+                if (otherType == candidate.type && cellX == floorDiv(candidate.x, p.cell) &&
+                    cellZ == floorDiv(candidate.z, p.cell)) continue;
                 const Candidate other = candidateForCell(otherType, cellX, cellZ);
                 if (!other.chance) continue;
                 if (otherType == candidate.type) {
@@ -1221,14 +1224,18 @@ bool StructureGenerator::accept(const Candidate& candidate) const {
 
 void StructureGenerator::generateStructuresRegion(
     int originX, int originZ, int width, int depth,
-    std::vector<StructurePlacement>& out) const {
+    std::vector<StructurePlacement>& out, Selection selection) const {
     out.clear();
+    if (width <= 0 || depth <= 0) return;
     for (const StructureType type : OVERWORLD_STRUCTURE_TYPES) {
+        if (selection == Selection::Villages && !isVillageStructure(type)) continue;
         const TypeParams& p = params(type);
-        const int minCX = floorDiv(originX - p.cell, p.cell);
-        const int maxCX = floorDiv(originX + width + p.cell, p.cell);
-        const int minCZ = floorDiv(originZ - p.cell, p.cell);
-        const int maxCZ = floorDiv(originZ + depth + p.cell, p.cell);
+        // All attempts place the anchor inside its cell. Spacing still checks
+        // neighbors outside the requested window in accept().
+        const int minCX = floorDiv(originX, p.cell);
+        const int maxCX = floorDiv(originX + width - 1, p.cell);
+        const int minCZ = floorDiv(originZ, p.cell);
+        const int maxCZ = floorDiv(originZ + depth - 1, p.cell);
         for (int cz = minCZ; cz <= maxCZ; ++cz) {
             for (int cx = minCX; cx <= maxCX; ++cx) {
                 const Candidate candidate = candidateForCell(type, cx, cz);
