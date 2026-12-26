@@ -198,6 +198,7 @@
   "touch.perspective": "ANSICHT",
   "touch.inventory": "TASCHE",
   "touch.command": "CHAT",
+  "chat.unread": "Neue Nachrichten: {0}",
   "touch.tab": "TAB",
   "touch.close": "SCHLIESSEN",
   "settings.render_distance": "Sichtweite: {0}",

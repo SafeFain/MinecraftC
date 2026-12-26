@@ -810,6 +810,24 @@ int main(int argc,char** argv) try {
     {
         recordUi=true;
         UIRenderer ui; Localization localization;ui.setLocalization(localization);
+        Hotbar quick;
+        auto indicator=[&](float dt) {
+            drawnRounded.clear();
+            ui.advanceTime(dt);
+            quick.render(ui,640,480);
+            for (const auto& rect:drawnRounded)
+                if (rect.h==3.f && rect.color.g==1.f) return rect.x;
+            return -1.f;
+        };
+        const float initial=indicator(.016f);
+        quick.selectSlot(8);
+        const float moving=indicator(.01f);
+        require(initial>0 && moving>initial && quick.getSelectedSlot()==8,
+                "hotbar selection changes before underline finishes");
+        quick.selectSlot(1);
+        const float destination=indicator(.5f);
+        require(std::abs(destination-initial-Config::HOTBAR_SLOT_SIZE-Config::HOTBAR_GAP)<.01f,
+                "interrupted underline follows the most recent slot");
         int confirmed=0;
         Button button("feedback",[&]{++confirmed;});
         button.setPosition(10,20);button.setSize(200,44);button.setHovered(true);
@@ -1501,6 +1519,63 @@ int main(int argc,char** argv) try {
         // Tab follows the command tree and cycles candidates in both
         // directions, matching the same completion path used by touch UI.
         harness.flow.openCommandInput();
+        harness.router.bind();
+        SDL_Event composition{};
+        composition.type=SDL_EVENT_TEXT_EDITING;
+        composition.edit.text="zhong";
+        window->handleEvent(&composition);
+        SDL_Event confirm{};
+        confirm.type=SDL_EVENT_KEY_DOWN;
+        confirm.key.scancode=SDL_SCANCODE_RETURN;
+        window->handleEvent(&confirm);
+        confirm.type=SDL_EVENT_KEY_UP;
+        window->handleEvent(&confirm);
+        require(harness.ui.commandOpen,"IME confirmation must not submit chat");
+        SDL_Event commit{};
+        commit.type=SDL_EVENT_TEXT_INPUT;
+        commit.text.text="中";
+        window->handleEvent(&commit);
+        require(harness.ui.commandInput.text()=="中","committed Chinese text reaches chat once");
+        harness.ui.commandInput.setText("/ga",2);
+        harness.router.handleKeyEvent(Key::Up,0,ButtonAction::Press,0);
+        require(harness.ui.commandInput.text()=="help","Up recalls sent text despite suggestions");
+        harness.router.handleKeyEvent(Key::Down,0,ButtonAction::Press,0);
+        require(harness.ui.commandInput.text()=="/ga" && harness.ui.commandInput.cursor()==2,
+                "Down restores draft and cursor");
+        for (int n=0;n<110;++n) harness.ui.showMessage("line "+std::to_string(n));
+        const auto renderChat=[&] {
+            drawnLabels.clear();
+            recordUi=true;
+            harness.ui.render(harness.session,harness.settings,harness.inputs,*window,GameState::Playing,false);
+            recordUi=false;
+        };
+        harness.ui.commandInput.setText("");
+        renderChat();
+        const int originalSlot=harness.ui.hotbar.getSelectedSlot();
+        harness.router.handleScrollEvent(0,1);
+        harness.ui.showMessage("latest");
+        renderChat();
+        require(harness.ui.unreadMessages==1 && !drawnLabels.count("latest") &&
+                harness.ui.hotbar.getSelectedSlot()==originalSlot && harness.ui.chatHistory.size()==100,
+                "chat scroll anchors history across eviction without changing slots");
+        require(drawnLabels.count("chat.unread"),"unread prompt is visible");
+        const auto unread=drawnLabels.at("chat.unread");
+        harness.ui.chatTouch({{3,2},TouchPhase::Begin,0,0},unread);
+        harness.ui.chatTouch({{3,2},TouchPhase::End,0,0},unread);
+        renderChat();
+        require(harness.ui.unreadMessages==0 && drawnLabels.count("latest"),
+                "tapping the unread badge returns to latest");
+        harness.ui.commandInput.setText("/ga");
+        renderChat();
+        require(drawnLabels.count("/gamemode") && drawnLabels.count("/gamerule"),
+                "live suggestions render before Tab");
+        const auto candidate=drawnLabels.at("/gamemode");
+        require(harness.ui.chatClick(candidate.x+1,candidate.y+1) &&
+                harness.ui.commandOpen && harness.ui.commandInput.text()=="/gamemode",
+                "selecting a suggestion fills the command without executing it");
+        renderChat();
+        require(drawnLabels.count("0 common.survival   1 common.creative   3 common.spectator"),
+                "mode hints include the meanings of numeric arguments");
         harness.ui.commandInput.setText("/locate ");
         harness.router.handleKeyEvent(Key::Tab, 0, ButtonAction::Press, 0);
         require(harness.ui.commandInput.text() == "/locate biome",

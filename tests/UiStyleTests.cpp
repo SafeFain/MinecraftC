@@ -153,6 +153,9 @@ int main() {
                 "even the longest level fits between status icons");
         require(bar.x>0&&bar.x+bar.width<size.x,"nine hotbar slots fit narrow screens");
     }
+    require(!chatFitsHotbar(640,180) && chatFitsHotbar(640,480) &&
+            chatInputBottom(640,180)>25 && chatInputBottom(640,480)>UiSurvivalLayout(640).iconsY+44,
+            "compact chat protects health and full chat clears armor");
     const auto narrow=settingsButtonLayout(320,550,13,true,true);
     require(narrow.columns==1&&narrow.rowCount==12,"portrait settings exclude the fixed footer from content");
     require(settingsGridNeighbor(3,13,0,1,true,1)==4&&

@@ -46,6 +46,18 @@ struct UiHotbarLayout {
     }
 };
 
+// Reserve the same space for rendering, touch targets and native keyboard avoidance.
+inline bool chatFitsHotbar(int width,int height) {
+    const UiHotbarLayout bar(static_cast<float>(width));
+    return static_cast<float>(height) >= bar.height + 64*bar.scale + 140;
+}
+inline float chatInputBottom(int width, int height) {
+    const UiHotbarLayout bar(static_cast<float>(width));
+    const float scale = bar.scale;
+    if (chatFitsHotbar(width,height)) return 12 + bar.height + 64*scale;
+    return height >= 128 ? 12 + 24*scale : 4;
+}
+
 struct UiSurvivalLayout : UiHotbarLayout {
     float pixel, stride, xpY, iconsY, centerWidth;
     explicit UiSurvivalLayout(float screenWidth) : UiHotbarLayout(screenWidth) {

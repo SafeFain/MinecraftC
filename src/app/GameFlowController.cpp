@@ -51,7 +51,7 @@ void GameFlowController::startGame(const std::string& worldId, bool newWorld) {
     m_ui.activeMenu.reset();
     m_ui.commandOpen = false;
     m_ui.commandInput.setText({});
-    m_ui.chatHistory.clear();
+    m_ui.clearChat();
     m_ui.chatVisibleSeconds = 0.0f;
     LOG_INFO((newWorld ? "Pregenerating new world around spawn"
                        : "Loading existing world around saved position")
@@ -185,6 +185,7 @@ void GameFlowController::closeCommandInput() {
 
 void GameFlowController::executeCommand() {
     const std::string submitted = m_ui.commandInput.text();
+    m_ui.rememberInput();
     closeCommandInput();
     if (submitted.empty()) return;
     if (submitted.front() != '/') {

@@ -198,6 +198,7 @@
   "touch.perspective": "시점",
   "touch.inventory": "가방",
   "touch.command": "채팅",
+  "chat.unread": "새 메시지 {0}개",
   "touch.tab": "완성",
   "touch.close": "닫기",
   "settings.render_distance": "렌더 거리: {0}",

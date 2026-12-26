@@ -198,6 +198,7 @@
   "touch.perspective": "عرض",
   "touch.inventory": "حقيبة",
   "touch.command": "محادثة",
+  "chat.unread": "رسائل جديدة: {0}",
   "touch.tab": "إكمال",
   "touch.close": "إغلاق",
   "settings.render_distance": "مسافة الرؤية: {0}",

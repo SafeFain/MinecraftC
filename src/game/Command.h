@@ -308,12 +308,18 @@ inline std::vector<CommandSuggestion> commandSuggestions(
     };
 
     if (argument == 0) {
-        constexpr std::array<std::string_view, 11> commands{
-            "/enchant", "/experience", "/xp", "/gamerule", "/gamemode", "/give", "/help", "/locate", "/time", "/tp", "/weather"};
+        constexpr std::array<std::string_view, 12> commands{
+            "/dimension", "/enchant", "/experience", "/xp", "/gamerule", "/gamemode", "/give", "/help", "/locate", "/time", "/tp", "/weather"};
         for (const auto command : commands) add(command);
     } else {
         const std::string& command = before[0].text;
-        if(command=="/experience"||command=="/xp") {
+        if (command=="/dimension" && argument==1) {
+            add("list");
+        } else if (command=="/enchant" && argument==1) {
+            add("@s"); add("@a");
+        } else if (command=="/enchant" && argument==2) {
+            for (const auto& enchantment : ENCHANTMENTS) add(enchantment.key);
+        } else if(command=="/experience"||command=="/xp") {
             if(argument==1){add("add");add("set");add("query");}
             else if(argument==2){add("@s");add("@a");}
             else if((argument==3&&before[1].text=="query")||(argument==4&&before[1].text!="query")){add("points");add("levels");}

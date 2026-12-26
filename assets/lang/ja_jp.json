@@ -198,6 +198,7 @@
   "touch.perspective": "視点",
   "touch.inventory": "かばん",
   "touch.command": "チャット",
+  "chat.unread": "新着 {0} 件",
   "touch.tab": "補完",
   "touch.close": "閉じる",
   "settings.render_distance": "描画距離: {0}",

@@ -198,6 +198,7 @@
   "touch.perspective": "ВИД",
   "touch.inventory": "СУМКА",
   "touch.command": "ЧАТ",
+  "chat.unread": "Новых сообщений: {0}",
   "touch.tab": "TAB",
   "touch.close": "ЗАКРЫТЬ",
   "settings.render_distance": "Дальность прорисовки: {0}",

@@ -198,6 +198,7 @@
   "touch.perspective": "VER",
   "touch.inventory": "MOCHILA",
   "touch.command": "CHAT",
+  "chat.unread": "Mensajes nuevos: {0}",
   "touch.tab": "TAB",
   "touch.close": "CERRAR",
   "settings.render_distance": "Distancia de renderizado: {0}",

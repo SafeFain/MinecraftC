@@ -171,6 +171,8 @@ void ApplicationInputRouter::handleKeyEvent(
                     m_flow.closeCommandInput();
                 } else if (id == InputAction::Send) {
                     m_flow.executeCommand();
+                } else if (key == Key::Up || key == Key::Down) {
+                    m_ui.recallInput(key == Key::Up ? -1 : 1);
                 } else if (key == Key::Backspace) {
                     m_ui.commandInput.backspace();
                 } else if (key == Key::Delete) {
@@ -271,6 +273,8 @@ void ApplicationInputRouter::handleMouseButtonEvent(
         action == ButtonAction::Release && m_ui.lanCancelContains(m_ui.mouseScreenX, m_ui.mouseScreenY)) {
         m_flow.backToMainMenu(); return;
     }
+    if (m_ui.commandOpen && button==MouseButton::Left && action==ButtonAction::Press &&
+        m_ui.chatClick(static_cast<float>(m_ui.mouseScreenX),static_cast<float>(m_ui.mouseScreenY))) return;
     auto* settings=dynamic_cast<SettingsMenu*>(m_ui.activeMenu.get());
     if(!(settings && settings->capturingKeyboardMouse()) &&
        dispatchButton(Key::Count+button,lookup(InputDevice::Mouse,button,mods),action,mods)) return;
@@ -331,6 +335,14 @@ void ApplicationInputRouter::handleScrollEvent(double, double yoffset) {
     for (int key = 224; key <= 231; ++key)
         if (m_inputs.keys[key]) mods |= 1 << ((key % 4 == 0) ? 1 : (key % 4 == 1) ? 0 : key % 4);
     const auto id = lookup(InputDevice::Wheel, yoffset > 0 ? 1 : -1, mods);
+    if (m_ui.commandOpen) {
+        if (!dispatch(id,ButtonAction::Press,mods)) {
+            m_ui.updateMouseScreenPosition(m_window);
+            m_ui.chatScrollAt(static_cast<float>(m_ui.mouseScreenX),
+                              static_cast<float>(m_ui.mouseScreenY),yoffset>0?1:-1);
+        }
+        return;
+    }
     constexpr int wheelSource=Key::Count+MouseButton::Count+64+int(InputAction::Count);
     dispatchButton(wheelSource,id,ButtonAction::Press,mods);
     if(id==InputAction::Attack||id==InputAction::Use) dispatchButton(wheelSource,id,ButtonAction::Release);
@@ -634,6 +646,7 @@ void ApplicationInputRouter::dispatchTouchCommands(
             break;
         }
         dispatchButton(Key::Count+MouseButton::Count+64+int(id),id,phase);
+        if (m_ui.commandOpen) m_inputs.touchHudVisible=true;
         if (context() != InputContext::Game) break;
     }
 }
@@ -745,6 +758,7 @@ void ApplicationInputRouter::handleTouch(const TouchEvent& event) {
     if (event.phase == TouchPhase::Cancel) {
         releaseGameplayActions();
         m_inputs.touchGameplay.clear();
+        m_ui.chatTouch(event,{});
         if (m_ui.activeMenu) m_ui.activeMenu->onPointerCancel();
         m_ui.survivalInventory.onPointerCancel();
         m_ui.containerScreen.onPointerCancel();
@@ -772,6 +786,11 @@ void ApplicationInputRouter::handleTouch(const TouchEvent& event) {
         touchUiVisible() &&
         touchInventoryCloseRect(uiWidth, uiHeight).contains(position.x, position.y)) {
         m_flow.closeInventory(); return;
+    }
+    if (m_ui.commandOpen) {
+        if (event.phase==TouchPhase::End) m_inputs.touchGameplay.erase(event.id);
+        m_ui.chatTouch(event,position);
+        return;
     }
     bool gameplay = false;
     if (event.phase == TouchPhase::Begin) {

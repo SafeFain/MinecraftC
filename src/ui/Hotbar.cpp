@@ -5,6 +5,7 @@
 #include "Config.h"
 
 #include <algorithm>
+#include <cmath>
 
 Hotbar::Hotbar() = default;
 
@@ -33,9 +34,14 @@ void Hotbar::render(UIRenderer& ui, int screenWidth, int /*screenHeight*/) {
     const float slotSize=layout.slot,gap=layout.gap,padX=layout.padX,padY=layout.padY;
     constexpr int numSlots=static_cast<int>(InventoryModel::HOTBAR_SIZE);
     const float totalW=layout.width,totalH=layout.height,barX=layout.x,barY=layout.y;
-    // Bar background: raised pixel panel with an ink frame.
-    UiTheme::panel(ui, barX, barY, totalW, totalH, UiTheme::PANEL, {}, 1.0f,
-                   0.94f);
+    UiTheme::hudGlass(ui,barX,barY,totalW,totalH);
+    const float target = static_cast<float>(m_selectedSlot);
+    if (m_indicator < 0) m_indicator = target;
+    m_indicator += (target-m_indicator)*(1-std::exp(-30.f*ui.frameDelta()));
+    if (std::abs(target-m_indicator)<.005f) m_indicator=target;
+    const float lineX=barX+padX+m_indicator*(slotSize+gap)+.2f*slotSize;
+    UiTheme::rounded(ui,lineX,barY+padY*.22f,.6f*slotSize,3*layout.scale,1.5f,
+                     {.62f,1.f,.96f,1});
 
     // Draw each slot
     for (int i = 0; i < numSlots; ++i) {
@@ -52,11 +58,12 @@ void Hotbar::render(UIRenderer& ui, int screenWidth, int /*screenHeight*/) {
         const glm::vec3 slotColor = id == BlockId::AIR
             ? glm::vec3(UiTheme::SLOT) : glm::mix(glm::vec3(UiTheme::SLOT),getBlockProps(id).color,.12f);
 
-        // Recessed slot with a per-block ambient tint.
-        UiTheme::slot(ui, sx, sy, slotSize, slotSize,
-                      i == m_selectedSlot ? UiTheme::WidgetState::Selected
-                                          : UiTheme::WidgetState::Normal,
-                      glm::vec4(slotColor, 0.95f));
+        const bool selected = i == m_selectedSlot;
+        if (selected)
+            UiTheme::rounded(ui,sx,sy,slotSize,slotSize,8,{.62f,1.f,.96f,1});
+        const float inset = selected ? 2*layout.scale : 0;
+        UiTheme::rounded(ui,sx+inset,sy+inset,slotSize-2*inset,slotSize-2*inset,7,
+            selected ? glm::vec4(.18f,.35f,.38f,1) : glm::vec4(slotColor,.46f));
 
         // Material thumbnail from the same atlas used by world rendering.
         float innerMargin = 6.0f*layout.scale;

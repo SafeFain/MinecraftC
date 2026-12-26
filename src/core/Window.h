@@ -150,6 +150,7 @@ private:
     bool m_touchAvailable = false;
     bool m_textInputEnabled = false;
     std::unique_ptr<GamepadManager> m_gamepads;
+    bool m_composing = false;
     std::array<bool, Key::Count> m_keys{};
     std::array<bool, MouseButton::Count> m_mouse{};
     double m_cursorX = 0.0;

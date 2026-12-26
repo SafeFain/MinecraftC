@@ -25,6 +25,8 @@ void experienceCommandTests() {
 
 int main(int argc, char** argv) {
     experienceCommandTests();
+    require(commandSuggestions("/dim",4).size()==1 &&
+            !commandSuggestions("/enchant @s ",12).empty(),"dimension and enchant completion");
     if (argc > 1) verifyGameRuleBaseline(argv[1]);
     const auto give = parseCommand("/give stone_bricks 64");
     require(give.command && give.command->type == CommandType::Give &&

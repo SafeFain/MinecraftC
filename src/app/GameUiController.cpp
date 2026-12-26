@@ -24,15 +24,54 @@ import minecraftc.core.window;
 
 namespace {
 constexpr float commandLineHeight = 25.0f;
-constexpr float commandBottom = 18.0f;
+constexpr float choiceHeight = 32.f;
+constexpr size_t maxInputLength = 80;
+
+int visibleInputLines(int height,float bottom,size_t lines) {
+    // Keep at least one suggestion or the unread prompt accessible on short screens.
+    const int capacity=uiTextLineCapacity(static_cast<float>(height),bottom+11+10+42,commandLineHeight);
+    return std::clamp(static_cast<int>(lines),1,std::max(1,capacity));
+}
+
+std::string parameterHint(const std::string& input,size_t cursor,const Localization& language) {
+    if (!input.starts_with('/')) return {};
+    const auto prefix=input.substr(0,cursor);
+    const auto tokens=command_detail::tokenize(prefix);
+    if (tokens.empty()) return {};
+    const auto& command=tokens.front().text;
+    if (command=="/gamemode")
+        return "0 "+language.text("common.survival")+"   1 "+
+               language.text("common.creative")+"   3 "+language.text("common.spectator");
+    if (command=="/give") return "<item> [1..64]";
+    if (command=="/enchant") return "<targets> <enchantment> [level]";
+    if (command=="/tp") return "<x> <y> <z>";
+    if (command=="/gamerule" && tokens.size()<=2) return "<rule> [<value>]";
+    // Only inspect the prefix, so later arguments do not mask the current one.
+    const auto parsed=parseCommand(prefix);
+    if (!parsed.error || parsed.error->kind!=CommandErrorKind::Expected ||
+        parsed.error->expected=="<end>") return {};
+    return parsed.error->expected;
+}
+
+bool hit(glm::vec4 rect,float x,float y) {
+    return rect.z>0 && x>=rect.x && x<rect.x+rect.z && y>=rect.y && y<rect.y+rect.w;
+}
 }
 
 std::vector<std::string> GameUiController::commandInputLines(
     int uiWidth, bool touchTabVisible) {
     const float width = std::max(1.0f,
         static_cast<float>(uiWidth - (touchTabVisible ? 122 : 40)));
-    return wrapTextPixels("> " + commandInput.text() + "_", width,
-        [&](const std::string& text) { return renderer.measureText(text, 1.25f).x; });
+    // Keep whitespace and UTF-8 byte offsets intact for caret and selection.
+    std::vector<std::string> lines(1);
+    for (auto cp : decodeUtf8(commandInput.text())) {
+        std::string glyph;
+        appendUtf8(glyph,cp);
+        if (!lines.back().empty() && renderer.measureText(lines.back()+glyph,1.25f).x>width)
+            lines.emplace_back();
+        lines.back()+=glyph;
+    }
+    return lines;
 }
 
 void GameUiController::updateTextInputArea(
@@ -54,10 +93,9 @@ void GameUiController::updateTextInputArea(
     const int uiWidth = std::max(1, safe.width / guiScale);
     const bool touchTabVisible = settings.controlMode == ControlMode::Touch ||
         (settings.controlMode == ControlMode::Auto && inputs.touchHudVisible);
+    const float commandBottom = chatInputBottom(uiWidth,safe.height/guiScale);
     const auto lines = commandInputLines(uiWidth, touchTabVisible);
-    const int capacity=std::max(1,uiTextLineCapacity(safe.height/guiScale,
-        commandBottom+12,commandLineHeight));
-    float height=11.0f+commandLineHeight*std::min(static_cast<int>(lines.size()),capacity);
+    float height=11.0f+commandLineHeight*visibleInputLines(safe.height/guiScale,commandBottom,lines.size());
     if (touchTabVisible) {
         const TouchRect tab = touchCommandTabRect(uiWidth, safe.height / guiScale);
         height = std::max(height, tab.y + tab.h - commandBottom);
@@ -170,9 +208,13 @@ void GameUiController::render(
                     glm::vec4(.1f+.9f*t,.23f+.42f*t,.36f*(1-t),.85f));
             }
         }
+        const bool compact = commandOpen && !chatFitsHotbar(uiWidth,uiHeight);
         if (!session.presentedPlayer().isSpectator()) {
-            hotbar.render(renderer, uiWidth, uiHeight);
-            if (session.presentedPlayer().isSurvival()) renderSurvivalHud(session.presentedPlayer(), uiWidth);
+            if (!compact) hotbar.render(renderer, uiWidth, uiHeight);
+            if (session.presentedPlayer().isSurvival() && (!compact || uiHeight>=128))
+                renderSurvivalHud(session.presentedPlayer(),uiWidth,compact);
+        }
+        if (!commandOpen && !session.presentedPlayer().isSpectator()) {
             if (showCrosshair)
                 renderCrosshairAndMiningProgress(session.presentedPlayer(), uiWidth, uiHeight);
             renderAttackIndicator(session.presentedPlayer(), settings.attackIndicator,
@@ -186,10 +228,11 @@ void GameUiController::render(
             }
             if (itemNameSeconds > 0.0f) renderSelectedItemName(session.presentedPlayer(), uiWidth);
         }
-        if ((settings.controlMode == ControlMode::Touch || (settings.controlMode == ControlMode::Auto && inputs.touchHudVisible)))
+        if (!commandOpen && (settings.controlMode == ControlMode::Touch ||
+            (settings.controlMode == ControlMode::Auto && inputs.touchHudVisible)))
             inputs.touchControls.render(renderer);
         const auto roster = session.roomRoster();
-        if (!roster.empty()) {
+        if (!commandOpen && !roster.empty()) {
             const float width = std::min(210.0f, uiWidth * .42f), x = uiWidth - width - 8;
             const float line = 17, top = uiHeight - 10, height = 26 + line * roster.size();
             renderer.drawRect(x, top - height, width, height, glm::vec4(0,0,0,.48f));
@@ -205,70 +248,23 @@ void GameUiController::render(
         renderer.endUIFrame();
     }
 
-    if (commandOpen || chatVisibleSeconds > 0.0f) {
-        renderer.beginUIFrame(uiWidth, uiHeight);
-        constexpr float lineHeight = commandLineHeight;
-        const float textWidth = std::max(1.0f, static_cast<float>(uiWidth - 40));
-        auto wrap = [&](const std::string& text, float scale, float width) {
-            return wrapTextPixels(text, width,
-                [&](const std::string& candidate) {
-                    return renderer.measureText(candidate, scale).x;
-                });
-        };
-        std::vector<std::string> inputLines;
-        if (commandOpen) {
-            const bool touchTabVisible =
-                settings.controlMode == ControlMode::Touch ||
-                (settings.controlMode == ControlMode::Auto &&
-                 inputs.touchHudVisible);
-            inputLines = commandInputLines(uiWidth, touchTabVisible);
-        }
-        const size_t inputCapacity=static_cast<size_t>(std::max(1,
-            uiTextLineCapacity(uiHeight,commandBottom+12,lineHeight)));
-        if (inputLines.size()>inputCapacity)
-            inputLines.erase(inputLines.begin(),inputLines.end()-static_cast<std::ptrdiff_t>(inputCapacity));
-        const float inputHeight = commandOpen
-            ? 11.0f + lineHeight * static_cast<float>(inputLines.size()) : 0.0f;
-
-        const size_t historyCapacity=static_cast<size_t>(std::min(8,
-            uiTextLineCapacity(uiHeight,commandBottom+inputHeight+8,lineHeight)));
-        std::vector<std::string> visibleHistory;
-        for (auto message = chatHistory.rbegin();
-             message != chatHistory.rend() && visibleHistory.size() < historyCapacity;
-             ++message) {
-            const auto lines = wrap(*message, 1.0f, textWidth);
-            for (auto line = lines.rbegin();
-                 line != lines.rend() && visibleHistory.size() < historyCapacity; ++line)
-                visibleHistory.push_back(*line);
-        }
-        if (!visibleHistory.empty()) {
-            UiTheme::panel(renderer, 12.0f, commandBottom + inputHeight,
-                static_cast<float>(uiWidth - 24),
-                lineHeight * static_cast<float>(visibleHistory.size()) + 8.0f,
-                UiTheme::PANEL, {}, 1.0f, 0.88f);
-            for (size_t i = 0; i < visibleHistory.size(); ++i)
-                UiTheme::textWithShadow(renderer, visibleHistory[i], 20.0f,
-                    23.0f + inputHeight + lineHeight * static_cast<float>(i),
-                    1.0f, glm::vec3(1.0f, 0.88f, 0.58f), 0.95f);
-        }
-        if (commandOpen) {
-            UiTheme::panel(renderer, 12.0f, commandBottom,
-                static_cast<float>(uiWidth - 24), inputHeight,
-                UiTheme::PANEL, {}, 1.0f, 0.92f);
-            for (size_t i = 0; i < inputLines.size(); ++i)
-                UiTheme::textWithShadow(renderer,
-                    inputLines[inputLines.size() - 1 - i],
-                    20.0f, 25.0f + lineHeight * static_cast<float>(i),
-                    1.25f, glm::vec3(1.0f));
-            if (settings.controlMode == ControlMode::Touch ||
-                (settings.controlMode == ControlMode::Auto &&
-                 inputs.touchHudVisible)) {
-                const TouchRect tab = touchCommandTabRect(uiWidth, uiHeight);
-                UiTheme::button(renderer, tab.x, tab.y, tab.w, tab.h,
-                    localization.text("touch.tab"),
-                    UiTheme::WidgetState::Normal, false, 0.0f, 0.92f);
+    if (state == GameState::Playing && !inventoryOpen && !activeMenu &&
+        (commandOpen || chatVisibleSeconds > 0.0f)) {
+        const bool touch=settings.controlMode==ControlMode::Touch ||
+            (settings.controlMode==ControlMode::Auto && inputs.touchHudVisible);
+        const UiHotbarLayout bar(static_cast<float>(uiWidth));
+        float bottom=chatInputBottom(uiWidth,uiHeight);
+        if (!commandOpen) {
+            bottom=bar.y+bar.height+8+bar.scale*(session.presentedPlayer().isSurvival()?105.f:74.f);
+            if (touch) bottom=std::max(bottom,uiHeight*.59f);
+            if (session.presentedPlayer().isSurvival()) {
+                const auto effects=session.presentedPlayer().statusEffects().active().size();
+                if (effects) bottom=std::max(bottom,bar.y+bar.height+
+                    (98+14*static_cast<float>(effects))*bar.scale+8);
             }
         }
+        renderer.beginUIFrame(uiWidth, uiHeight);
+        renderChat(uiWidth,uiHeight,touch,bottom);
         renderer.endUIFrame();
     }
 
@@ -371,7 +367,7 @@ GameUiController::GameUiController(
     : survivalInventory(inventory),
       containerScreen(inventory),
       tradeScreen(inventory),
-      commandInput({}, 80, &clipboard) { containerScreen.setClipboard(&clipboard); }
+      commandInput({}, maxInputLength, &clipboard) { containerScreen.setClipboard(&clipboard); }
 
 void GameUiController::tick(float dt) {
     renderer.advanceTime(dt);
@@ -391,13 +387,241 @@ void GameUiController::tick(float dt) {
 
 void GameUiController::showMessage(const std::string& message) {
     if (message.empty()) return;
+    if (reading) ++unreadMessages;
     chatHistory.push_back(message);
-    while (chatHistory.size() > 100) chatHistory.pop_front();
+    if (chatHistory.size() > 100) {
+        chatHistory.pop_front();
+        ++firstMessage;
+        wrappedCount=0;
+    }
     chatVisibleSeconds = 8.0f;
+}
+
+void GameUiController::rememberInput() {
+    if (commandInput.text().empty()) return;
+    sent.push_back(commandInput.text());
+    if (sent.size()>100) sent.pop_front();
+}
+
+void GameUiController::recallInput(int direction) {
+    if (sent.empty()) return;
+    if (historyIndex==sent.size()) draft=commandInput;
+    if (direction<0 && historyIndex) --historyIndex;
+    if (direction>0 && historyIndex<sent.size()) ++historyIndex;
+    if (historyIndex==sent.size()) commandInput=draft;
+    else commandInput.setText(sent[historyIndex]);
+    resetCommandCompletion();
+}
+
+void GameUiController::clearChat() {
+    closeCommand();
+    sent.clear();
+    draft.setText({});
+    chatHistory.clear();
+    rows.clear();
+    firstMessage=wrappedCount=historyIndex=0;
+    chatVisibleSeconds=0;
+}
+
+int GameUiController::bottomRow() const {
+    if (!reading) return static_cast<int>(rows.size());
+    // Anchor the bottom visible line to a stable message, even across reflow.
+    int count=0;
+    for (const auto& row:rows) {
+        if (row.message>anchorMessage ||
+            (row.message==anchorMessage && row.offset>anchorOffset)) break;
+        ++count;
+    }
+    return std::min(static_cast<int>(rows.size()),std::max(count,rowCapacity));
+}
+
+void GameUiController::scrollChat(int lines) {
+    if (!commandOpen || !rowCapacity || rows.empty()) return;
+    const int total=static_cast<int>(rows.size());
+    const int end=std::clamp(bottomRow()-lines,std::min(rowCapacity,total),total);
+    reading=end<total;
+    if (reading) {
+        anchorMessage=rows[end-1].message;
+        anchorOffset=rows[end-1].offset;
+    } else unreadMessages=0;
+}
+
+bool GameUiController::chatClick(float x,float y) {
+    if (hit(unreadRect,x,y)) {
+        reading=false;
+        unreadMessages=0;
+        return true;
+    }
+    if (!hit(choicesRect,x,y)) return false;
+    const int i=firstChoice+static_cast<int>((y-choicesRect.y)/choiceHeight);
+    if (choiceText==commandInput.text() && choiceCursor==commandInput.cursor() &&
+        i>=0 && i<static_cast<int>(choices.size())) {
+        applyChoice(commandCompletion.active?commandCompletion.baseText:choiceText,choices[i]);
+        resetCommandCompletion();
+    }
+    return true;
+}
+
+bool GameUiController::chatScrollAt(float x,float y,int lines) {
+    if (hit(choicesRect,x,y)) {
+        const int count=static_cast<int>(choicesRect.w/choiceHeight);
+        firstChoice=std::clamp(firstChoice+lines,0,std::max(0,static_cast<int>(choices.size())-count));
+    } else scrollChat(lines);
+    return true;
+}
+
+void GameUiController::chatTouch(const TouchEvent& event,glm::vec2 position) {
+    if (event.phase==TouchPhase::Cancel) { dragging=false; return; }
+    if (event.phase==TouchPhase::Begin && !dragging) {
+        chatFinger=event.id;
+        dragging=true;
+        dragStart=position;
+        moved=false;
+    }
+    if (!dragging || event.id!=chatFinger) return;
+    if (event.phase==TouchPhase::End) {
+        if (!moved && glm::length(position-dragStart)<10.f) chatClick(dragStart.x,dragStart.y);
+        dragging=false;
+    } else if (event.phase==TouchPhase::Move) {
+        const float dy=dragStart.y-position.y;
+        if (glm::length(position-dragStart)>9.f) moved=true;
+        if (std::abs(dy)<18.f) return;
+        const int steps=static_cast<int>(dy/18.f);
+        if (hit(historyRect,dragStart.x,dragStart.y) || hit(choicesRect,dragStart.x,dragStart.y)) {
+            chatScrollAt(dragStart.x,dragStart.y,steps);
+            dragStart.y-=steps*18.f;
+        }
+    }
+}
+
+void GameUiController::renderChat(int width,int height,bool touch,float bottom) {
+    const float w=std::max(1.f,static_cast<float>(width)-24);
+    const float top=static_cast<float>(height)-10;
+    const glm::vec4 white{.96f,.99f,1,1}, mint{.64f,1,.94f,1};
+    auto text=[&](const std::string& value,float x,float y,float scale,glm::vec4 color) {
+        UiTheme::textWithShadow(renderer,value,x,y,scale,glm::vec3(color),color.a);
+    };
+    choicesRect=historyRect=unreadRect={};
+    if (commandOpen) {
+        const auto lines=commandInputLines(width,touch);
+        const int visible=visibleInputLines(height,bottom,lines.size());
+        const float h=11+commandLineHeight*visible;
+        UiTheme::hudGlass(renderer,12,bottom,w,h);
+        const size_t cursor=commandInput.cursor(),anchor=commandInput.anchor();
+        size_t start=0;
+        int caretLine=0;
+        while (caretLine+1<static_cast<int>(lines.size()) &&
+               cursor>=start+lines[caretLine].size()) start+=lines[caretLine++].size();
+        const int first=std::max(0,caretLine+1-visible);
+        start=0;
+        for (int i=0;i<first+visible;++i) {
+            const auto& line=lines[i];
+            const size_t begin=start;
+            start+=line.size();
+            if (i<first) continue;
+            const float y=bottom+7+commandLineHeight*(first+visible-i-1);
+            auto xAt=[&](size_t offset) {
+                return 20.f+renderer.measureText(line.substr(0,std::clamp(offset,begin,start)-begin),1.25f).x;
+            };
+            const float a=xAt(std::min(cursor,anchor)),b=xAt(std::max(cursor,anchor));
+            if (b>a) renderer.drawRect(a,y-2,b-a,23,{.14f,.63f,.72f,.65f});
+            text(line,20,y,1.25f,white);
+            if (i==caretLine && std::fmod(hudTime,1.f)<.65f)
+                renderer.drawRect(xAt(cursor),y-2,2,23,mint);
+        }
+        if (touch) {
+            const auto tab=touchCommandTabRect(width,height);
+            UiTheme::button(renderer,tab.x,tab.y,tab.w,tab.h,localization.text("touch.tab"),
+                            UiTheme::WidgetState::Normal,false,0,.92f);
+        }
+        bottom+=h+5;
+        if (choiceText!=commandInput.text() || choiceCursor!=cursor || choicesDirty) {
+            choicesDirty=false;
+            choiceText=commandInput.text();
+            choiceCursor=cursor;
+            choices.clear();
+            if (commandCompletion.active) choices=commandCompletion.suggestions;
+            else if (choiceText.starts_with('/')) choices=commandSuggestions(choiceText,cursor);
+            firstChoice=commandCompletion.active ? static_cast<int>(commandCompletion.index) : 0;
+        }
+        const auto hint=parameterHint(choiceText,choiceCursor,localization);
+        const float listTop=top-(reading?36.f:0.f);
+        const float hintSpace=!hint.empty() && listTop-bottom>=64 ? 28.f : 0.f;
+        const int available=uiTextLineCapacity(listTop,bottom+4+hintSpace,choiceHeight);
+        const int count=std::min({available,static_cast<int>(choices.size()),4});
+        if (count) {
+            firstChoice=std::clamp(firstChoice,0,static_cast<int>(choices.size())-count);
+            choicesRect={12,bottom,std::min(w,420.f),count*choiceHeight};
+            UiTheme::hudGlass(renderer,12,bottom,choicesRect.z,choicesRect.w);
+            for (int i=0;i<count;++i) {
+                const auto& value=choices[firstChoice+i].text;
+                const float y=bottom+i*choiceHeight;
+                const bool selected=commandCompletion.active &&
+                    commandCompletion.index==static_cast<size_t>(firstChoice+i);
+                if (selected) UiTheme::rounded(renderer,15,y+2,choicesRect.z-6,choiceHeight-4,7,
+                                               {.2f,.55f,.56f,.65f});
+                text(value,23,y+8,UiTheme::fittedScale(renderer,value,1,choicesRect.z-22),selected?mint:white);
+            }
+            bottom+=choicesRect.w+4;
+        }
+        if (!hint.empty() && listTop-bottom>=28) {
+            UiTheme::hudGlass(renderer,12,bottom,std::min(w,renderer.measureText(hint,.94f).x+24),24);
+            text(hint,22,bottom+4,UiTheme::fittedScale(renderer,hint,.94f,w-20),mint);
+            bottom+=28;
+        }
+    }
+    if (reading && unreadMessages && top-bottom>=34) {
+        const auto label=localization.format("chat.unread",{std::to_string(unreadMessages)});
+        unreadRect={12,bottom,std::min(w,renderer.measureText(label,1).x+32),32};
+        UiTheme::hudGlass(renderer,12,bottom,unreadRect.z,32);
+        for (int i=0;i<4;++i)
+            renderer.drawRect(27.f-i,bottom+12+i*2.f,2.f+i*2.f,2,mint);
+        text(label,37,bottom+7,UiTheme::fittedScale(renderer,label,1,w-32),mint);
+    }
+    // Keep the badge clear of the history viewport.
+    if (reading) bottom+=36;
+    const float historyWidth=std::min(w,commandOpen?640.f:440.f);
+    rowCapacity=std::min(commandOpen?14:4,uiTextLineCapacity(top,bottom+10,commandLineHeight));
+    if (!rowCapacity) return;
+    if (wrapWidth!=static_cast<int>(historyWidth) || wrappedCount>chatHistory.size()) {
+        wrapWidth=static_cast<int>(historyWidth);
+        wrappedCount=0;
+    }
+    if (!wrappedCount) rows.clear();
+    for (;wrappedCount<chatHistory.size();++wrappedCount) {
+        const auto& message=chatHistory[wrappedCount];
+        const auto lines=wrapTextPixels(message,historyWidth-28,[&](const std::string& s) {
+            return renderer.measureText(s,1).x;
+        });
+        size_t pos=0;
+        for (const auto& line:lines) {
+            const auto offset=message.find(line,pos);
+            if (offset!=std::string::npos) pos=offset;
+            rows.push_back({firstMessage+wrappedCount,pos,line});
+            pos+=line.size();
+        }
+    }
+    const int end=bottomRow(),start=std::max(0,end-rowCapacity);
+    if (end==start) return;
+    const float fade=commandOpen?1.f:std::min(1.f,chatVisibleSeconds/.7f);
+    float panelWidth=historyWidth;
+    if (!commandOpen) {
+        panelWidth=32;
+        for (int i=start;i<end;++i)
+            panelWidth=std::max(panelWidth,renderer.measureText(rows[i].text,1).x+24);
+    }
+    historyRect={12,bottom,panelWidth,(end-start)*commandLineHeight+10};
+    UiTheme::hudGlass(renderer,12,bottom,panelWidth,historyRect.w,fade);
+    for (int i=start;i<end;++i)
+        text(rows[i].text,23,bottom+8+(end-i-1)*commandLineHeight,1,{.96f,.99f,1,fade});
+    if (commandOpen)
+        UiTheme::scrollBar(renderer,historyWidth+4,bottom+6,3,historyRect.w-12,
+                           start,end-start,static_cast<int>(rows.size()));
 }
 
 void GameUiController::openCommand() {
     commandOpen = true;
+    historyIndex=sent.size();
     commandInput.setText({});
     resetCommandCompletion();
 }
@@ -425,6 +649,10 @@ void GameUiController::openPlayerInventoryTab() {
 
 void GameUiController::closeCommand() {
     commandOpen = false;
+    dragging=reading=false;
+    unreadMessages=0;
+    historyRect=choicesRect=unreadRect={};
+    choices.clear();
     commandInput.setText({});
     resetCommandCompletion();
 }
@@ -447,18 +675,25 @@ bool GameUiController::completeCommand(bool reverse) {
             (commandCompletion.index + 1) % commandCompletion.suggestions.size();
     }
 
+    choicesDirty=true;
     const CommandSuggestion& suggestion =
         commandCompletion.suggestions[commandCompletion.index];
-    std::string completed = commandCompletion.baseText;
-    completed.replace(suggestion.start, suggestion.end - suggestion.start,
-                      suggestion.text);
-    commandInput.setText(
-        std::move(completed), suggestion.start + suggestion.text.size());
+    applyChoice(commandCompletion.baseText,suggestion);
     return true;
 }
 
+void GameUiController::applyChoice(const std::string& base,const CommandSuggestion& suggestion) {
+    std::string completed = base;
+    completed.replace(suggestion.start, suggestion.end - suggestion.start,
+                      suggestion.text);
+    if (utf8CodepointCount(completed)<=maxInputLength)
+        commandInput.setText(std::move(completed), suggestion.start + suggestion.text.size());
+}
+
 void GameUiController::resetCommandCompletion() {
+    choicesDirty=true;
     commandCompletion = {};
+    firstChoice=0;
 }
 
 bool GameUiController::playerInventoryViewOpen(const Player& player) const {
@@ -467,13 +702,13 @@ bool GameUiController::playerInventoryViewOpen(const Player& player) const {
         (player.gameMode() == GameMode::Creative && !creativeCatalogOpen);
 }
 
-void GameUiController::renderSurvivalHud(const Player& player, int screenWidth) {
+void GameUiController::renderSurvivalHud(const Player& player, int screenWidth, bool compact) {
     const auto& stats = player.survivalStats();
     const UiSurvivalLayout bar(static_cast<float>(screenWidth));
     const float s = bar.scale;
     const float px = bar.pixel;
-    const float y = bar.iconsY;
-    renderExperienceHud(renderer, player.experience(), bar);
+    const float y = compact ? 6.f : bar.iconsY;
+    if (!compact) renderExperienceHud(renderer, player.experience(), bar);
     for (int i = 0; i < 10; ++i) {
         const float health = stats.health() - i * 2.0f;
         const int hunger = stats.hunger() - i * 2;
@@ -487,9 +722,10 @@ void GameUiController::renderSurvivalHud(const Player& player, int screenWidth) 
             hunger >= 2 ? UiTheme::HUNGER_FULL : hunger > 0 ? UiTheme::HUNGER_HALF : UiTheme::HUNGER_EMPTY,
             UiTheme::HUNGER_PALETTE);
     }
+    if (compact) return;
     constexpr const char* effectKeys[]={"effect.fireresistance","effect.strength","effect.regeneration","effect.healing","effect.harming","effect.weakness","effect.wither"};
     int effectRow=0;
-    for(const auto& effect:player.statusEffects().active()) {
+    if (!commandOpen) for(const auto& effect:player.statusEffects().active()) {
         const uint32_t seconds=(effect.remaining+19)/20;
         const auto label=localization.text(effectKeys[static_cast<size_t>(effect.type)])+" "+std::to_string(effect.amplifier+1)+"  "+std::to_string(seconds/60)+":"+(seconds%60<10?"0":"")+std::to_string(seconds%60);
         UiTheme::textWithShadow(renderer,label,bar.x,y+(76+14*effectRow++)*s,.85f*s,UiTheme::TEXT);

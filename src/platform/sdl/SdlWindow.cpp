@@ -165,6 +165,7 @@ void Window::processEvent(const void* opaqueEvent) {
             refreshSizesAndNotify();
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
+            m_composing = false;
             m_keys.fill(false);
             m_mouse.fill(false);
             if (m_focusCallback) m_focusCallback(false);
@@ -181,11 +182,17 @@ void Window::processEvent(const void* opaqueEvent) {
                 : (event.key.repeat ? ButtonAction::Repeat : ButtonAction::Press);
             if (key >= 0 && key < static_cast<int>(m_keys.size()))
                 m_keys[static_cast<size_t>(key)] = action != ButtonAction::Release;
+            // The IME owns navigation and confirmation while composing.
+            if (m_composing && action != ButtonAction::Release) break;
             if (m_keyCallback)
                 m_keyCallback(key, key, action, projectModifiers(event.key.mod));
             break;
         }
+        case SDL_EVENT_TEXT_EDITING:
+            m_composing = event.edit.text && *event.edit.text;
+            break;
         case SDL_EVENT_TEXT_INPUT:
+            m_composing = false;
             if (m_charCallback) m_charCallback(event.text.text);
             break;
         case SDL_EVENT_SCREEN_KEYBOARD_SHOWN:
@@ -345,6 +352,7 @@ void Window::setTextInputEnabled(bool enabled) {
         LOG_WARN("Could not change SDL text input state: " << SDL_GetError());
         return;
     }
+    m_composing = false;
     m_textInputEnabled = enabled;
 }
 

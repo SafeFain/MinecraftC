@@ -198,6 +198,7 @@
   "touch.perspective": "视角",
   "touch.inventory": "背包",
   "touch.command": "指令",
+  "chat.unread": "{0} 条新消息",
   "touch.tab": "补全",
   "touch.close": "关闭",
   "settings.render_distance": "渲染距离：{0}",

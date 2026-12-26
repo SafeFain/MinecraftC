@@ -110,7 +110,13 @@ are save **v27**, global generation **v23**, native Nether **v1**, optional Heav
   containers, farming, weather, combat, passive/hostile entities, and commands.
   `/locate structure` queries the nearest deterministic structure in the
   Overworld or Heaven;
-  command input supports Java-style Tab/Shift+Tab completion and a touch Tab.
+  chat shows live command and argument suggestions. Tab/Shift+Tab cycle
+  choices, tapping fills the current word, and Up/Down browse submitted
+  inputs without losing the draft. Scroll or swipe through recent messages
+  and use the unread prompt to return to the newest message.
+- Chat and the nine-slot hotbar use tinted translucent panels without backdrop
+  blur. Selection changes immediately while the underline follows. Short
+  screens hide the bar during chat, prioritizing health and hunger.
 - Loaded worlds can open 2–8-player LAN rooms with default-off PvP. Main-menu
   DNS-SD discovery and numeric IPv4/IPv6 joining share paired TCP streams.
   The host simulates built-in gameplay and validates storage/trade actions;

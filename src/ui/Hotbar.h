@@ -27,5 +27,6 @@ public:
 
 private:
     int m_selectedSlot = 0;
+    float m_indicator = -1;
     const InventoryModel* m_inventory = nullptr;
 };

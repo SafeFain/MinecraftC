@@ -215,6 +215,14 @@ inline void button(T& ui,float x,float y,float w,float h,
 }
 
 template <class T>
+inline void hudGlass(T& ui,float x,float y,float w,float h,float opacity=1) {
+    const float radius=std::min(12.f,h*.28f);
+    rounded(ui,x,y-2,w,h,radius,{0,0,0,.16f*opacity});
+    rounded(ui,x,y,w,h,radius,{.055f,.106f,.14f,.74f*opacity});
+    rounded(ui,x+radius,y+h-1,w-2*radius,1,0,{.86f,.98f,1,.42f*opacity});
+}
+
+template <class T>
 inline void slot(T& ui,float x,float y,float w,float h,WidgetState state,
                  const glm::vec4& fill=SLOT,float alpha=1,UiFeedback* feedback=nullptr) {
     if (feedback) feedback->sample(ui.frameSerial(),ui.frameDelta(),
