@@ -173,7 +173,7 @@ void GameSession::pollLan(double now) {
     if (!hostingLan()) return;
     lanNow = now;
     auto events = lanHost.poll(now);
-    if (coordinator.running || !deferredLan.messages.empty() ||
+    if (tickInProgress() || !deferredLan.messages.empty() ||
         !deferredLan.joined.empty() || !deferredLan.left.empty()) {
         // Service transport while the simulation is suspended, but never
         // replace actors or inputs underneath a partially executed tick.
@@ -196,7 +196,7 @@ void GameSession::pollLan(double now) {
             bytes+=cost;
             deferredLan.messages.push_back(std::move(item));
         }
-        if (coordinator.running) return;
+        if (tickInProgress()) return;
         events=std::exchange(deferredLan,Lan::SessionEvents{});
         deferredLanBytes.clear();
     }
@@ -595,7 +595,7 @@ bool GameSession::simulateDimension(DimensionId id, const std::vector<EntityPlay
 
 
 void GameSession::sendLanChunks() {
-    if(coordinator.running)return;
+    if(tickInProgress())return;
     for (auto& entry : guests) {
         auto& guest = *entry.second;
         const auto peer = lanHost.peers().find(entry.first);
@@ -649,7 +649,7 @@ void GameSession::sendLanChunks() {
 
 
 void GameSession::sendLanStates() {
-    if(coordinator.running)return;
+    if(tickInProgress())return;
     for (auto& entry : guests) {
         auto& guest = *entry.second;
         if (lanNow - guest.lastStateSent < .05) continue;
@@ -698,7 +698,7 @@ bool GameSession::setLanNickname(const std::string& nickname) {
 }
 
 void GameSession::sendLanEntities() {
-    if(coordinator.running)return;
+    if(tickInProgress())return;
     for (auto& entry : guests) {
         auto& guest = *entry.second;
         if (lanNow - guest.lastEntitiesSent < .1) continue;

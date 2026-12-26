@@ -171,7 +171,7 @@ GameSession::CommandResult GameSession::executeCommandImpl(
     if (command.type == CommandType::Teleport) {
         const auto& target = command.teleport;
         player.teleport({target.x, target.y, target.z});
-        coordinator.hasPose=false;
+        presentation.hasPose = false;
         if (!world().isGeneratedAt(static_cast<int>(std::floor(target.x)),static_cast<int>(std::floor(target.z)))) {
             // The local actor enters the same loading gate as the UI. Other
             // LAN actors can continue in their already active chunks.

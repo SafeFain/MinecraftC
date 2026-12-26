@@ -17,17 +17,19 @@
 #include <limits>
 #include <cmath>
 
-namespace { constexpr float autosaveIntervalSeconds = 30.0f; }
+namespace {
+constexpr float autosaveIntervalSeconds = 30.0f;
+constexpr float tickSeconds = static_cast<float>(Config::GAME_TICK_NS / 1'000'000'000.0);
+}
 
 void GameSession::simulationDebugKey(int key,int modifiers) {
     if (hostingLan() || lanJoining || !showSimulationStats ||
         worldMetadata.gameRules.boolean(GameRuleId::ReducedDebugInfo)) return;
     auto& trace=world().simulationTrace();
     if (key==Key::F6) {
-        coordinator.paused=!coordinator.paused;
-        coordinator.advanceOne=false;
-    } else if (key==Key::F7 && coordinator.paused && !coordinator.running) {
-        coordinator.advanceOne=true;
+        tickScheduler.setPaused(!tickScheduler.paused());
+    } else if (key==Key::F7) {
+        tickScheduler.requestStep();
     } else if (key==Key::F8) {
         const bool position=(modifiers & KeyModifier::Control)!=0;
         const bool region=(modifiers & KeyModifier::Shift)!=0;
@@ -78,61 +80,25 @@ void GameSession::simulationDebugKey(int key,int modifiers) {
             }
             for(const auto& [group,row]:groups) {
                 const auto [cx,cz,kind]=group;
-                pressure<<id<<','<<runtime->ticks<<','<<coordinator.running<<','<<cx<<','<<cz<<','
+                pressure<<id<<','<<runtime->ticks<<','<<tickInProgress()<<','<<cx<<','<<cz<<','
                         <<unsigned(kind)<<','<<row.queued<<','<<row.waiting<<','<<row.overdue<<','<<row.late<<'\n';
             }
         }
         pressure.close();
         if(!pressure)LOG_WARN("Simulation pressure export failed");
         std::ofstream timing(dataDirectory/"simulation-timing.csv");
-        timing<<"commit,mspt,interval_ms\n";
-        const auto& history=coordinator.history;
-        const size_t first=coordinator.samples-std::min(history.size(),coordinator.samples);
-        for(size_t i=first;i<coordinator.samples;++i) {
-            const auto& sample=history[i%history.size()];
-            timing<<i+1<<','<<sample.milliseconds<<',';
-            if(i>first) timing<<std::chrono::duration<double,std::milli>(
-                sample.end-history[(i-1)%history.size()].end).count();
-            timing<<'\n';
-        }
+        tickScheduler.writeTimingCsv(timing);
         timing.close();
         if(!timing)LOG_WARN("Simulation timing export failed");
     }
 }
 
-GameSession::SimulationStats GameSession::simulationStats() const {
-    SimulationStats result;
-    result.debt=coordinator.debtNs/Config::GAME_TICK_NS;
-    result.continuations=coordinator.continuations;
-    const auto& history=coordinator.history;
-    const auto count=std::min(coordinator.samples,history.size());
-    if(!count)return result;
-    std::array<double,600> times{};
-    for(size_t i=0;i<count;++i) {
-        times[i]=history[i].milliseconds;
-        result.mspt+=times[i];
-    }
-    result.mspt/=count;
-    std::sort(times.begin(),times.begin()+count);
-    // Nearest rank keeps the slowest tick in P99 for small sample sets.
-    result.p95=times[(count*95-1)/100];
-    result.p99=times[(count*99-1)/100];
-    const auto span=std::min<size_t>(count,101);
-    const auto latest=history[(coordinator.samples-1)%history.size()].end;
-    const auto oldest=history[(coordinator.samples-span)%history.size()].end;
-    const double seconds=std::chrono::duration<double>(latest-oldest).count();
-    // Report sustained game time up to the configured logical rate. A
-    // burst after streaming repays debt. Raw intervals remain in the CSV.
-    if(seconds>0)result.tps=std::min(1e9/Config::GAME_TICK_NS,double(span-1)/seconds);
-    return result;
-}
-
 glm::dvec3 GameSession::cameraOffset() const {
-    if(lanJoining || !coordinator.hasPose || playerDead || isSleeping())return {};
-    const auto delta=coordinator.current-coordinator.previous;
-    if(glm::dot(delta,delta)>16 || glm::distance(presentedPlayer().getPosition(),coordinator.current)>4)return {};
-    const double alpha=std::clamp(double(coordinator.debtNs)/Config::GAME_TICK_NS,0.,1.);
-    return glm::mix(coordinator.previous,coordinator.current,alpha)-presentedPlayer().getPosition();
+    if(lanJoining || !presentation.hasPose || playerDead || isSleeping())return {};
+    const auto delta=presentation.current-presentation.previous;
+    if(glm::dot(delta,delta)>16 || glm::distance(presentedPlayer().getPosition(),presentation.current)>4)return {};
+    const double alpha=std::clamp(tickScheduler.elapsedTicks(),0.,1.);
+    return glm::mix(presentation.previous,presentation.current,alpha)-presentedPlayer().getPosition();
 }
 
 void GameSession::updatePlaying(
@@ -148,34 +114,24 @@ void GameSession::updatePlaying(
         return;
     }
 
-    if (coordinator.paused && (!showSimulationStats || hostingLan() ||
+    if (tickScheduler.paused() && (!showSimulationStats || hostingLan() ||
         worldMetadata.gameRules.boolean(GameRuleId::ReducedDebugInfo))) {
-        coordinator.paused=coordinator.advanceOne=false;
+        tickScheduler.setPaused(false);
     }
-    if (simulationPaused()) {
-        dt=0;
-        if (!coordinator.running && !coordinator.advanceOne) {
-            world().enqueueMeshBuilds();
-            world().processCompletedMeshes(renderer,Config::MESH_UPLOADS_PER_FRAME);
-            advanceAutosave(feedback.autosaveFlushError);
-            return;
-        }
-        if (coordinator.advanceOne) {
-            coordinator.debtNs=std::max<int64_t>(coordinator.debtNs,Config::GAME_TICK_NS);
-        }
+    const bool paused = simulationPaused();
+    if (paused) dt = 0;
+    const auto elapsed = paused ? 0 : elapsedNs.value_or(RuntimeClock::fromSeconds(dt));
+    if (!tickScheduler.beginFrame(elapsed)) {
+        world().enqueueMeshBuilds();
+        world().processCompletedMeshes(renderer, Config::MESH_UPLOADS_PER_FRAME);
+        advanceAutosave(feedback.autosaveFlushError);
+        return;
     }
     const Plugins::ActorScope actorScope(pluginContext());
-    constexpr float step = .05f;
     const auto deadline = std::chrono::steady_clock::now() +
         feedback.simulationSlice.value_or(std::chrono::milliseconds(Config::SIMULATION_SLICE_MS));
     size_t fluidRemaining = Config::FLUID_UPDATES_PER_FRAME;
-    float autosaveElapsed = 0.0f;
-    if (!simulationPaused()) {
-        const auto elapsed=elapsedNs.value_or(RuntimeClock::fromSeconds(dt));
-        const auto remaining=static_cast<uint64_t>(std::numeric_limits<int64_t>::max()-coordinator.debtNs);
-        autosaveElapsed = static_cast<float>(RuntimeClock::seconds(elapsed));
-        coordinator.debtNs+=static_cast<int64_t>(std::min(remaining,elapsed));
-    }
+    const float autosaveElapsed = static_cast<float>(RuntimeClock::seconds(elapsed));
     // Streaming may progress while no logical time advances. Once the tick
     // starts, completing a worker job cannot change its active chunk list.
     waitingForTerrain=false;
@@ -257,7 +213,7 @@ void GameSession::updatePlaying(
     };
     // Commands and external damage can kill an actor between ticks. Commit
     // that transition before catch-up can update or respawn the actor.
-    if (!coordinator.running && player.isSurvival() && !playerDead && player.survivalStats().dead()) {
+    if (!tickInProgress() && player.isSurvival() && !playerDead && player.survivalStats().dead()) {
         processPlayerDeath(feedback);
         return;
     }
@@ -272,19 +228,17 @@ void GameSession::updatePlaying(
         world().processCompletedLod(renderer);
         scenePublished=true;
     };
-    unsigned starts = 0;
-    if (!coordinator.running && coordinator.debtNs<Config::GAME_TICK_NS) prepare();
-    while (coordinator.running || (coordinator.debtNs >= Config::GAME_TICK_NS &&
-                                    starts < Config::MAX_TICK_STARTS)) {
-        const auto sliceStart=TickCoordinator::Clock::now();
-        if (!coordinator.running) {
+    if (!tickInProgress() && !tickScheduler.canStart()) prepare();
+    while (tickInProgress() || tickScheduler.canStart()) {
+        const auto sliceStart = HostTickScheduler::Clock::now();
+        if (!tickInProgress()) {
             if(!prepare())break;
             // A suspended tick may move or delete actors before the next draw.
             // Keep a compact presentation copy, never a second simulation.
-            if(!coordinator.scene)
-                coordinator.scene=std::make_unique<TickCoordinator::Scene>(player,dayNightCycle(),weather(),fishing.view());
+            if(!presentation.scene)
+                presentation.scene=std::make_unique<TickPresentation::Scene>(player,dayNightCycle(),weather(),fishing.view());
             else {
-                auto& scene=*coordinator.scene;
+                auto& scene=*presentation.scene;
                 scene.actor=player;
                 scene.day=dayNightCycle();
                 scene.sky=weather();
@@ -307,43 +261,36 @@ void GameSession::updatePlaying(
                 guest->pendingPluginCommands.clear();
             }
             auto pluginUpdate=Plugins::event(MC_UPDATE_PRE);
-            pluginUpdate.dt=step;
-            coordinator.tickOrigin=player.getPosition();
-            for(int i=0;i<3;++i) pluginUpdate.player[i]=coordinator.tickOrigin[i];
+            pluginUpdate.dt=tickSeconds;
+            tickOrigin=player.getPosition();
+            for(int i=0;i<3;++i) pluginUpdate.player[i]=tickOrigin[i];
             Plugins::dispatch(pluginUpdate);
             if (!Plugins::runtimeFault().empty()) return;
-            updateSleepState(step,feedback);
-            ++starts;
-            coordinator.advanceOne=false;
+            updateSleepState(tickSeconds,feedback);
             applyLocalInput(feedback);
             // The guest sleep vote may change daylight and weather. Evaluate
             // it exactly once, never in the middle of a suspended tick.
-            updateLanSleep(step);
-            updateDaylight(step,true);
+            updateLanSleep(tickSeconds);
+            updateDaylight(tickSeconds,true);
             updateRainExposure(feedback);
             if (!playerDead && (terrainGenerated || !hostingLan())) {
-                if (coordinator.hasMovement) player.handleMovement(coordinator.movement,step);
-                player.update(step);
+                if (const auto* movement = localInput.movement()) player.handleMovement(*movement, tickSeconds);
+                player.update(tickSeconds);
             }
-            coordinator.movement.beginFrame();
+            localInput.finishMovement();
             if (!Plugins::runtimeFault().empty()) return;
-            updateFishing(step);
+            updateFishing(tickSeconds);
             processFishingFeedback(feedback);
-            updateLanPlayers(step);
-            coordinator.running = true;
+            updateLanPlayers(tickSeconds);
+            tickScheduler.startTick();
         }
         const bool complete=updateDimensions(feedback, fluidRemaining, deadline);
-        const auto end=TickCoordinator::Clock::now();
-        coordinator.workMs+=std::chrono::duration<double,std::milli>(end-sliceStart).count();
-        if (!complete) {
-            ++coordinator.continuations;
-            break;
-        }
+        tickScheduler.recordSlice(HostTickScheduler::Clock::now() - sliceStart, complete);
+        if (!complete) break;
         if (!commitHostTick(feedback)) return;
         // Do not simulate extra catch-up ticks after the last benchmark action.
         if (benchmarkEndTick && performanceTick()>=*benchmarkEndTick) break;
-        if(!scenePublished && coordinator.debtNs>=Config::GAME_TICK_NS &&
-           starts<Config::MAX_TICK_STARTS)publishScene();
+        if (!scenePublished && tickScheduler.canStart()) publishScene();
         // A catch-up frame may finish one tick and suspend the next.
         // Keep a commit boundary available for an overdue snapshot.
         if (saveStore && terrainGenerated && !autosaveStep &&
@@ -353,14 +300,13 @@ void GameSession::updatePlaying(
             simulationPaused() || std::chrono::steady_clock::now() >= deadline) break;
         // Polling skips unfinished ticks. Publish before starting a catch-up
         // tick so a long continuation cannot starve outgoing snapshots.
-        if (hostingLan() && coordinator.debtNs >= Config::GAME_TICK_NS &&
-            starts < Config::MAX_TICK_STARTS) {
+        if (hostingLan() && tickScheduler.canStart()) {
             sendLanStates();
             sendLanEntities();
             sendLanChunks();
         }
     }
-    if (!coordinator.running) {
+    if (!tickInProgress()) {
         // Also drain events generated by commands while the tick clock is idle.
         processGuestDeaths();
         processWorldEvents(feedback);
@@ -377,11 +323,11 @@ void GameSession::updatePlaying(
         lightningEvents.end());
 
     if (!Plugins::runtimeFault().empty()) return;
-    if (!coordinator.running) {
+    if (!tickInProgress()) {
         if(const auto* presenter=entityPresenter()) {
-            const bool interpolate=coordinator.hasPose && !simulationPaused() &&
-                glm::distance(player.getPosition(),coordinator.current)<=4;
-            presenter->setInterpolation(interpolate?double(coordinator.debtNs)/Config::GAME_TICK_NS:1.);
+            const bool interpolate=presentation.hasPose && !simulationPaused() &&
+                glm::distance(player.getPosition(),presentation.current)<=4;
+            presenter->setInterpolation(interpolate?tickScheduler.elapsedTicks():1.);
         }
         if(!scenePublished)publishScene();
         saveActiveDimensionState();
@@ -442,7 +388,7 @@ bool GameSession::updateDimensions(const Feedback& feedback, size_t& fluidUpdate
                                     std::chrono::steady_clock::time_point deadline) {
     using Phase = DimensionSimulation::Phase;
     bool pending = false;
-    const size_t first = coordinator.cursor;
+    const size_t first = dimensionCursor;
     for (size_t offset = 0; offset < simulations.size(); ++offset) {
         const size_t index = (first + offset) % simulations.size();
         if (!simulations[index] || !simulations[index]->initialized) continue;
@@ -459,7 +405,7 @@ bool GameSession::updateDimensions(const Feedback& feedback, size_t& fluidUpdate
         if (runtime.phase==Phase::Complete) continue;
         if (views.empty() && runtime.phase == Phase::Idle) continue;
         if (offset && std::chrono::steady_clock::now() >= deadline) {
-            coordinator.cursor = index;
+            dimensionCursor = index;
             return false;
         }
         if (!simulateDimension(static_cast<DimensionId>(index), views,
@@ -468,7 +414,7 @@ bool GameSession::updateDimensions(const Feedback& feedback, size_t& fluidUpdate
 
     }
     if (pending) {
-        coordinator.cursor = (first+1) % simulations.size();
+        dimensionCursor = (first+1) % simulations.size();
         return false;
     }
     // Only snapshot transactions once all dimensions have finished writing.
@@ -479,14 +425,12 @@ bool GameSession::updateDimensions(const Feedback& feedback, size_t& fluidUpdate
         ++runtime->ticks;
         runtime->phase = Phase::Idle;
     }
-    coordinator.running = false;
-    coordinator.cursor = 0;
-    coordinator.debtNs -= Config::GAME_TICK_NS;
+    dimensionCursor = 0;
     return true;
 }
 
 void GameSession::finishPendingTick() {
-    if (!coordinator.running) return;
+    if (!tickInProgress()) return;
     const Plugins::ActorScope actorScope(pluginContext());
     size_t budget = std::numeric_limits<size_t>::max();
     while (!updateDimensions({}, budget, std::chrono::steady_clock::time_point::max())) {}
@@ -494,15 +438,13 @@ void GameSession::finishPendingTick() {
 }
 
 bool GameSession::commitHostTick(const Feedback& feedback) {
-    coordinator.history[coordinator.samples++%coordinator.history.size()]={
-        TickCoordinator::Clock::now(),coordinator.workMs};
-    coordinator.workMs=0;
-    coordinator.previous=coordinator.hasPose?coordinator.current:player.getPosition();
-    coordinator.current=player.getPosition();
-    coordinator.hasPose=true;
-    if (updatePortals(.05f,feedback)) {
+    tickScheduler.commit(HostTickScheduler::Clock::now());
+    presentation.previous=presentation.hasPose?presentation.current:player.getPosition();
+    presentation.current=player.getPosition();
+    presentation.hasPose=true;
+    if (updatePortals(tickSeconds,feedback)) {
         if(services.flushPluginOperations && Plugins::runtimeFault().empty())services.flushPluginOperations();
-        coordinator.hasPose=false;
+        presentation.hasPose=false;
         return false;
     }
     processGuestDeaths();
@@ -510,8 +452,8 @@ bool GameSession::commitHostTick(const Feedback& feedback) {
     processPlayerDeath(feedback);
     if (!Plugins::runtimeFault().empty()) return false;
     auto post=Plugins::event(MC_UPDATE_POST);
-    post.dt=.05f;
-    for(int i=0;i<3;++i) post.player[i]=coordinator.tickOrigin[i];
+    post.dt=tickSeconds;
+    for(int i=0;i<3;++i) post.player[i]=tickOrigin[i];
     Plugins::dispatch(post);
     if(!Plugins::runtimeFault().empty())return false;
     if(services.flushPluginOperations)services.flushPluginOperations();
@@ -578,7 +520,7 @@ void GameSession::processPlayerDeath(const Feedback& feedback) {
 void GameSession::updateAutosave(float dt, const Feedback& feedback) {
     autosaveSeconds = std::min(autosaveIntervalSeconds, autosaveSeconds + dt);
     // Only a previously captured immutable snapshot may advance mid-tick.
-    if (autosaveSeconds >= autosaveIntervalSeconds && !coordinator.running &&
+    if (autosaveSeconds >= autosaveIntervalSeconds && !tickInProgress() &&
         !autosaveStep && saveStore && terrainGenerated &&
         !EntityTransferJournal::exists(saveStore->worldDirectory())) {
         requestAutosave(feedback.autosaveMetadataError);

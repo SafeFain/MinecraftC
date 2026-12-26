@@ -781,6 +781,10 @@ if(BUILD_TESTING)
     endif()
     minecraftc_add_test(NAME application_input_routing COMMAND input_routing_tests)
 
+    add_executable(session_tick_tests tests/SessionTickTests.cpp)
+    target_link_libraries(session_tick_tests PRIVATE minecraftc_session_ticks minecraftc_engine_policy)
+    minecraftc_add_test(NAME session_tick_scheduling_and_input COMMAND session_tick_tests)
+
     add_executable(session_flow_tests tests/SessionFlowTests.cpp)
     target_link_libraries(session_flow_tests PRIVATE
         minecraftc_log minecraftc_core minecraftc_threading minecraftc_image_decoder

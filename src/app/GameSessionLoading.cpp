@@ -356,7 +356,11 @@ void GameSession::resetTransientState(
     pendingRespawn = false;
     survivalTicks() = worldTicks;
     world().restoreFluidClock(worldTicks);
-    coordinator = {};
+    tickScheduler = {};
+    localInput = {};
+    dimensionCursor = 0;
+    tickOrigin = {};
+    presentation = {};
     lightningEvents.clear();
     particles.clear();
     fishing.reset(worldMetadata.seed ^ worldTicks ^ 0xf1571a9ULL);

@@ -15,7 +15,8 @@
 #include "network/ChatProtocol.h"
 #include "network/EventProtocol.h"
 #include "core/LanDiscovery.h"
-#include <array>
+#include "app/HostTickScheduler.h"
+#include "app/LocalTickInput.h"
 #include <chrono>
 #include "entity/EntityManager.h"
 #include "game/WorldMetadata.h"
@@ -183,23 +184,19 @@ public:
     const World& worldState() const { return world(); }
     const Player& playerState() const { return player; }
     const Player& presentedPlayer() const {
-        return coordinator.running ? coordinator.scene->actor : player;
+        return tickInProgress() ? presentation.scene->actor : player;
     }
     const EntityManager& entityState() const { return entities(); }
     const EntityPresenter* entityPresenter() const;
-    const DayNightCycle& daylightState() const { return coordinator.running ? coordinator.scene->day : dayNightCycle(); }
-    const FishingView& fishingState() const { return coordinator.running ? coordinator.scene->line : lanJoining ? replicaFishing : fishing.view(); }
-    const WeatherSystem& weatherState() const { return coordinator.running ? coordinator.scene->sky : weather(); }
+    const DayNightCycle& daylightState() const { return tickInProgress() ? presentation.scene->day : dayNightCycle(); }
+    const FishingView& fishingState() const { return tickInProgress() ? presentation.scene->line : lanJoining ? replicaFishing : fishing.view(); }
+    const WeatherSystem& weatherState() const { return tickInProgress() ? presentation.scene->sky : weather(); }
     const ParticleSystem& particleState() const { return particles; }
     const std::vector<LightningEvent>& lightningState() const { return lightningEvents; }
     const WorldMetadata& metadata() const { return worldMetadata; }
     bool isPlayerDead() const { return playerDead; }
-    struct SimulationStats {
-        double tps=0,mspt=0,p95=0,p99=0;
-        int64_t debt=0;
-        uint64_t continuations=0;
-    };
-    SimulationStats simulationStats() const;
+    using SimulationStats = HostTickScheduler::Stats;
+    SimulationStats simulationStats() const { return tickScheduler.stats(); }
     bool showSimulationStats=false;
     bool waitingForTerrain=false;
     std::optional<uint64_t> benchmarkEndTick;
@@ -208,8 +205,8 @@ public:
     void useBenchmarkCatalog(const std::filesystem::path& root);
     void benchmarkStep(int scenario, int scale, uint64_t step, glm::dvec3 origin);
     void simulationDebugKey(int key,int modifiers=0);
-    bool tickInProgress() const { return coordinator.running; }
-    bool simulationPaused() const { return coordinator.paused && !hostingLan() && !lanJoining; }
+    bool tickInProgress() const { return tickScheduler.running(); }
+    bool simulationPaused() const { return tickScheduler.paused() && !hostingLan() && !lanJoining; }
     glm::dvec3 cameraOffset() const;
     glm::vec2 cameraAngles() const;
     void queueGameplayAction(bool use,ButtonAction action);
@@ -431,14 +428,12 @@ private:
     WeatherSystem& weather() { return simulation().weather; }
     const WeatherSystem& weather() const { return simulation().weather; }
     uint64_t& survivalTicks() { return simulation().ticks; }
-    struct LocalAction {
-        enum class Kind { Look, Slot, Attack, Use } kind;
-        glm::vec2 angles{};
-        int slot=0;
-        ButtonAction action=ButtonAction::Press;
-    };
     void applyLocalInput(const Feedback& feedback);
-    struct TickCoordinator {
+    HostTickScheduler tickScheduler;
+    LocalTickInput localInput;
+    size_t dimensionCursor = 0;
+    glm::dvec3 tickOrigin{0};
+    struct TickPresentation {
         // Owned copies are only read by presentation while a tick is suspended.
         struct Scene {
             Player actor;
@@ -447,23 +442,9 @@ private:
             FishingView line;
         };
         std::unique_ptr<Scene> scene;
-        std::vector<LocalAction> actions;
-        std::optional<glm::vec2> preview;
-        bool paused=false,advanceOne=false;
-        int64_t debtNs = 0;
-        bool running = false;
-        size_t cursor = 0;
-        InputState movement;
-        bool hasMovement = false;
-        glm::dvec3 previous{0},current{0},tickOrigin{0};
-        bool hasPose=false;
-        using Clock=std::chrono::steady_clock;
-        struct Sample { Clock::time_point end; double milliseconds=0; };
-        std::array<Sample,600> history{};
-        size_t samples=0;
-        double workMs=0;
-        uint64_t continuations=0;
-    } coordinator;
+        glm::dvec3 previous{0}, current{0};
+        bool hasPose = false;
+    } presentation;
     void finishPendingTick();
     bool commitHostTick(const Feedback& feedback);
     DimensionSimulation& ensureDimension(DimensionId target);

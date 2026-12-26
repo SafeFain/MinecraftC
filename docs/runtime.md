@@ -68,16 +68,20 @@ world, entities, presenter, weather, daylight clock and tick phase across travel
 
 ### Host tick and continuation
 
-[GameSessionUpdate.cpp](../src/app/GameSessionUpdate.cpp) accumulates elapsed
-nanoseconds. At 20 Hz the host can start up to four ticks per frame. Its 4 ms
-slice is a soft budget, checked between units of work. Tuning lives in
-[Config.h](../src/Config.h).
+[HostTickScheduler](../src/app/HostTickScheduler.cpp) accumulates elapsed
+nanoseconds. At 20 Hz the host can start up to four ticks per frame. Resuming
+a suspended tick uses no new start. [GameSessionUpdate.cpp](../src/app/GameSessionUpdate.cpp)
+checks the 4 ms soft budget between units of work. Tuning lives in
+[Config.h](../src/Config.h). The [session refactoring plan](game-session.md)
+describes the ownership boundaries.
 
 1. **Prepare terrain.** Update interests for occupied dimensions, consume worker
    results and check the required chunks. Missing terrain delays the tick.
    Entity synchronization merges prepared village spawn candidates on the owner.
 2. **Freeze input.** Retain a presentation snapshot, validate queued guest
-   commands, dispatch `MC_UPDATE_PRE` and apply input, movement and fishing.
+   commands and dispatch `MC_UPDATE_PRE`. [LocalTickInput](../src/app/LocalTickInput.cpp)
+   detaches the queued actions before callbacks run. New actions wait for the
+   next tick. Movement retains held values and consumes edges once.
 3. **Advance dimensions.** Entity and weather work precede block entities,
    scheduled updates, circuit and piston reactions, fluids and random ticks.
    A continuation keeps its phase and cursors. It resumes without applying

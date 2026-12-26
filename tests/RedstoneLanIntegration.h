@@ -27,7 +27,13 @@ inline int run() {
     const auto pump=[&](bool simulate) {
         now=std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count();
         host.pollLan(now);first.pollLan(now);second.pollLan(now);
-        if(simulate && now-lastSimulation>=.05){host.updatePlaying(.05f,nullptr,{},false);lastSimulation=now;}
+        // Transport defers joins and leaves while a tick is suspended. Even a
+        // network-only wait must finish that tick without adding logical time.
+        if (host.tickInProgress()) host.updatePlaying(0, nullptr, {}, false, 0);
+        else if (simulate && now-lastSimulation >= .05) {
+            host.updatePlaying(.05f, nullptr, {}, false, Config::GAME_TICK_NS);
+            lastSimulation = now;
+        }
         if(first.lanConnectionFailed() || second.lanConnectionFailed())throw std::runtime_error("redstone LAN transport: A="+first.lanError()+" B="+second.lanError());
         std::this_thread::yield();
     };
@@ -66,8 +72,18 @@ inline int run() {
     },true);
     require(sawMotion,"LAN did not carry authoritative motion progress");
     require(pushed.getPosition().x>2.29 && std::abs(spectator.getPosition().x-1.4)<1e-6,"authoritative piston sweep missed player or moved spectator");
+    // Exercise a disconnect across a continuation on fast machines as well.
+    if (!host.tickInProgress()) {
+        GameSession::Feedback sliced;
+        sliced.simulationSlice = std::chrono::nanoseconds::zero();
+        host.updatePlaying(.05f, nullptr, sliced, false, Config::GAME_TICK_NS);
+    }
+    require(host.tickInProgress(), "redstone disconnect needs a suspended host tick");
+    const auto beforeLeave = host.performanceTick();
     reconnecting=true;first.leaveWorld();
     until([&]{return host.lanGuestCount()==1;});
+    require(!host.tickInProgress() && host.performanceTick() == beforeLeave + 1,
+            "disconnect must finish exactly the pending host tick");
     require(first.joinLanRoom("::1",host.lanPort(),now),"redstone reconnect failed");
     until([&]{return first.lanWorldReady() && extended(first);});
     reconnecting=false;
