@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -34,6 +35,9 @@ public:
     virtual UiFrameStats frameStats() const = 0;
     virtual void drawRect(float x, float y, float width, float height,
                           const glm::vec4& color) = 0;
+    // Counterclockwise corners, with a linear gradient from edge 0-1 to edge 3-2.
+    virtual void drawQuad(const std::array<glm::vec2,4>& corners,
+                          const glm::vec4& start, const glm::vec4& end) = 0;
     virtual void drawRoundedRect(float x, float y, float width, float height,
                                  float radius, const glm::vec4& color) = 0;
     // Backends without backdrop sampling keep the ordinary rounded theme.

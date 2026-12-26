@@ -14,12 +14,23 @@ void require(bool condition,const char* message) {
 }
 struct Rect { float x,y,w,h; };
 struct BackgroundCanvas {
-    struct Quad { glm::vec4 bounds,color; };
+    struct Quad {
+        glm::vec4 bounds,color,end;
+        std::array<glm::vec2,4> corners;
+    };
     double time=0;
     std::vector<Quad> quads;
     double animationTime() const { return time; }
     void drawRect(float x,float y,float w,float h,const glm::vec4& color) {
-        quads.push_back({{x,y,w,h},color});
+        drawQuad({{{x,y},{x+w,y},{x+w,y+h},{x,y+h}}},color,color);
+    }
+    void drawQuad(const std::array<glm::vec2,4>& corners,const glm::vec4& start,const glm::vec4& end) {
+        auto lo=corners[0],hi=lo;
+        for (auto p:corners) {
+            lo=glm::min(lo,p);
+            hi=glm::max(hi,p);
+        }
+        quads.push_back({{lo,hi-lo},start,end,corners});
     }
 };
 struct BrandCanvas : BackgroundCanvas {
@@ -63,12 +74,24 @@ int main() {
                     first.quads.size()==next.quads.size() && first.quads.size()==later.quads.size(),
                     "background geometry stays bounded across sizes and time");
             require(first.quads.size()==repeat.quads.size(),"shared backgrounds use identical geometry");
-            bool moved=false,recolored=false;
+            bool moved=false,recolored=false,rotated=false;
             for (size_t i=0;i<first.quads.size();++i) {
                 const auto& quad=first.quads[i];
-                require(quad.bounds==repeat.quads[i].bounds && quad.color==repeat.quads[i].color,
+                require(quad.bounds==repeat.quads[i].bounds && quad.color==repeat.quads[i].color &&
+                        quad.corners==repeat.quads[i].corners && quad.end==repeat.quads[i].end,
                         "same background time reproduces output without advancing it");
                 for (int component=0;component<4;++component) {
+                    const auto a=quad.corners[component];
+                    const auto ab=quad.corners[(component+1)%4]-a;
+                    const auto ac=quad.corners[(component+2)%4]-a;
+                    require(ab.x*ac.y>ab.y*ac.x,"each face has consistent winding and nonzero area");
+                    require(glm::length(a-next.quads[i].corners[component])<std::min(size.x,size.y)*.001f,
+                            "each projected vertex moves continuously");
+                    const auto& after=later.quads[i].corners;
+                    rotated|=glm::length(ab-(after[(component+1)%4]-after[component]))>size.x*.001f;
+                    require(quad.end[component]>=0 && quad.end[component]<=1 &&
+                            std::abs(quad.end[component]-next.quads[i].end[component])<.002f,
+                            "gradient endpoints stay valid and continuous");
                     require(std::isfinite(quad.bounds[component]) && std::isfinite(quad.color[component]) &&
                             quad.color[component]>=0 && quad.color[component]<=1,"background has finite valid geometry and colors");
                     require(std::abs(quad.color[component]-next.quads[i].color[component])<.002f,
@@ -80,6 +103,7 @@ int main() {
                 moved|=quad.bounds!=later.quads[i].bounds;
                 recolored|=quad.color!=later.quads[i].color;
             }
+            require(rotated,"cube edges turn as they drift");
             require(moved && recolored,"background both drifts and changes brightness over time");
         }
     }

@@ -122,6 +122,16 @@ public:
     void drawRect(float x,float y,float w,float h,const glm::vec4& color)override{
         quad(x,y,w,h,{0,0,1,1},color,m_whiteMaterial);
     }
+    void drawQuad(const std::array<glm::vec2,4>& corners,
+                  const glm::vec4& start, const glm::vec4& end) override {
+        auto& b = batch(m_whiteMaterial);
+        const auto base = static_cast<uint32_t>(b.vertices.size());
+        const auto a = uiLinearColor(start*m_iconTint,m_opacity);
+        const auto z = uiLinearColor(end*m_iconTint,m_opacity);
+        b.vertices.insert(b.vertices.end(),{{corners[0],{0,0},a},{corners[1],{1,0},a},
+                                            {corners[2],{1,1},z},{corners[3],{0,1},z}});
+        b.indices.insert(b.indices.end(),{base,base+1,base+2,base,base+2,base+3});
+    }
     void setOpacity(float opacity) override { m_opacity = std::clamp(opacity, 0.0f, 1.0f); }
     void drawRoundedRect(float x,float y,float w,float h,float radius,
                          const glm::vec4& color) override {

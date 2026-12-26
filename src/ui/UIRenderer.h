@@ -27,6 +27,7 @@ public:
     void endUIFrame();
     UiFrameStats frameStats() const;
     void drawRect(float,float,float,float,const glm::vec4&);
+    void drawQuad(const std::array<glm::vec2,4>& corners, const glm::vec4& start, const glm::vec4& end);
     void drawAtlasIcon(float x,float y,float w,float h,uint16_t tile,const glm::vec4& c) { m_backend->drawAtlasIcon(x,y,w,h,tile,c); }
     void drawRoundedRect(float,float,float,float,float,const glm::vec4&);
     void setOpacity(float);

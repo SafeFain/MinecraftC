@@ -612,7 +612,6 @@ private:
                 m_flow.startGame(id, true);
                 }catch(const std::exception& error){LOG_ERROR(error.what());m_flow.showCommandMessage(error.what());}
             };
-        m_ui.menuCallbacks.onPerformance=[this]{openPerformance();};
         m_ui.performanceHud=[this](UIRenderer& ui,int w,int h){drawPerformance(ui,w,h);};
         m_ui.menuCallbacks.onResume = [this]() { m_flow.resume(); };
         m_ui.menuCallbacks.onBackToMenu = [this]() { m_flow.backToMainMenu(); };
@@ -632,14 +631,7 @@ private:
             m_session.chooseBedTravel(key,m_runtimeClock.now(),m_sessionFeedback);
         };
 
-        m_ui.menuCallbacks.onOpenSettings = [this]() {
-            const auto backdrop = m_flow.state() == GameState::Paused
-                ? MenuBackdrop::World : MenuBackdrop::Blocks;
-            m_flow.openSubmenu(std::make_unique<SettingsMenu>(m_clientSettings,
-                [this]() { applyClientSettings(); },
-                [this]() { m_flow.closeSubmenu(); }, m_ui.localization,
-                [this]() { return m_renderer->voxelGiStatus(); }, backdrop));
-        };
+        m_ui.menuCallbacks.onOpenSettings = [this] { openSettings(); };
 
         // ── Show main menu ────────────────────────────────────────────
         m_flow.showMainMenu();
@@ -751,9 +743,25 @@ private:
             perfMessage = "Report export failed";
         }
     }
+    bool performanceAvailable() const {
+        return !m_session.hostingLan() && !m_session.joiningLan() && runningScene < 0;
+    }
+
+    void openSettings(bool returningFromBenchmark = false) {
+        const auto backdrop = m_flow.state() == GameState::Paused
+            ? MenuBackdrop::World : MenuBackdrop::Blocks;
+        std::function<void()> performance;
+        if (performanceAvailable()) performance = [this] { openPerformance(); };
+        auto menu = std::make_unique<SettingsMenu>(m_clientSettings,
+            [this] { applyClientSettings(); },
+            [this] { m_flow.closeSubmenu(); }, m_ui.localization,
+            [this] { return m_renderer->voxelGiStatus(); }, backdrop, std::move(performance));
+        if (returningFromBenchmark) menu->focusPerformance();
+        m_flow.openSubmenu(std::move(menu));
+    }
+
     void openPerformance() {
-        if (m_session.hostingLan() || m_session.joiningLan() || runningScene >= 0)
-            return;
+        if (!performanceAvailable()) return;
         perfMessage.clear();
         auto menu = std::make_unique<PerformanceMenu>();
         menu->status = [this] {
@@ -864,6 +872,7 @@ private:
                 m_running = false;
             else {
                 const auto result = perfMessage;
+                openSettings(true);
                 openPerformance();
                 perfMessage = result;
             }

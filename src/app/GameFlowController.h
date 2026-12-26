@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 class AudioSystem;
 struct ClientSettings;
@@ -76,7 +77,7 @@ public:
 
 private:
     GameState m_state = GameState::MainMenu;
-    std::unique_ptr<Menu> m_parentMenu;
+    std::vector<std::unique_ptr<Menu>> m_parentMenus;
     GameSession& m_session;
     GameUiController& m_ui;
     GameScenePresenter& m_scene;

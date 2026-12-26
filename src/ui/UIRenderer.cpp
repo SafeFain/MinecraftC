@@ -19,6 +19,9 @@ void UIRenderer::setLocalization(const Localization& value) {
 void UIRenderer::beginUIFrame(int w,int h){m_uiWidth=w;m_uiHeight=h;m_backend->beginUIFrame(w,h); }
 void UIRenderer::setCanvas(float x,float y,float w,float h){m_backend->setCanvas(x,y,w,h);}
 void UIRenderer::endUIFrame(){m_backend->endUIFrame();}
+void UIRenderer::drawQuad(const std::array<glm::vec2,4>& corners, const glm::vec4& start, const glm::vec4& end) {
+    m_backend->drawQuad(corners,start,end);
+}
 void UIRenderer::drawRect(float x,float y,float w,float h,const glm::vec4& c){m_backend->drawRect(x,y,w,h,c);}
 void UIRenderer::drawBlockIcon(float x,float y,float w,float h,BlockId b){m_backend->drawBlockIcon(x,y,w,h,b);}
 void UIRenderer::drawItemIcon(float x,float y,float w,float h,const ItemStack& s){m_backend->drawItemIcon(x,y,w,h,s);}

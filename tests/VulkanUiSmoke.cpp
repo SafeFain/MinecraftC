@@ -883,7 +883,9 @@ int main(int argc,char** argv) try {
             localization.setLanguage(Language::English);
             std::cout<<"Create-world default/advanced parameter focus and preservation passed\n";
         }
-        draw("settings",[&]{options.render(ui,width,height);});
+        SettingsMenu withPerformance(settings,[]{},[]{},localization,{},MenuBackdrop::Blocks,[]{});
+        draw("settings",[&]{withPerformance.render(ui,width,height);});
+        draw("settings-restricted",[&]{options.render(ui,width,height);});
         if(width>=440 && height>=500) {
             // The first row belongs near screen center, independently of Back.
             const bool autoJump=settings.autoJump;
@@ -938,7 +940,7 @@ int main(int argc,char** argv) try {
             renderer.finishScene(post);
         };
         draw("pause",[&]{pausedScene();pause.render(ui,width,height);});
-        SettingsMenu pausedSettings(settings,[]{},[]{},localization,{},MenuBackdrop::World);
+        SettingsMenu pausedSettings(settings,[]{},[]{},localization,{},MenuBackdrop::World,[]{});
         draw("pause-settings",[&]{pausedScene();pausedSettings.render(ui,width,height);},3);
         draw("sleep",[&]{
             pausedScene();
@@ -1015,7 +1017,7 @@ int main(int argc,char** argv) try {
         touch.onTouch({{1,1},TouchPhase::End,width-20.0,height-20.0});
         for (Language language:languagesByEnglishName()) {
             localization.setLanguage(language);
-            SettingsMenu translated(settings,[]{},[]{},localization);
+            SettingsMenu translated(settings,[]{},[]{},localization,{},MenuBackdrop::Blocks,[]{});
             draw(std::string("language-")+std::string(languageCode(language)),[&]{translated.render(ui,width,height);});
             const auto measured=ui.measureText(localization.text("settings.title"),1);
             if (measured.x<=0 || measured.y!=14) throw std::runtime_error("localized font measurement failed");

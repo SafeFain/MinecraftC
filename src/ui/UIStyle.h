@@ -490,36 +490,63 @@ template <class T>
 inline void menuBackground(T& ui,float w,float h,bool glass = false) {
     if (w<=0 || h<=0) return;
     const double time=ui.animationTime();
-    constexpr int bands=48;
-    for (int i=0;i<bands;++i) {
-        const float t=static_cast<float>(i)/bands;
-        rect(ui,0,h*t,w,h/bands+1,
-             glm::mix(glm::vec4(.18f,.39f,.37f,1),glm::vec4(.16f,.32f,.46f,1),t));
-    }
-    constexpr std::array<glm::vec3,3> colors{{
-        {.28f,.64f,.76f},{.25f,.72f,.65f},{.40f,.69f,.49f}}};
+    ui.drawQuad({{{0,0},{w,0},{w,h},{0,h}}}, {.075f,.37f,.35f,1}, {.10f,.245f,.38f,1});
+
+    // Authored centers in canvas space, back to front. Scale edges by the
+    // shorter dimension so changing aspect ratio never stretches a cube.
+    struct Cube { float x, y, edge; };
+    constexpr std::array<Cube,24> cubes{{
+        {.08f,.76f,.062f}, {.22f,.47f,.042f}, {.44f,.91f,.050f}, {.37f,.17f,.070f},
+        {.51f,.53f,.045f}, {.62f,.77f,.062f}, {.77f,.38f,.075f}, {.88f,.84f,.044f},
+        {.97f,.19f,.055f}, {.68f,.09f,.042f}, {.14f,.23f,.096f}, {.32f,.70f,.082f},
+        {.43f,.34f,.108f}, {.56f,.04f,.090f}, {.94f,.60f,.106f}, {.76f,.95f,.092f},
+        {.66f,.46f,.115f}, {.27f,.02f,.126f}, {.03f,.48f,.141f}, {.21f,.93f,.168f},
+        {.53f,.74f,.195f}, {.83f,.18f,.180f}, {.035f,.05f,.221f}, {.985f,.97f,.210f}
+    }};
     const float unit=std::min(w,h);
-    constexpr double tau=6.283185307179586;
-    for (int i=0;i<28;++i) {
-        const float phase=i*2.399963f;
-        const float side=unit*(.10f+.025f*((i*7)%6));
-        const float x=w*((i%7+.5f)/7.0f)+unit*.035f*
-            static_cast<float>(std::sin(time*tau/(36+i%5*5)+phase))-side*.5f;
-        const float y=h*((i/7+.5f)/4.0f)+unit*.035f*
-            static_cast<float>(std::cos(time*tau/(40+i%4*6)+phase))-side*.5f;
-        const float light=.5f+.5f*static_cast<float>(std::sin(time*tau/(12+i%7*2)+phase));
-        const glm::vec3 color=colors[static_cast<size_t>(i)%colors.size()]*(.80f+.20f*light);
-        rect(ui,x,y,side,side,glm::vec4(color,glass ? .23f+.17f*light : .22f+.14f*light));
-        const float edge=side*.10f;
-        rect(ui,x,y+side-edge,side,edge,glm::vec4(.68f,.91f,.87f,glass ? .12f : .10f));
-        rect(ui,x+side-edge,y,edge,side-edge,glm::vec4(.06f,.19f,.26f,glass ? .21f : .13f));
+    for (size_t i=0;i<cubes.size();++i) {
+        const auto& cube=cubes[i];
+        const float depth=static_cast<float>(i)/static_cast<float>(cubes.size()-1);
+        const double phase=static_cast<double>(i)*2.399963;
+        const double t=time*(.115+.075*depth)+phase;
+        const float sway=static_cast<float>(std::sin(t));
+        const float lift=static_cast<float>(std::cos(.81*t+phase));
+        const float light=.5f+.5f*static_cast<float>(std::sin(1.34*t));
+        const glm::vec2 center=glm::vec2(w*cube.x,h*cube.y)
+            + glm::vec2(sway,lift)*unit*(.018f+.041f*depth);
+
+        // Orthographic basis. Limit the yaw and pitch to keep the same three
+        // faces visible throughout the turn, including at direction changes.
+        const float yaw=.7854f+.32f*static_cast<float>(std::sin(.73*t+phase));
+        const float pitch=.48f+.105f*lift;
+        const float edge=unit*cube.edge;
+        const glm::vec2 right=edge*glm::vec2(std::cos(yaw),std::sin(yaw)*std::sin(pitch));
+        const glm::vec2 left=edge*glm::vec2(-std::sin(yaw),std::cos(yaw)*std::sin(pitch));
+        const glm::vec2 down(0,-edge*std::cos(pitch));
+        const glm::vec2 front=center-(left+right+down)*.5f;
+        const glm::vec2 l=front+left, r=front+right;
+        const float alpha=(.085f+.40f*depth*depth)*(.86f+.14f*light)*(glass?1.f:.86f);
+        const float mint=.5f+.5f*sway;
+        ui.drawQuad({l+down,front+down,front,l},
+                    {.09f,.54f,.59f,alpha*.64f},{.29f,.83f,.83f-.12f*mint,alpha});
+        ui.drawQuad({front+down,r+down,r,front},
+                    {.045f,.23f,.36f,alpha},{.12f,.59f,.69f-.15f*mint,alpha});
+        ui.drawQuad({front,r,r+left,l},
+                    {.57f,.97f,.94f,alpha},{.30f,.77f,.91f-.18f*mint,alpha});
+
+        // Fade the three highlights inward, within the same white UI batch.
+        const float inset=std::min(.06f,1.6f/std::max(edge,1.f));
+        const auto glint=[&](glm::vec2 a,glm::vec2 b,glm::vec2 offset) {
+            ui.drawQuad({a,b,b+offset*inset,a+offset*inset},
+                        {.82f,1,.98f,alpha*.68f},{.82f,1,.98f,0});
+        };
+        glint(front,l,down);
+        glint(r,front,down);
+        glint(front,front+down,right);
     }
-    // Exposed titles sit on the left on wide screens; footers sit at the bottom.
-    // Quiet these regions without dimming the entire geometric background.
-    for (int i=0;i<16;++i) {
-        const float t=static_cast<float>(i)/16;
-        rect(ui,w*t*.5f,0,w/32,h,glm::vec4(.07f,.16f,.21f,.22f*(1-t)));
-    }
+    // Keep the exposed title and footer legible over passing highlights.
+    ui.drawQuad({{{0,h},{0,0},{w*.52f,0},{w*.52f,h}}},
+                {.035f,.12f,.18f,.35f},{.035f,.12f,.18f,0});
     rect(ui,0,0,w,std::min(32.0f,h),glm::vec4(.07f,.16f,.21f,.30f));
 }
 

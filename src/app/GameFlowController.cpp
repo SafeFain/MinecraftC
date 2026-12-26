@@ -47,6 +47,7 @@ void GameFlowController::startGame(const std::string& worldId, bool newWorld) {
     m_scene.resetForWorld(m_session.playerState().getPosition());
     m_session.setLocalControl(false);
     m_window.setCursorLocked(false);
+    m_parentMenus.clear();
     m_ui.activeMenu.reset();
     m_ui.commandOpen = false;
     m_ui.commandInput.setText({});
@@ -79,6 +80,7 @@ void GameFlowController::beginDimensionLoading() {
     m_state = GameState::LoadingWorld;
     m_session.setLocalControl(false);
     m_window.setCursorLocked(false);
+    m_parentMenus.clear();
     m_ui.activeMenu.reset();
     m_ui.commandOpen = false;
     m_ui.commandInput.setText({});
@@ -100,6 +102,7 @@ void GameFlowController::resume() {
     m_state = GameState::Playing;
     m_session.setLocalControl(true);
     m_window.setCursorLocked(true);
+    m_parentMenus.clear();
     m_ui.activeMenu.reset();
 }
 
@@ -281,18 +284,19 @@ void GameFlowController::saveCurrentWorld() {
 void GameFlowController::openSubmenu(std::unique_ptr<Menu> submenu) {
     // Keep the parent and its inspected world list alive across menu-only trips.
     m_ui.activeMenu->onPointerCancel();
-    m_parentMenu = std::move(m_ui.activeMenu);
+    m_parentMenus.push_back(std::move(m_ui.activeMenu));
     m_ui.activeMenu = std::move(submenu);
 }
 
 void GameFlowController::closeSubmenu() {
-    if (!m_parentMenu) return;
-    m_ui.activeMenu = std::move(m_parentMenu);
+    if (m_parentMenus.empty()) return;
+    m_ui.activeMenu = std::move(m_parentMenus.back());
+    m_parentMenus.pop_back();
     m_ui.activeMenu->resumeFromSubmenu(m_ui.mouseScreenX, m_ui.mouseScreenY);
 }
 
 void GameFlowController::showMainMenu() {
-    m_parentMenu.reset();
+    m_parentMenus.clear();
     m_audio.setMusicDimension(std::nullopt);
     m_ui.activeMenu = std::make_unique<MainMenu>(
         m_ui.menuCallbacks, m_session.listWorlds(), m_settings,
@@ -301,7 +305,7 @@ void GameFlowController::showMainMenu() {
 
 bool GameFlowController::joinLanGame(const std::string& address, uint16_t port) {
     if (!m_session.joinLanRoom(address, port, RuntimeClock::seconds(m_clock.now()))) return false;
-    m_parentMenu.reset();
+    m_parentMenus.clear();
     m_state = GameState::LoadingWorld; m_ui.activeMenu.reset();
     m_ui.inventoryOpen = m_ui.tradeOpen = m_ui.containerOpen = false;
     m_ui.commandOpen = false; m_ui.hotbar.setInventory(&m_session.inventory());

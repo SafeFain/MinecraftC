@@ -83,6 +83,7 @@ void UIRenderer::renderTextAlpha(const std::string& label,float x,float y,float,
     if (recordUi) drawnLabels[label]={x,y};
 }
 void UIRenderer::setOpacity(float) {}
+void UIRenderer::drawQuad(const std::array<glm::vec2,4>&,const glm::vec4&,const glm::vec4&) { ++backdropRects; }
 void UIRenderer::drawRect(float, float, float, float, const glm::vec4&) { ++backdropRects; }
 void UIRenderer::drawBlockIcon(float, float, float, float, BlockId) {}
 void UIRenderer::drawItemIcon(float x,float y,float w,float h,const ItemStack& stack) {
@@ -513,6 +514,34 @@ struct Harness {
         bind(InputAction::Hotbar1, Key::Num1);
     }
 
+    void verifyPerformanceRoute(MenuBackdrop backdrop) {
+        const auto state = flow.state();
+        Menu* rootMenu = ui.activeMenu.get();
+        const auto back = [&] { flow.closeSubmenu(); };
+        int opened = 0;
+        const auto performance = [&] {
+            ++opened;
+            // Stand in for Application's private performance page, with its Back action.
+            flow.openSubmenu(std::make_unique<SettingsMenu>(settings, [] {}, back, ui.localization));
+        };
+        flow.openSubmenu(std::make_unique<SettingsMenu>(settings, [] {}, back, ui.localization,
+            std::function<VoxelGiStatus()>{}, backdrop, performance));
+        Menu* options = ui.activeMenu.get();
+        const auto press = [&](int key) { ui.activeMenu->onKeyPress(key); };
+        press(Key::Right);
+        press(Key::Down);
+        press(Key::Down);
+        press(Key::Enter);
+        require(opened==1 && ui.activeMenu.get()!=options,"right column leads to performance");
+        press(Key::Escape);
+        require(ui.activeMenu.get()==options && flow.state()==state,"performance restores the existing settings menu");
+        press(Key::Enter);
+        require(opened==2,"performance retains keyboard focus on return");
+        press(Key::Escape);
+        press(Key::Escape);
+        require(ui.activeMenu.get()==rootMenu && flow.state()==state,"settings restores the original menu and game state");
+    }
+
     // Loads a fresh world and reaches the Playing state.
     void play(const std::string& worldId) {
         const int oldRenderDistance = Config::RENDER_DISTANCE;
@@ -579,6 +608,7 @@ int main(int argc,char** argv) try {
                     ui.activeMenu->opacity() == 0 && refreshes == 0,
                     "submenu back restores the existing home without refreshing saves");
         };
+        harness.verifyPerformanceRoute(MenuBackdrop::Blocks);
         roundTrip(std::make_unique<SettingsMenu>(harness.settings, [] {}, back, ui.localization));
         roundTrip(std::make_unique<PluginMenu>(plugins, ui.localization, back));
         LanMenuActions actions;
@@ -856,6 +886,20 @@ int main(int argc,char** argv) try {
         SDL_Event lost{};lost.type=SDL_EVENT_WINDOW_FOCUS_LOST;window->handleEvent(&lost);
         harness.ui.activeMenu->onMouseButton(MouseButton::Left,ButtonAction::Release,center.x,center.y);
         require(confirmed==1,"focus loss cancels captured mouse presses");
+        int profiles=0;
+        harness.ui.activeMenu=std::make_unique<SettingsMenu>(harness.settings,[]{},[]{},
+            harness.ui.localization,std::function<VoxelGiStatus()>{},MenuBackdrop::Blocks,[&]{++profiles;});
+        auto& options=*harness.ui.activeMenu;
+        drawnLabels.clear();
+        options.render(harness.ui.renderer,safe.width,safe.height);
+        const auto target=drawnLabels.at("perf.title");
+        require(std::abs(target.x-safe.width*.5f)<2.f,"performance is centered above the settings footer");
+        event(TouchPhase::Begin,target);
+        event(TouchPhase::End,target);
+        require(profiles==1,"touch activates the performance action once");
+        options.onMouseButton(MouseButton::Left,ButtonAction::Press,target.x,target.y);
+        options.onMouseButton(MouseButton::Left,ButtonAction::Release,target.x,target.y);
+        require(profiles==2,"mouse activates the performance action once");
         window->setKeyCallback({});window->setCharCallback({});
         window->setMouseButtonCallback({});window->setScrollCallback({});
         window->setTouchCallback({});window->setFocusCallback({});
@@ -903,6 +947,16 @@ int main(int argc,char** argv) try {
         require(SDL_SetJoystickVirtualButton(joystick,SDL_GAMEPAD_BUTTON_SOUTH,true),"UI mixed-input confirms");
         update();harness.inputs.uiTouch.active=false;update();
         require(confirmed==1,"a held controller button cannot steal an active touch or activate after lift");
+        SDL_SetJoystickVirtualButton(joystick,SDL_GAMEPAD_BUTTON_SOUTH,false);
+        update();
+        int profiles=0;
+        auto options=std::make_unique<SettingsMenu>(harness.settings,[]{},[]{},harness.ui.localization,
+            std::function<VoxelGiStatus()>{},MenuBackdrop::Blocks,[&]{++profiles;});
+        options->focusPerformance();
+        harness.ui.activeMenu=std::move(options);
+        SDL_SetJoystickVirtualButton(joystick,SDL_GAMEPAD_BUTTON_SOUTH,true);
+        update();update();
+        require(profiles==1,"gamepad confirms restored performance focus exactly once");
         SDL_CloseJoystick(joystick);require(SDL_DetachVirtualJoystick(id),"UI controller detaches");
         SDL_Event removed{};removed.type=SDL_EVENT_GAMEPAD_REMOVED;removed.gdevice.which=id;window->handleEvent(&removed);
         require(hadPreviousHint
@@ -1212,6 +1266,7 @@ int main(int argc,char** argv) try {
         require(harness.ui.activeMenu != nullptr,
                 "pause opens the pause menu");
         Menu* paused = harness.ui.activeMenu.get();
+        harness.verifyPerformanceRoute(MenuBackdrop::World);
         harness.flow.openSubmenu(std::make_unique<SettingsMenu>(
             harness.settings, [] {}, [&] { harness.flow.closeSubmenu(); }, harness.ui.localization));
         harness.ui.activeMenu->onKeyPress(Key::Escape);

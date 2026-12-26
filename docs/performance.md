@@ -1,6 +1,6 @@
 # Performance profiling
 
-Use **Performance** on the main menu to choose a capture mode, toggle the live chart, export recent samples or run a benchmark. The pause menu offers capture controls during single-player play. The original F3 simulation panel and F9 exports remain available. The chart respects reduced debug information.
+Use **Settings → Performance** from the main menu to choose a capture mode, toggle the live chart, export recent samples or run a benchmark. During single-player play, use **Pause → Settings → Performance** for capture controls. Back returns to Settings, including after a manual benchmark. The entry is unavailable during LAN play and while a benchmark is running. The original F3 simulation panel and F9 exports remain available. The chart respects reduced debug information.
 
 ## Choosing a measurement
 
@@ -54,7 +54,7 @@ minecraftc --perf=Edits --perf-stress --perf-detailed
 minecraftc --perf=Still --perf-off
 ~~~
 
-Desktop runs export and exit. On a touchscreen choose the scenario and workload in the main menu, then start the run. Escape or a tap stops a run early. Interrupted runs are labeled. Keep the app foregrounded. Each run uses seed 4271 in a separate benchmark catalog. New benchmark worlds are removed after normal completion. A forced exit may leave a temporary world under the private performance/worlds directory.
+Command-line runs export and exit. For a manual run, open **Settings → Performance** from the main menu, choose a scenario and workload, then start the benchmark. Escape or a tap stops a run early. Interrupted runs are labeled. Keep the app foregrounded. Each run uses seed 4271 in a separate benchmark catalog. New benchmark worlds are removed after normal completion. A forced exit may leave a temporary world under the private performance/worlds directory.
 
 | Scenario | Workload |
 | --- | --- |

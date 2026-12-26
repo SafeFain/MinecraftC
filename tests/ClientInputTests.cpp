@@ -38,6 +38,7 @@ void UIRenderer::drawGlass(UiGlassStyle) {}
 void UIRenderer::drawRoundedRect(float,float,float,float,float,const glm::vec4&) {}
 void UIRenderer::renderTextAlpha(const std::string&,float,float,float,const glm::vec3&,float) {}
 void UIRenderer::setOpacity(float) {}
+void UIRenderer::drawQuad(const std::array<glm::vec2,4>&,const glm::vec4&,const glm::vec4&) {}
 void UIRenderer::drawRect(float,float,float,float,const glm::vec4&) {}
 void UIRenderer::renderText(const std::string&,float,float,float,const glm::vec3&) {}
 glm::vec2 UIRenderer::measureText(const std::string&,float) { return {0,0}; }

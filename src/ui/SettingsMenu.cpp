@@ -13,9 +13,10 @@ SettingsMenu::SettingsMenu(ClientSettings& settings,
                            std::function<void()> onChanged,
                            std::function<void()> onBack,
                            const Localization& localization,
-                           std::function<VoxelGiStatus()> giStatus, MenuBackdrop backdrop)
+                           std::function<VoxelGiStatus()> giStatus, MenuBackdrop backdrop,
+                           std::function<void()> onPerformance)
     : m_backdrop(backdrop), m_onBack(std::move(onBack)), m_onChanged(std::move(onChanged)),
-      m_settings(settings), m_localization(localization),
+      m_onPerformance(std::move(onPerformance)), m_settings(settings), m_localization(localization),
       m_giStatus(std::move(giStatus)) {
     for (int i=0;i<int(settings.groups.size());++i)
         if(settings.active==settings.groups[i].slots) {m_group=i;break;}
@@ -80,7 +81,15 @@ void SettingsMenu::showPage(SettingsPage page) {
     refreshButtons();
 }
 
+void SettingsMenu::focusPerformance() {
+    if (m_performanceButton < 0) return;
+    m_buttons[m_selectedIdx].setSelected(false);
+    m_selectedIdx = m_performanceButton;
+    m_buttons[m_selectedIdx].setSelected(true);
+}
+
 void SettingsMenu::refreshButtons() {
+    m_performanceButton = -1;
     const bool preserve = m_page==m_buttonPage && m_controlOffset==m_buttonControlOffset;
     m_buttonPage=m_page;m_buttonControlOffset=m_controlOffset;
     auto previous=std::move(m_buttons);
@@ -104,6 +113,13 @@ void SettingsMenu::refreshButtons() {
         m_buttons.emplace_back(m_localization.text("settings.key_bindings"), [this]{
             showPage(SettingsPage::KeyBindings);
         });
+        if (m_onPerformance) {
+            m_performanceButton = static_cast<int>(m_buttons.size());
+            m_buttons.emplace_back(m_localization.text("perf.title"), [this] {
+                focusPerformance();
+                m_onPerformance();
+            });
+        }
         m_backButton = static_cast<int>(m_buttons.size());
         m_buttons.emplace_back(m_localization.text("common.back"), m_onBack);
     } else if (m_page == SettingsPage::Audio) {
@@ -581,8 +597,9 @@ void SettingsMenu::render(UIRenderer& ui, int width, int height) {
             renderFooter(ui, m_buttons[i], width, height);
             continue;
         }
-        const glm::vec2 position=settingsButtonPosition(layout,i,m_buttons.size(),
-                                                        standaloneBack,m_rowOffset);
+        // The general page centers its last action independently of the footer.
+        const auto position=settingsButtonPosition(layout,i,
+            m_page==SettingsPage::General ? contentCount : m_buttons.size(),false,m_rowOffset);
         const bool visible=position.y>=footer.contentBottom &&
             position.y+layout.buttonHeight<=layout.firstButtonY+layout.buttonHeight+.1f;
         m_buttons[i].setPosition(visible?position.x:-10000,visible?position.y:-10000);
@@ -830,10 +847,16 @@ void SettingsMenu::onKeyPress(int key, int mods) {
     const auto selectNeighbor = [this](int columnDelta, int rowDelta) {
         if (m_buttons.empty()) return;
         m_buttons[static_cast<size_t>(m_selectedIdx)].setSelected(false);
-        m_selectedIdx = settingsGridNeighbor(
-            m_selectedIdx, m_buttons.size(), columnDelta, rowDelta,
-            m_backButton >= 0 &&
-                m_backButton + 1 == static_cast<int>(m_buttons.size()),m_layoutColumns);
+        // Both columns lead down to the centered performance action.
+        if (m_performanceButton>=0 && m_layoutColumns==2 && rowDelta>0 &&
+            m_selectedIdx==m_performanceButton-1) {
+            m_selectedIdx=m_performanceButton;
+        } else {
+            m_selectedIdx = settingsGridNeighbor(
+                m_selectedIdx, m_buttons.size(), columnDelta, rowDelta,
+                m_backButton >= 0 &&
+                    m_backButton + 1 == static_cast<int>(m_buttons.size()),m_layoutColumns);
+        }
         m_buttons[static_cast<size_t>(m_selectedIdx)].setSelected(true);
     };
     switch (key) {

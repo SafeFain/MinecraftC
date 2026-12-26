@@ -279,7 +279,6 @@ void MainMenu::rebuildButtons() {
                                {std::string(languageNativeName(m_settings.language))}),
                                [this]() { showLanguage(); });
         if(m_callbacks.onOpenPlugins) m_buttons.emplace_back(m_localization.text("plugins.title"),m_callbacks.onOpenPlugins);
-        if(m_callbacks.onPerformance) m_buttons.emplace_back(m_localization.text("perf.title"),m_callbacks.onPerformance);
         m_buttons.emplace_back(m_localization.text("menu.home.quit"), m_callbacks.onQuit);
         m_buttons.emplace_back(m_localization.text("menu.home.about"),
                                [this]() { showAbout(); });
@@ -985,7 +984,6 @@ PauseMenu::PauseMenu(
     m_buttons.emplace_back(localization.text("menu.home.settings"), callbacks.onOpenSettings);
     if (callbacks.onOpenLanHost && (!callbacks.canHostLan || callbacks.canHostLan()))
         m_buttons.emplace_back(localization.text("lan.host_title"), callbacks.onOpenLanHost);
-    if(callbacks.onPerformance) m_buttons.emplace_back(localization.text("perf.title"),callbacks.onPerformance);
     m_buttons.emplace_back(localization.text("menu.pause.back"), callbacks.onBackToMenu);
     m_buttons.emplace_back(localization.text("menu.home.quit"), callbacks.onQuit);
 

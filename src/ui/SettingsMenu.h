@@ -176,7 +176,10 @@ public:
     SettingsMenu(ClientSettings& settings, std::function<void()> onChanged,
                  std::function<void()> onBack, const Localization& localization,
                  std::function<VoxelGiStatus()> giStatus = {},
-                 MenuBackdrop backdrop = MenuBackdrop::Blocks);
+                 MenuBackdrop backdrop = MenuBackdrop::Blocks,
+                 std::function<void()> onPerformance = {});
+
+    void focusPerformance();
 
     void render(UIRenderer& ui, int screenWidth, int screenHeight) override;
     void onKeyPress(int key, int mods = 0) override;
@@ -206,6 +209,8 @@ private:
     int m_visibleRows = 0;
     std::function<void()> m_onBack;
     std::function<void()> m_onChanged;
+    std::function<void()> m_onPerformance;
+    int m_performanceButton = -1;
     ClientSettings& m_settings;
     const Localization& m_localization;
     std::function<VoxelGiStatus()> m_giStatus;
