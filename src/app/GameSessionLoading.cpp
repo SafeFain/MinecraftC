@@ -230,8 +230,13 @@ bool GameSession::advanceLoading(
         for (const auto* chunk : world().getActiveChunks())
             if (!replicaRevisions.count({dimension, chunk->cx, chunk->cz})) return false;
     }
+    // Overlap the first simulation ring with visible mesh preparation.
+    // A zero-radius request explicitly prepares only the spawn column.
+    const bool prepareSimulation = loadingGenerationComplete && Config::RENDER_DISTANCE > 0 &&
+        !lanJoining && !hostingLan() && !player.isSpectator() && world().hasGenerationWorkers() &&
+        services.simulationDistance > Config::RENDER_DISTANCE;
     world().update(player.getPosition(), Config::LOADING_CHUNK_LOADS_PER_FRAME,
-                 glm::dvec3(player.velocity()));
+                   glm::dvec3(player.velocity()), prepareSimulation ? services.simulationDistance : -1);
     // A validated spawn/safe-position correction can move the streaming
     // center after generation first reaches 100%. Keep feeding cache reads
     // and generation during the preparation phase so the newly exposed edge

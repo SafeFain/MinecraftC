@@ -154,11 +154,14 @@ struct SessionScenario {
         // additional terrain. Retain the original 400 ms of input time.
         s.updatePlaying(.4f,nullptr,{},false);
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(30);
-        while(s.isSleeping() && std::chrono::steady_clock::now()<deadline) {
+        // Sleep state changes at tick start. Daylight and weather still
+        // expose the previous snapshot until any suspended tick commits.
+        while((s.isSleeping() || s.tickInProgress()) && std::chrono::steady_clock::now()<deadline) {
             s.updatePlaying(0,nullptr,{},false);
             std::this_thread::yield();
         }
-        if(s.isSleeping())throw std::runtime_error("leaving bed did not complete in eight ticks");
+        if(s.isSleeping() || s.tickInProgress())
+            throw std::runtime_error("leaving bed did not commit in eight ticks");
     }
     static void dimensionBed(GameSession& s,uint32_t id,std::optional<glm::ivec3> bed) {
         if(uint32_t(s.activeDimension())!=id)throw std::runtime_error("bed fixture needs its active dimension");

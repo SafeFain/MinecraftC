@@ -7,6 +7,12 @@
 #include "world/TerrainArchetype.h"
 #include <vector>
 #include <cstdint>
+#include <glm/vec3.hpp>
+
+struct VillageSpawnRequest {
+    glm::dvec3 position{0.0};
+    uint32_t seed = 0;
+};
 
 // ── Region Generation Data ────────────────────────────────────────────────
 // Shared pre-computed column data for a generation region (N×N chunks).

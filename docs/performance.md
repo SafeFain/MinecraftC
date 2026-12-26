@@ -26,6 +26,23 @@ Use the focused tools when you need a narrower experiment. They exercise workloa
 
 Basic keeps up to 3,600 recent frames. Benchmark runs retain up to 120,000 recent frames plus a separate series sampled about once a second for up to 14,400 samples. Inspect the whole-run view for endurance trends. Trace accepts up to 262,144 events per capture. Contention or a full buffer can drop events. Check the counters before interpreting a missing interval. Switch modes to reset a full trace. Tracing and the live chart add work, so match these settings across runs.
 
+### Investigate terrain and rendering delays
+
+- In **Flight**, separate waits at tick zero from those after movement starts.
+  Compare the load interval as well. When the simulation radius exceeds the
+  view radius, single-player loading can overlap visible mesh preparation
+  with work on the initial simulation area. Movement can request the leading
+  edge of the next simulation area before crossing a chunk boundary.
+  A terrain-wait frame includes rendering and any limiter time.
+- Check `population.prepare` under `cache.read` for background village
+  placement queries. `population.initial` measures the main-thread merge,
+  including synchronous queries when the chunk has no prepared result.
+  Work completed during loading is outside the measured Flight trace.
+- In **Vista**, match render distance, LOD, quality, MSAA and GI. Compare GPU
+  frame and GI screen time separately. The Vulkan draw count excludes tiles
+  that fall entirely outside a grid-aligned LOD band. The selected tile count
+  also includes tiles kept ready for movement.
+
 ## Repeat a single-player workload
 
 Desktop examples use an installed executable or the repository root with its assets.

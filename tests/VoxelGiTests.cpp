@@ -169,6 +169,8 @@ void checkDirectionalAttributes() {
         cache.beginFrame({8,68,8},1); cache.submit(source); cache.endFrame();
         const auto value = drainVoxel(cache,3,{4,68,4});
         require(value.valid == 255 && value.opacity == 255,"coarse thin wall lost conservative opacity");
+        require((value.aux.occupiedLo | value.aux.occupiedHi) != 0,
+                "coarse maximum opacity must imply a nonempty traversal mask");
         for (int z = 0; z < 4; ++z) for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x) {
             bool expected = false;
             for (int dz = 0; dz < 2; ++dz) for (int dy = 0; dy < 2; ++dy) for (int dx = 0; dx < 2; ++dx)
@@ -257,6 +259,12 @@ int main() {
     const VoxelGiPacked leaves = packVoxelGi(BlockId::LEAVES, 0x00);
     const VoxelGiPacked water = packVoxelGi(BlockId::WATER, 0x00);
     const VoxelGiPacked flower = packVoxelGi(BlockId::FLOWER, 0x00);
+    // The shader tests irradiance alpha before reading subcell masks.
+    for (unsigned id = 0; id < static_cast<unsigned>(BlockId::COUNT); ++id) {
+        const auto packed = packVoxelGi(static_cast<BlockId>(id), 0);
+        require((packed.opacity != 0) == voxelGiOccupied(packed.aux, 0),
+                "unit voxel opacity and traversal mask disagree");
+    }
     const VoxelGiPacked slab = packVoxelGi(BlockId::PLANKS_SLAB_BOTTOM, 0x00);
     const VoxelGiPacked torch = packVoxelGi(BlockId::TORCH, 0x0f);
     const VoxelGiPacked vine = packVoxelGi(BlockId::HANGING_CLOUD_VINE, 0x0c);
@@ -351,8 +359,9 @@ int main() {
         require(update.axis == 1 && update.voxels.size() == size_t(config.clipmapResolution)*config.clipmapResolution,
                 "vertical movement did not return its exposed XY plane");
         for (const auto& voxel : update.voxels)
-            require(voxel.valid == 255 && voxel.opacity == 0,
-                    "complete loaded XY plane left invalid voxels");
+            require(voxel.valid == 255 && voxel.opacity == 0 &&
+                    (voxel.aux.occupiedLo | voxel.aux.occupiedHi) == 0,
+                    "empty loaded plane left invalid voxels or occupied subcells");
     }
     require(cache.levelMapping(0).minimumCell.y == mappingBefore.minimumCell.y + 1,
             "camera Y movement did not advance the three-dimensional origin");

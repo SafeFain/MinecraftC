@@ -292,6 +292,11 @@ void testAsyncGeneratedCacheRoundTrip() {
         const Chunk* chunk = world.getChunk(0, 0);
         require(chunk != nullptr && chunk->generated.load(),
                 "generated chunk is available for cache snapshot");
+        const auto prepared = world.takePrefetchedChunkEntities(0, 0);
+        require(prepared && prepared->villageSpawns &&
+                prepared->villageSpawns->size() == world.villageSpawnsForChunk(0, 0).size(),
+                "generation miss carries a prepared village query");
+        require(!world.takePrefetchedChunkEntities(0, 0), "consume population only once");
         original.assign(chunk->rawBlocks(),
                         chunk->rawBlocks() + Config::CHUNK_VOLUME);
         world.persistGeneratedChunks();
@@ -321,6 +326,10 @@ void testAsyncGeneratedCacheRoundTrip() {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         require(reopened.generationProgress().total==1&&reopened.generationProgress().completed==1&&reopened.generationProgress().cacheHits==1, "cached chunk is published without regeneration");
+        const auto prepared = reopened.takePrefetchedChunkEntities(0, 0);
+        require(prepared && prepared->villageSpawns &&
+                prepared->villageSpawns->size() == reopened.villageSpawnsForChunk(0, 0).size(),
+                "base cache hit also carries a prepared village query");
         const Chunk* cached = reopened.getChunk(0, 0);
         require(cached != nullptr && cached->generated.load(),
                 "cached chunk remains generated after publication");
@@ -1382,6 +1391,39 @@ void testHeavenStarstepResolution() {
 #include "WorldDoorScenarios.h"
 #include "RedstoneTickScenarios.h"
 
+void testSimulationFrontier() {
+    const int previousDistance = Config::RENDER_DISTANCE;
+    Config::RENDER_DISTANCE = 1;
+    World world;
+    const glm::dvec3 still(0);
+    world.update({-8, 64, -8}, 32, still, 2);
+    require(world.chunkState(2, -1) == World::QueryState::Unloaded,
+            "initial spawn does not infer a movement direction");
+    world.update({-7, 64, -8}, 1, still, 2);
+    int allocated = 0;
+    for (int z = -2; z <= 2; ++z)
+        for (int x = -2; x <= 2; ++x)
+            if (x*x + z*z <= 4 && (x+1)*(x+1) + z*z > 4 &&
+                world.chunkState(x, z-1) != World::QueryState::Unloaded) ++allocated;
+    require(allocated == 1, "predicted frontier respects the shared allocation budget");
+    world.update({-7, 64, -8}, 32, still, 2);
+    for (int z = -2; z <= 2; ++z)
+        for (int x = -2; x <= 2; ++x)
+            if (x*x + z*z <= 4)
+                require(world.chunkState(x, z-1) == World::QueryState::Loading,
+                        "movement without velocity prepares the complete next simulation ring");
+    require(world.getSimulationChunks().size() == 13 && world.getActiveChunks().size() == 5 &&
+            world.generationProgress().total == 5, "prediction cannot enlarge active circles");
+    world.update({0, 64, -8}, 1, still, 2);
+    require(world.getSimulationChunks().size() == 13 && world.getActiveChunks().size() == 5,
+            "crossing promotes the ring without rendering simulation-only chunks");
+    world.update({0, 64, -8}, 32, {-1, 0, -1}, 2);
+    require(world.chunkState(-3,-2) == World::QueryState::Loading &&
+            world.chunkState(0,-4) == World::QueryState::Loading,
+            "turning in place prepares diagonal and intermediate axis crossings");
+    Config::RENDER_DISTANCE = previousDistance;
+}
+
 void testGuestStreamingInterests() {
     const int previousDistance = Config::RENDER_DISTANCE;
     Config::RENDER_DISTANCE = 2;
@@ -1429,6 +1471,7 @@ int main(int argc,char** argv) try {
         catch(const std::exception& error){std::cerr<<"Redstone world circuits failed: "<<error.what()<<'\n';return 1;}
     }
     testAdaptiveGenerationBudget();
+    testSimulationFrontier();
     testGuestStreamingInterests();
     testDoorsAndButtons();
     testRedstoneCircuits();

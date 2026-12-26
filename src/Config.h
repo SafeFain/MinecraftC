@@ -87,7 +87,7 @@ constexpr int chunkGenerationTasksInFlight(size_t workerCount, bool loading = fa
     return tasks < static_cast<size_t>(cap) ? static_cast<int>(tasks) : cap;
 }
 constexpr int   CHUNK_MESH_TASKS_IN_FLIGHT = 2; // prevents mesh queue buildup
-constexpr int   CHUNK_CACHE_READ_TASKS_IN_FLIGHT = 2;
+constexpr int   CHUNK_CACHE_READ_TASKS_IN_FLIGHT = CHUNK_LOADS_PER_FRAME;
 constexpr int   CHUNK_CACHE_WRITE_TASKS_IN_FLIGHT = 1;
 constexpr int   CHUNK_CACHE_IO_QUEUE_LIMIT = 64;
 constexpr int   CHUNK_PREFETCH_AHEAD = 1;

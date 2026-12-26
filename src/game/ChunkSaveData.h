@@ -14,11 +14,6 @@ struct BlockOverride {
     bool persistentLeaf = false;
 };
 
-struct ChunkEntityLoadData {
-    std::vector<EntityRecord> entities;
-    uint32_t populationVersion = 0;
-};
-
 struct SavedBlockTick {
     uint32_t index=0, remaining=0;
     BlockId block=BlockId::AIR;

@@ -42,7 +42,11 @@ GiAux fetchAux(int level,ivec3 cell){
 }
 
 float microSize(int level){return max(gi.minimumCellAndSize[level].w/4.0,1.0);}
-vec4 sampleClipmap(vec3 world,out int selectedLevel){
+// Injection stores maximum opacity in alpha. Its zero set matches the
+// empty occupancy masks at every mip, including buried voxels. Only
+// partially covered coarse cells need an auxiliary lookup for traversal.
+vec4 sampleClipmap(vec3 world,out int selectedLevel,out bool emptyCell){
+    emptyCell=false;
     int count=int(gi.config.y+0.5);
     selectedLevel=-1;
     for(int level=0;level<4;++level){
@@ -52,9 +56,11 @@ vec4 sampleClipmap(vec3 world,out int selectedLevel){
         vec4 value=fetchCell(level,cell);
         if(value.a>=0.0){
             selectedLevel=level;
+            emptyCell=value.a==0.0;
+            if(emptyCell||size==1.0)return value;
+            GiAux a=fetchAux(level,cell);
             int n=int(min(size,4.0));
             ivec3 sub=clamp(ivec3(floor((world-vec3(cell)*size)/microSize(level))),ivec3(0),ivec3(n-1));
-            GiAux a=fetchAux(level,cell);
             if(!giOccupied(a,sub.x+n*(sub.y+n*sub.z)))value.a=0.0;
             return value;
         }
@@ -65,9 +71,8 @@ vec4 sampleClipmap(vec3 world,out int selectedLevel){
 float cellCrossing(vec3 position,vec3 direction,float size){
     vec3 cell=floor(position/size);
     vec3 boundary=(cell+step(vec3(0),direction))*size;
-    vec3 crossing=vec3(1e20);
-    for(int axis=0;axis<3;++axis)
-        if(abs(direction[axis])>0.00001)crossing[axis]=(boundary[axis]-position[axis])/direction[axis];
+    bvec3 moving=greaterThan(abs(direction),vec3(0.00001));
+    vec3 crossing=mix(vec3(1e20),(boundary-position)/mix(vec3(1),direction,moving),moving);
     return max(min(crossing.x,min(crossing.y,crossing.z)),0.0)+0.001;
 }
 
@@ -81,15 +86,14 @@ bool visibleFilterTap(vec3 origin,vec3 target,int targetLevel){
     for(int stepIndex=0;stepIndex<8;++stepIndex){
         vec3 p=origin+direction*travel;
         int level;
-        vec4 value=sampleClipmap(p,level);
+        bool emptyCell;
+        vec4 value=sampleClipmap(p,level,emptyCell);
         if(level<0)return false;
         if(value.a>0.0){
             // Only the destination surface may end a filter segment.
             return all(equal(ivec3(floor(p/gi.minimumCellAndSize[targetLevel].w)),destination));
         }
-        float size=microSize(level);
-        GiAux a=fetchAux(level,ivec3(floor(p/gi.minimumCellAndSize[level].w)));
-        if((a.occupiedLo|a.occupiedHi)==0u)size=gi.minimumCellAndSize[level].w;
+        float size=emptyCell?gi.minimumCellAndSize[level].w:microSize(level);
         travel+=cellCrossing(p,direction,size);
         if(travel>=distance)return true;
     }
@@ -101,27 +105,17 @@ vec3 radianceFootprint(int level,vec3 world,float diameter,vec3 direction){
     vec3 tangent=normalize(abs(direction.y)<0.9?cross(direction,vec3(0,1,0)):cross(direction,vec3(1,0,0)));
     vec3 bitangent=cross(direction,tangent);
     vec3 sum=vec3(0); float weight=0.0;
-    ivec3 visited[4]; vec4 cachedValues[4]; vec3 cachedRadiance[4]; int visitedCount=0;
+    // Direct taps avoid dynamically indexed per-fragment arrays. Validate
+    // each segment separately even when two taps lie in the same cell.
     for(int tap=0;tap<4;++tap){
         vec3 point=world+(tangent*(tap%2==0?-1.0:1.0)+bitangent*(tap<2?-1.0:1.0))*diameter*0.25;
         ivec3 cell=ivec3(floor(point/size));
-        int index=-1;
-        for(int i=0;i<visitedCount;++i)if(all(equal(visited[i],cell)))index=i;
-        if(index<0){
-            index=visitedCount++;
-            visited[index]=cell; cachedValues[index]=fetchCell(level,cell);
-            cachedRadiance[index]=vec3(0);
-            if(cachedValues[index].a>=0.0){
-                GiAux a=fetchAux(level,cell);
-                cachedRadiance[index]=max(cachedValues[index].rgb-giRgb(a.emission)*1.35,vec3(0))*
-                    giDirectionalWeight(a,-direction);
-            }
-        }
-        // Fetches may be shared, but visibility belongs to each individual tap:
-        // two points in the same coarse cell can lie on opposite sides of a wall.
-        if(cachedValues[index].a<0.0||dot(point-world,direction)>size*0.01||
+        vec4 value=fetchCell(level,cell);
+        if(value.a<0.0||dot(point-world,direction)>size*0.01||
            !visibleFilterTap(world-direction*0.003,point,level))continue;
-        sum+=cachedRadiance[index]; weight+=1.0;
+        GiAux a=fetchAux(level,cell);
+        sum+=max(value.rgb-giRgb(a.emission)*1.35,vec3(0))*giDirectionalWeight(a,-direction);
+        weight+=1.0;
     }
     if(weight>0.0)return sum/weight;
     ivec3 cell=ivec3(floor(world/size));
@@ -164,18 +158,22 @@ vec3 coneDirection(vec3 normal,int index,int count,float rotation){
 float emptyCrossing(vec3 position,vec3 direction,int geometryLevel,float initial){
     if(gi.traversal.x<0.5)return initial;
     float distance=initial;
+    float span=gi.minimumCellAndSize[geometryLevel].w;
     for(int level=geometryLevel+1;level<int(gi.config.y);++level){
         float size=gi.minimumCellAndSize[level].w;
         ivec3 cell=ivec3(floor(position/size));
         vec4 value=fetchCell(level,cell);
-        if(value.a<0.0)break;
-        GiAux a=fetchAux(level,cell);
-        if((a.occupiedLo|a.occupiedHi)!=0u)break;
-        float candidate=cellCrossing(position,direction,size);
-        distance=max(distance,candidate);
+        if(value.a!=0.0)break; // unknown (-1) or occupied
+        if(size>span){
+            distance=max(distance,cellCrossing(position,direction,size));
+            span=size;
+        }
     }
+    // All levels use world-aligned power-of-two cells. An equal or
+    // coarser window plane cannot cut the interior of the skipped cell.
     for(int finer=0;finer<int(gi.config.y);++finer){
         float fineSize=gi.minimumCellAndSize[finer].w;
+        if(fineSize>=span)break;
         vec3 minimum=gi.minimumCellAndSize[finer].xyz*fineSize;
         vec3 maximum=minimum+vec3(gi.config.x*fineSize);
         for(int axis=0;axis<3;++axis){
@@ -200,7 +198,8 @@ vec3 traceCone(vec3 origin,vec3 direction,out float coverage){
         if(stepIndex>=budget||travel>maximumDistance||transmittance<0.02)break;
         vec3 position=origin+direction*travel;
         int level;
-        vec4 value=sampleClipmap(position,level);
+        bool emptyCell;
+        vec4 value=sampleClipmap(position,level,emptyCell);
         // Try the coarser valid levels first; unknown space then ends the ray.
         // It neither spends radiance samples nor creates a fictitious occluder.
         if(level<0)break;
@@ -214,10 +213,9 @@ vec3 traceCone(vec3 origin,vec3 direction,out float coverage){
         }
         // Empty parent cells can be skipped; occupied parents must visit
         // every conservative subcell, including oblique thin-wall crossings.
-        GiAux a=fetchAux(level,ivec3(floor(position/cellSize)));
-        float stepSize=(a.occupiedLo|a.occupiedHi)==0u?cellSize:microSize(level);
+        float stepSize=emptyCell?cellSize:microSize(level);
         float crossing=cellCrossing(position,direction,stepSize);
-        if((a.occupiedLo|a.occupiedHi)==0u)
+        if(emptyCell)
             crossing=emptyCrossing(position,direction,level,crossing);
         travel+=crossing;
         knownDistance=min(travel,maximumDistance);

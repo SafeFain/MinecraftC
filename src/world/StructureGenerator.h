@@ -99,7 +99,9 @@ private:
     static int maxHalfSize(StructureType type);
     static int floorDiv(int value, int divisor);
 
-    Candidate candidateForCell(StructureType type, int cellX, int cellZ) const;
+    struct AnchorBounds { int minX, maxX, minZ, maxZ; };
+    Candidate candidateForCell(StructureType type, int cellX, int cellZ,
+                               const AnchorBounds* bounds = nullptr) const;
     bool accept(const Candidate& candidate) const;
     bool winsOverlapSpacing(const Candidate& candidate) const;
     bool terrainFits(const Candidate& candidate) const;

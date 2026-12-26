@@ -139,14 +139,18 @@ void ChunkMeshPipeline::enqueueMeshBuilds(int maxInFlight) {
                 !fluidMeshDeferred(chunk))
                 candidates.push_back(chunk);
         }
-        // Prefetch chunks are intentionally not rendered yet, but may be
-        // close enough to finish a mesh before they enter the active set.
+        // Only mesh the near edge speculatively. Distant simulation-only
+        // chunks would compete with generation without reaching the screen.
+        const int radius = Config::RENDER_DISTANCE + Config::CHUNK_PREFETCH_AHEAD;
         store.forEachSharedUnlocked([&](Chunk* chunk) {
             if (active.count(chunk) != 0 || !chunk->isDirty() ||
                 chunk->meshInProgress.load() || !chunk->generated.load() ||
                 chunk->lifecycle.load() == Chunk::LifecycleState::Warm ||
                 fluidMeshDeferred(chunk)) return;
-            candidates.push_back(chunk);
+            const int64_t dx = int64_t(chunk->cx) - m_world.centerChunkX();
+            const int64_t dz = int64_t(chunk->cz) - m_world.centerChunkZ();
+            if (dx * dx + dz * dz <= int64_t(radius) * radius)
+                candidates.push_back(chunk);
         });
     });
     if (availableSlots <= 0) return;

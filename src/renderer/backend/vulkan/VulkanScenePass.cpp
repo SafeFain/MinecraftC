@@ -8,6 +8,28 @@ using vkp::ParticleUniforms;
 using vkp::CloudUniforms;
 using vkp::WireUniforms;
 
+namespace {
+// chunk.frag clamps the owning position to the tile interior. When a
+// transition grid contains that entire interval its test is constant for
+// every fragment, including seam walls. Keep radial cuts and borderline
+// float comparisons in the shader. Plugin draws and fog use the full list.
+bool outsideLodBand(const DrawCommand& draw) {
+    const auto& grids = draw.lodWorldOriginAndGrids;
+    const glm::vec2 origin(draw.model[3].x, draw.model[3].z);
+    const glm::vec2 phase(grids.x, grids.z);
+    const float tile = grids.y > 0.0f ? grids.y : 16.0f;
+    const auto rejected = [&](float grid, float limit, bool inner) {
+        if (grid < tile || grid > 4096.0f) return false;
+        const glm::vec2 base = glm::floor(phase / grid) * grid;
+        if (glm::any(glm::greaterThan(phase + tile, base + grid))) return false;
+        const float distance = glm::length(origin + (base + 0.5f * grid) - phase);
+        return inner ? distance < limit - 0.01f : distance > limit + 0.01f;
+    };
+    return rejected(grids.y, draw.lodMinimumDistance, true) ||
+           rejected(grids.w, draw.lodMaximumDistance, false);
+}
+}
+
 void VulkanRenderer::Impl::recordShadowPass(VkCommandBuffer command) {
     // Chunk descriptors expose this sampled image even without shadow casters.
     // Initialize its contents and readable layout before the first scene.
@@ -238,6 +260,9 @@ void VulkanRenderer::Impl::recordScenePass(VkCommandBuffer command, uint32_t ima
         if (meshIt == meshes.end() || materialIt == materials.end()) continue;
         const GpuMesh& mesh = meshIt->second;
         const GpuMaterial& material = materialIt->second;
+        if (draw.lod && draw.lodMaximumDistance > 0.0f &&
+            material.desc.pipeline != MaterialPipeline::UnlitTextured && outsideLodBand(draw))
+            continue;
         VkPipeline requestedPipeline = swapchain.pipeline;
         if (material.desc.pipeline == MaterialPipeline::ChunkTranslucent)
             requestedPipeline = swapchain.translucentPipeline;

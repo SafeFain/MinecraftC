@@ -32,6 +32,7 @@ void runSmoke(const std::filesystem::path& assets) {
     terrain.opaqueIndexCount = 6;
     renderer.uploadChunkMesh(terrain);
     const RenderEnvironment environment = DayNightCycle{}.evaluate();
+    uint64_t referenceDraws = 0;
     for (int frame = 0; frame < 24; ++frame) {
         const float y = frame < 8 ? 80.0f : frame < 16 ? 193.0f : 210.0f;
         const glm::vec3 camera(0, y, 0);
@@ -51,10 +52,23 @@ void runSmoke(const std::filesystem::path& assets) {
                               20.0f + frame, frame < 12 ? 192 : 1024);
         if (frame % 2 == 0)
             renderer.renderLod(terrain, glm::mat4(1), farVp, {0, 0, 0, 1}, 0, 4096);
+        if (frame == 2) {
+            // Inner grid center (8,8) is too near. The second tile shares
+            // the negative-coordinate parent centered at (-80,-16).
+            renderer.renderLod(terrain, glm::mat4(1), farVp, {0,16,0,32}, 32,4096);
+            renderer.renderLod(terrain, glm::translate(glm::mat4(1),glm::vec3(-80,0,-16)),
+                               farVp, {16,16,16,32}, 0,64);
+        }
+        if (frame == 4)
+            renderer.renderLod(terrain, glm::mat4(1), farVp, {0,16,0,32}, 0,64);
         renderer.renderChunk(terrain,
             glm::translate(glm::mat4(1), glm::vec3(0, -20, -200)), nearVp);
         renderer.finishScene(PostProcessState{});
         renderer.endFrame();
+        if (frame == 0) referenceDraws = renderer.performanceStats().drawCalls;
+        if ((frame == 2 && renderer.performanceStats().drawCalls != referenceDraws) ||
+            (frame == 4 && renderer.performanceStats().drawCalls != referenceDraws + 1))
+            throw std::runtime_error("LOD grid culling dropped a visible tile or drew a rejected tile");
         // Sky, both cloud projections and near terrain; alternate frames add LOD.
         if (renderer.performanceStats().drawCalls < (frame % 2 == 0 ? 5u : 4u))
             throw std::runtime_error("Cloud/terrain smoke did not submit the expected draw passes");

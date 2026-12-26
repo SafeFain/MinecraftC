@@ -35,10 +35,7 @@
 //
 class WorldGenerator {
 public:
-    struct VillageSpawnRequest {
-        glm::dvec3 position{0.0};
-        uint32_t seed = 0;
-    };
+    using VillageSpawnRequest = ::VillageSpawnRequest;
 #ifdef MINECRAFTC_HEAVEN_TEST_QUERIES
     // Compatibility query types; implementation belongs to the optional provider.
     using HeavenBiome=OfficialHeaven::HeavenGenerator::HeavenBiome;

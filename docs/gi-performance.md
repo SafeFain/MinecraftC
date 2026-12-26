@@ -5,8 +5,11 @@ scales (2.4 and 2.0). Exposure and the serialized strength slider retain their
 existing meaning. Valid stationary receivers refresh alternate 8×8 pixel tiles on each
 reuse of their own swapchain image. Moving/disoccluded receivers trace immediately;
 zero temporal stability disables reuse. Conservative hierarchy skips require
-converged source data. Filter fetches are shared, but each tap retains its own
-visibility check.
+converged source data. Traversal reads maximum opacity from irradiance alpha
+to identify empty cells. Only occupied coarse cells need a separate mask
+lookup to resolve the current subcell. Only finer window boundaries can cut the
+interior of a world-aligned skip. Each of the four footprint taps checks
+visibility separately before evaluating directional radiance.
 
 Source copies are capped at four chunks/frame. Coarse occupancy/exposure work is
 resumable and capped at 98,304 source-cell visits/frame; incomplete or cancelled

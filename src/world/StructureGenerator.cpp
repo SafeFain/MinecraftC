@@ -1056,7 +1056,7 @@ int StructureGenerator::maxHalfSize(StructureType type) {
 }
 
 StructureGenerator::Candidate StructureGenerator::candidateForCell(
-    StructureType type, int cellX, int cellZ) const {
+    StructureType type, int cellX, int cellZ, const AnchorBounds* bounds) const {
     const TypeParams& p = params(type);
     using Key=std::tuple<uint64_t,int,int,int>;
     thread_local std::map<Key,Candidate> cache;
@@ -1069,10 +1069,8 @@ StructureGenerator::Candidate StructureGenerator::candidateForCell(
     }
     const uint64_t initial=WorldGenContext::hashPosition(
         m_structureSeed ^ domainFor(type),cellX,0,cellZ);
-    Candidate candidate;
-    // Four independent anchors retain the established 512-block cell grid.
-    // First feasible layout wins; retries never depend on loaded chunks/order.
-    for(int attempt=0;attempt<(village?4:1);++attempt) {
+    const auto anchor = [&](int attempt) {
+        Candidate candidate;
         const uint64_t h=attempt==0 ? initial : WorldGenContext::mix(initial ^
             (static_cast<uint64_t>(attempt)*0xD6E8FEB86659FD93ULL));
         candidate.type=type;
@@ -1085,12 +1083,32 @@ StructureGenerator::Candidate StructureGenerator::candidateForCell(
         const int half=halfSize(type,candidate.variant);
         candidate.minX=candidate.x-half;candidate.maxX=candidate.x+half;
         candidate.minZ=candidate.z-half;candidate.maxZ=candidate.z+half;
-        if(!village)break;
+        return candidate;
+    };
+    if (!village) return anchor(0);
+
+    // Reject a cell without sampling terrain when none of its possible
+    // anchors can matter. Never cache this query-specific negative result.
+    // If a later attempt might match, earlier attempts still take precedence.
+    if (bounds) {
+        bool possible = false;
+        for (int i = 0; i < 4; ++i) {
+            const Candidate c = anchor(i);
+            if (c.chance && c.x >= bounds->minX && c.x <= bounds->maxX &&
+                c.z >= bounds->minZ && c.z <= bounds->maxZ) {
+                possible = true;
+                break;
+            }
+        }
+        if (!possible) return {};
+    }
+    for (int i = 0; i < 4; ++i) {
+        const Candidate candidate = anchor(i);
         if(candidate.chance && acceptsBiome(type,m_heightPipeline.sampleColumn(candidate.x,candidate.z).biome) &&
            terrainFits(candidate)) {cache.emplace(key,candidate);return candidate;}
     }
-    if(village) {candidate.chance=false;cache.emplace(key,candidate);}
-    return candidate;
+    cache.emplace(key, Candidate{});
+    return {};
 }
 
 bool StructureGenerator::terrainFits(const Candidate& candidate) const {
@@ -1182,7 +1200,9 @@ bool StructureGenerator::winsOverlapSpacing(const Candidate& candidate) const {
             for (int cellX = minX; cellX <= maxX; ++cellX) {
                 if (otherType == candidate.type && cellX == floorDiv(candidate.x, p.cell) &&
                     cellZ == floorDiv(candidate.z, p.cell)) continue;
-                const Candidate other = candidateForCell(otherType, cellX, cellZ);
+                const AnchorBounds bounds{candidate.x - reach, candidate.x + reach,
+                                          candidate.z - reach, candidate.z + reach};
+                const Candidate other = candidateForCell(otherType, cellX, cellZ, &bounds);
                 if (!other.chance) continue;
                 if (otherType == candidate.type) {
                     const int ddx = other.x - candidate.x;
@@ -1238,7 +1258,9 @@ void StructureGenerator::generateStructuresRegion(
         const int maxCZ = floorDiv(originZ + depth - 1, p.cell);
         for (int cz = minCZ; cz <= maxCZ; ++cz) {
             for (int cx = minCX; cx <= maxCX; ++cx) {
-                const Candidate candidate = candidateForCell(type, cx, cz);
+                const AnchorBounds bounds{originX, originX + width - 1,
+                                          originZ, originZ + depth - 1};
+                const Candidate candidate = candidateForCell(type, cx, cz, &bounds);
                 if (candidate.x < originX || candidate.x >= originX + width ||
                     candidate.z < originZ || candidate.z >= originZ + depth)
                     continue;
@@ -1337,7 +1359,9 @@ bool StructureGenerator::reservationAt(int worldX, int worldZ) const {
         const int maxCZ = floorDiv(worldZ + half, p.cell);
         for (int cz = minCZ; cz <= maxCZ; ++cz) {
             for (int cx = minCX; cx <= maxCX; ++cx) {
-                const Candidate candidate = candidateForCell(type, cx, cz);
+                const AnchorBounds bounds{worldX - half, worldX + half,
+                                          worldZ - half, worldZ + half};
+                const Candidate candidate = candidateForCell(type, cx, cz, &bounds);
                 if (!candidate.chance) continue;
                 if (worldX < candidate.minX || worldX > candidate.maxX ||
                     worldZ < candidate.minZ || worldZ > candidate.maxZ)

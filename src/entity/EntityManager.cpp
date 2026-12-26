@@ -195,12 +195,14 @@ void EntityManager::syncChunks() {
     }),m_entities.end());
     for (const auto& key : active) if (!m_loadedChunks.count(key) || recheckPopulation) {
         uint32_t populationVersion = 0;
+        std::optional<std::vector<VillageSpawnRequest>> prepared;
         if (m_loadedChunks.count(key)) {
             populationVersion = m_saveStore->loadChunkEntityPopulationVersion(key.first, key.second);
         } else if (auto prefetched = m_world.takePrefetchedChunkEntities(
                 key.first, key.second)) {
             loadEntities(prefetched->entities);
             populationVersion = prefetched->populationVersion;
+            prepared = std::move(prefetched->villageSpawns);
         } else {
             loadEntities(m_saveStore->loadChunkEntities(key.first,key.second));
             populationVersion = m_saveStore->loadChunkEntityPopulationVersion(
@@ -208,8 +210,8 @@ void EntityManager::syncChunks() {
         }
         if (populationVersion < 1u && populationEnabled) {
             Perf::Scope trace{"population.initial"};
-            const auto requests = m_world.villageSpawnsForChunk(
-                key.first, key.second);
+            const auto requests = prepared ? std::move(*prepared)
+                : m_world.villageSpawnsForChunk(key.first, key.second);
             for (const auto& request : requests) {
                 const bool alreadyMerged = std::any_of(
                     m_entities.begin(), m_entities.end(),

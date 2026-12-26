@@ -148,12 +148,32 @@ void ChunkStreamer::update(const glm::dvec3& playerPos, int loadBudgetOverride,
     m_centerChunkX = pcx;
     m_centerChunkZ = pcz;
 
-    const bool targetChanged = pcx != m_streamCenterChunkX ||
+    // Mounts and other externally driven motion can have zero velocity.
+    // Keep the last heading between simulation ticks, but never infer a
+    // direction from a teleport or the initial spawn.
+    const glm::dvec2 position(playerPos.x, playerPos.z);
+    const glm::dvec2 delta = position - m_lastHorizontal;
+    m_lastHorizontal = position;
+    glm::ivec2 step(0);
+    if (m_localRenderEnabled && !m_externalSnapshots && simulationDistance > 0) {
+        glm::dvec2 movement(playerVelocity.x, playerVelocity.z);
+        if (glm::length(movement) <= 0.25 && m_streamRenderDistance >= 0) {
+            if (glm::length(delta) < 0.001) step = m_prefetchStep;
+            else if (glm::length(delta) <= Config::CHUNK_SIZE_X) movement = delta;
+        }
+        if (glm::length(movement) > 0.001) {
+            const glm::dvec2 direction = glm::normalize(movement);
+            const auto axis = [](double d) { return d > 0.35 ? 1 : d < -0.35 ? -1 : 0; };
+            step = {axis(direction.x), axis(direction.y)};
+        }
+    }
+    const bool targetChanged = step != m_prefetchStep || pcx != m_streamCenterChunkX ||
         pcz != m_streamCenterChunkZ ||
         renderDistance != m_streamRenderDistance || simulationDistance!=m_simulationDistance ||
         m_interestsChanged;
     if (targetChanged) {
         m_interestsChanged = false;
+        m_prefetchStep = step;
         m_streamCenterChunkX = pcx;
         m_streamCenterChunkZ = pcz;
         m_streamRenderDistance = renderDistance;
@@ -210,31 +230,26 @@ void ChunkStreamer::update(const glm::dvec3& playerPos, int loadBudgetOverride,
                 return da != db ? da < db : a < b;
             });
 
-        // Add a very small forward prefetch strip outside the visible circle.
-        // It is deliberately excluded from the loading progress total so a
-        // player can enter the world as soon as the actual render target is
-        // ready while the next movement direction is prepared in the
-        // background.
-        const glm::dvec2 horizontal(playerVelocity.x, playerVelocity.z);
-        if (m_localRenderEnabled && glm::length(horizontal) > 0.25) {
-            const glm::dvec2 direction = glm::normalize(horizontal);
-            const int stepX = direction.x > 0.35 ? 1 : direction.x < -0.35 ? -1 : 0;
-            const int stepZ = direction.y > 0.35 ? 1 : direction.y < -0.35 ? -1 : 0;
-            const int ahead = renderDistance + Config::CHUNK_PREFETCH_AHEAD;
-            for (int side = -1; side <= 1; ++side) {
-                int cx = pcx + stepX * ahead;
-                int cz = pcz + stepZ * ahead;
-                if (stepX != 0 && stepZ == 0) cz += side;
-                else if (stepZ != 0 && stepX == 0) cx += side;
-                else if (stepX != 0 && stepZ != 0) {
-                    cx += side * -stepZ;
-                    cz += side * stepX;
+        // Append only the new frontier after the required targets. At a
+        // diagonal either axis can cross first. These chunks never enter
+        // the simulation set or contribute to visible loading progress.
+        const auto prefetch = [&](int sx, int sz) {
+            if (sx == 0 && sz == 0) return;
+            const int radius = simulationDistance;
+            for (int dx = -radius; dx <= radius; ++dx) {
+                for (int dz = -radius; dz <= radius; ++dz) {
+                    if (dx * dx + dz * dz > radius * radius) continue;
+                    const int x = dx + sx, z = dz + sz;
+                    if (x * x + z * z <= radius * radius) continue;
+                    if (m_desiredChunkSet.insert(packedChunkKey(pcx + x, pcz + z)).second)
+                        m_desiredChunks.emplace_back(pcx + x, pcz + z);
                 }
-                if (stepX == 0 && stepZ == 0) continue;
-                const uint64_t key = packedChunkKey(cx, cz);
-                if (m_desiredChunkSet.insert(key).second)
-                    m_desiredChunks.emplace_back(cx, cz);
             }
+        };
+        prefetch(step.x, step.y);
+        if (step.x && step.y) {
+            prefetch(step.x, 0);
+            prefetch(0, step.y);
         }
         m_streamCursor = 0;
         m_visibleChunksVisited = 0;
@@ -350,12 +365,12 @@ void ChunkStreamer::update(const glm::dvec3& playerPos, int loadBudgetOverride,
     }
 
     if (activeChanged) {
-        // Keep chunks whose asynchronous unload is still pending visible for
-        // one last frame.  This preserves the old safety invariant that an
-        // out-of-range chunk is not reported as gone before its override and
-        // entity snapshots have been handed to the save queue.
+        // With explicit simulation interests, a pending retirement must
+        // not promote the entire simulation and prefetch set to rendering.
+        // Legacy callers retain visibility until the save handoff.
         m_chunks.rebuildActiveChunks(
-            pcx, pcz, m_streamCleanupPending && m_localRenderEnabled && m_additionalInterests.empty()
+            pcx, pcz, simulationDistance < 0 && m_streamCleanupPending &&
+                m_localRenderEnabled && m_additionalInterests.empty()
                 ? nullptr : &m_visibleChunkSet,
             simulationDistance>=0 ? &m_simulationSet : m_streamCleanupPending ? nullptr :
                 (m_additionalInterests.empty() ? &m_visibleChunkSet : &m_desiredChunkSet));
@@ -417,8 +432,7 @@ void ChunkStreamer::enqueueCacheReads() {
             std::vector<BlockOverride> overrides;
             std::vector<PersistedBlockEntity> blockEntities;
             std::vector<SavedBlockTick> ticks;
-            std::vector<WorldMetadata::PersistedEntity> entities;
-            uint32_t entityPopulationVersion = 0;
+            ChunkEntityLoadData population;
             std::vector<RegionGenerationData::PendingBlock> structures;
             try {
                 SaveStore loader(directory);
@@ -433,19 +447,31 @@ void ChunkStreamer::enqueueCacheReads() {
                 overrides = std::move(bundle.overrides);
                 blockEntities = std::move(bundle.blockEntities);
                 ticks=std::move(bundle.ticks);
-                entities = std::move(bundle.entities);
-                entityPopulationVersion = bundle.entityPopulationVersion;
+                population.entities = std::move(bundle.entities);
+                population.populationVersion = bundle.entityPopulationVersion;
             } catch (...) {
                 hit=false;
                 // A corrupt cache is equivalent to a miss; deterministic
                 // generation will repair it when the chunk is published.
+            }
+            // Reuse the I/O lane's seed-keyed layout cache across adjacent
+            // chunks, including base-cache hits. Only the main thread decides
+            // whether spawning is enabled and merges with persisted entities.
+            if (population.populationVersion == 0) {
+                try {
+                    Perf::Scope prepare{"population.prepare"};
+                    population.villageSpawns = streamer->m_generator.villageSpawnsForChunk(
+                        key.first, key.second);
+                } catch (...) {
+                    // Leave the optional unset for the synchronous fallback.
+                }
             }
             {
                 std::lock_guard lock(streamer->m_cacheCompletionMutex);
                 streamer->m_cacheCompletions.push_back(
                     {key.first, key.second, epoch, hit, std::move(blocks),
                      std::move(overrides), std::move(blockEntities),std::move(ticks),
-                     std::move(entities), entityPopulationVersion,std::move(structures)});
+                     std::move(population), std::move(structures)});
             }
             --streamer->m_cacheReadTasksInFlight;
         });
@@ -467,8 +493,8 @@ void ChunkStreamer::processCacheCompletions() {
             if (chunk == nullptr || !chunk->cacheReadInProgress.load()) continue;
             m_world.installLoadedChunkDataUnlocked(
                 result.cx, result.cz, result.overrides, result.blockEntities,result.ticks);
-            m_prefetchedEntities[{result.cx, result.cz}] = {
-                std::move(result.entities), result.entityPopulationVersion};
+            m_prefetchedEntities[{result.cx, result.cz}] =
+                std::move(result.population);
             chunk->cacheReadInProgress = false;
             chunk->cacheChecked = true;
             chunk->cacheHit = result.hit;

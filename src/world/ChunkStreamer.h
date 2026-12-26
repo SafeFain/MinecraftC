@@ -27,6 +27,13 @@ class SaveStore;
 class ThreadPool;
 class WorldGenerator;
 
+// Transient handoff only. An empty vector means a completed negative query.
+struct ChunkEntityLoadData {
+    std::vector<EntityRecord> entities;
+    uint32_t populationVersion = 0;
+    std::optional<std::vector<VillageSpawnRequest>> villageSpawns;
+};
+
 // Main-thread side effects of streaming. Methods ending in Unlocked require
 // the ChunkStore's unique lock, which ChunkStreamer holds during handoff.
 class IChunkStreamingWorld {
@@ -236,6 +243,8 @@ private:
     int m_streamCenterChunkX = std::numeric_limits<int>::max();
     int m_streamCenterChunkZ = std::numeric_limits<int>::max();
     int m_streamRenderDistance = -1;
+    glm::dvec2 m_lastHorizontal{0.0};
+    glm::ivec2 m_prefetchStep{0};
     std::vector<std::pair<int,int>> m_desiredChunks;
     std::unordered_set<uint64_t> m_desiredChunkSet;
     std::unordered_set<uint64_t> m_visibleChunkSet;
@@ -268,8 +277,7 @@ private:
         std::vector<BlockOverride> overrides;
         std::vector<PersistedBlockEntity> blockEntities;
         std::vector<SavedBlockTick> ticks;
-        std::vector<EntityRecord> entities;
-        uint32_t entityPopulationVersion = 0;
+        ChunkEntityLoadData population;
         std::vector<RegionGenerationData::PendingBlock> pluginStructures;
     };
     struct CacheWriteCompletion {
