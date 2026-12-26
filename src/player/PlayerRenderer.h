@@ -45,5 +45,5 @@ private:
     float m_bowCharge = 0.0f;
     float m_shieldRaise = 0.0f;
     bool m_sleeping = false;
-    bool m_prone = false;
+    bool m_swimming = false;
 };

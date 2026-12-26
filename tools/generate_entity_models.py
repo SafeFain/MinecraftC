@@ -4,7 +4,7 @@ import math, argparse, json, pathlib, struct, zlib
 import texture_generator
 import entity_appearance
 
-VERSION = 5  # Frozen player, fixture and projectile output.
+VERSION = 5  # Player, fixture and projectile format.
 MOB_VERSION = 7
 SEED = 0x4D43474C
 
@@ -141,12 +141,12 @@ def parts_for(name):
                 ("wing_l",(-.28,.40,0),(.10,.28,.32)),("wing_r",(.28,.40,0),(.10,.28,.32)),
                 ("leg_l",(-.10,.12,0),(.08,.24,.08)),("leg_r",(.10,.12,0),(.08,.24,.08))]
     if name=="iron_golem":
-        return [("body",(0,1.55,0),(.95,1.15,.60)),("head",(0,2.40,-.10),(.65,.60,.65)),
+        return [("body",(0,1.55,0),(.95,1.15,.60)),("head",(0,2.40,-.10),(.65,.65,.65)),
                 ("arm_l",(-.62,1.38,0),(.32,1.55,.38)),("arm_r",(.62,1.38,0),(.32,1.55,.38)),
                 ("leg_l",(-.28,.52,0),(.38,1.04,.40)),("leg_r",(.28,.52,0),(.38,1.04,.40))]
-    if name in {"zombie","skeleton","player","villager","zombie_villager","iron_golem"}:
+    if name in {"zombie","skeleton","player","villager","zombie_villager"}:
         thin=.14 if name=="skeleton" else .22
-        return [("body",(0,1.03,0),(.52,.68,.34)),("head",(0,1.55,0),(.50,.40,.50)),
+        return [("body",(0,1.03,0),(.52,.68,.34)),("head",(0,1.55,0),(.50,.50,.50)),
                 ("arm_l",(-.36,1.03,0),(thin,.72,thin)),("arm_r",(.36,1.03,0),(thin,.72,thin)),
                 ("leg_l",(-.15,.38,0),(thin,.76,thin)),("leg_r",(.15,.38,0),(thin,.76,thin))]
     if name=="spider":
@@ -349,7 +349,7 @@ def build_v2(name,size,color,species=None):
     meshes=[{"name":name+"_blocks","primitives":[base]}]
     # Floating rods pivot about their centers. Tentacles hang from their top.
     pivots=[(0,0,0)]+[center if species=="blaze" and part.startswith("leg_")
-                       else joint_pivot("ghast" if species=="ghast" else name,part,center,dims)
+                       else joint_pivot(species if species in ("ghast","blaze") else name,part,center,dims)
                        for part,center,dims in parts]
     matrices=[]
     anchors={}
@@ -428,15 +428,14 @@ def build_v2(name,size,color,species=None):
         sneak_pose=[
             (0,"translation",((0,0,0),(0,.02,0),(0,0,0))),
             (node["body"],"translation",((0,.81,.08),(0,.81,.10),(0,.81,.08))),
-            (node["head"],"translation",((0,1.10,.08),(0,1.10,.10),(0,1.10,.08))),
+            (node["head"],"translation",((0,1.05,.08),(0,1.05,.10),(0,1.05,.08))),
             (node["arm_l"],"translation",((-.36,1.17,.08),(-.36,1.17,.10),(-.36,1.17,.08))),
             (node["arm_r"],"translation",((.36,1.17,.08),(.36,1.17,.10),(.36,1.17,.08))),
             (node["body"],"rotation",(qx(.35),qx(.38),qx(.35))),
-            (node["head"],"rotation",(qx(-.20),qx(-.20),qx(-.20))),
             (node["leg_l"],"rotation",(qx(-.48),qx(-.42),qx(-.48))),
             (node["leg_r"],"rotation",(qx(-.42),qx(-.48),qx(-.42)))]
         animation("sneak_idle",1.6,sneak_pose)
-        sneak_walk=sneak_pose[:7]+[
+        sneak_walk=sneak_pose[:-2]+[
             (node["leg_l"],"rotation",(qx(.25),qx(-.55),qx(.25))),
             (node["leg_r"],"rotation",(qx(-.55),qx(.25),qx(-.55))),
             (node["arm_l"],"rotation",(qx(-.25),qx(.25),qx(-.25))),
@@ -445,6 +444,9 @@ def build_v2(name,size,color,species=None):
         prone=[
             (0,"translation",((0,.60,.48),(0,.62,.52),(0,.60,.48))),
             (0,"rotation",(qx(-_HALF_PI),qx(-_HALF_PI),qx(-_HALF_PI))),
+            # Counter the torso tilt and keep the face centered on the swim axis.
+            (node["head"],"rotation",(qx(_HALF_PI),)*3),
+            (node["head"],"translation",((0,1.55,-.25),)*3),
             (node["leg_l"],"rotation",(qx(.25),qx(-.25),qx(.25))),
             (node["leg_r"],"rotation",(qx(-.25),qx(.25),qx(-.25)))]
         animation("crawl",1.0,prone+[

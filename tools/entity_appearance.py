@@ -64,7 +64,8 @@ def details(species, parts):
         for sign in (-1,1):
             box("head", (sign*.263,1.54,.026), (.05,.116,.084), skin)
         box("body", (0,.768,0), (.554,.265,.375), "594339" if infected else "765340")
-        outfit(box, infected)
+        center, size = bones["head"]
+        outfit(box, infected, center[1] + size[1]/2)
     elif s in ("skeleton","wither_skeleton"):
         t = 1.3 if s=="wither_skeleton" else 1
         k = .7 if t>1 else 1
@@ -73,7 +74,7 @@ def details(species, parts):
             box("body", (0,(1.27-j*.116)*t,0), (.54*k,.062*t,.368*k), c)
         box("body", (0,.72*t,0), (.55*k,.128*t,.372*k), c)
         for sign in (-1,1):
-            box("head", (.113*k*sign,1.59*t,-.254*k), (.106*k,.083*t,.02*k), "18171d")
+            box("head", (.113*sign,bones["head"][0][1]+.04,-.254), (.106,.083,.02), "18171d")
             box("arm_l" if sign<0 else "arm_r", (sign*.36*k,1.02*t,0), (.167*k,.12,.16*k), c)
     elif s in ("zombie","iron_golem","enderman"):
         for side, sign in (("l",-1),("r",1)):
@@ -186,7 +187,7 @@ def atlas(species, skin, swatches, doc, buf):
     doc["buffers"][0]["byteLength"] = len(buf.data)
 
 
-def outfit(box, infected):
+def outfit(box, infected, crown):
     # VillagerProfession wire order; stitching and trim stay legible at 16 px.
     fabrics = ["", "967142", "754335", "438494", "824128", "393946", "5b4434",
                "41312f", "33707b", "a63837", "b58c57", "773a97", "eee2ce", "756f67"]
@@ -194,7 +195,7 @@ def outfit(box, infected):
         def wear(socket, center, dims, color):
             box(socket, center, dims, color, "job:"+str(job))
         def hat(width, height, color):
-            wear("head", (0,1.751+height/2,0), (width,height,width), color)
+            wear("head", (0,crown+.001+height/2,0), (width,height,width), color)
         def stripe(x, y, w, h, color):
             wear("chest", (x,y,-.226), (w,h,.017), color)
         def lens(x):
@@ -206,7 +207,7 @@ def outfit(box, infected):
             stripe(.115,1.206,.054,.124,"546542")
         if job in (1,8):
             hat(.76 if job==1 else .69,.048,"e6b34c" if job==1 else "ae8652")
-            wear("head",(0,1.839,0),(.462,.113,.454),"cf9632" if job==1 else "826347")
+            wear("head",(0,crown+.089,0),(.462,.113,.454),"cf9632" if job==1 else "826347")
             if job==8:
                 stripe(0,1.12,.183,.076,"a6c6bc")
                 stripe(-.116,1.12,.048,.122,"a6c6bc")
@@ -214,7 +215,7 @@ def outfit(box, infected):
                 stripe(0,.99,.295,.151,"ca9953")
         elif job==2:
             hat(.535,.078,"48644b")
-            wear("head",(.221,1.859,.081),(.054,.194,.078),"f6eada")
+            wear("head",(.221,crown+.109,.081),(.054,.194,.078),"f6eada")
             stripe(.14,1.117,.075,.38,"bd7948")
         elif job==3:
             hat(.562,.134,"e6ddcf")
@@ -230,7 +231,7 @@ def outfit(box, infected):
                 stripe(.09,1.148,.159,.072,"514f4e")
         elif job==5:
             hat(.573,.092,"888b8b")
-            wear("head",(0,1.701,-.268),(.545,.096,.055),"a3a8a5")
+            wear("head",(0,crown-.049,-.268),(.545,.096,.055),"a3a8a5")
             for sign in (-1,1):
                 wear("face",(sign*.212,1.57,-.268),(.092,.21,.063),"686e73")
         elif job==7:
@@ -238,7 +239,7 @@ def outfit(box, infected):
             stripe(.173,1.137,.043,.311,"a08056")
         elif job==9:
             hat(.535,.082,"9e3333")
-            wear("head",(0,1.85,0),(.397,.059,.313),"ede4c5")
+            wear("head",(0,crown+.10,0),(.397,.059,.313),"ede4c5")
             lens(-.119)
             lens(.119)
         elif job==10:
@@ -249,7 +250,7 @@ def outfit(box, infected):
             stripe(0,1.152,.05,.298,"f0be58")
             stripe(0,1.171,.18,.047,"f0be58")
         elif job==12:
-            wear("head",(0,1.714,0),(.548,.103,.544),"ede3d4")
+            wear("head",(0,crown-.036,0),(.548,.103,.544),"ede3d4")
             stripe(0,1.258,.34,.04,"af4740")
     for i,color in enumerate(("87837c","d4d8dd","ffbd26","26df86","4ceaf5"),1):
         box("waist",(0,.889,-.251),(.119,.109,.061),color,"level:"+str(i))

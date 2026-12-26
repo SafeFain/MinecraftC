@@ -41,7 +41,7 @@ def parts(name, base_parts):
                 for i in range(4):
                     result.append((f"leg_{side}{i}", (x * (1.1 if i < 2 else .4), .8, (i % 2) * 1.4 - .7), (.3, 1.6, .3)))
             return result
-        result = [("body", (0, 1, 0), (.25, .7, .25)), ("head", (0, 1.55, 0), (.6, .5, .6))]
+        result = [("body", (0, 1, 0), (.25, .7, .25)), ("head", (0, 1.5, 0), (.6, .6, .6))]
         # GLB stores the pivots as JSON doubles and reuses them for orbit keys.
         # Exact quarter turns avoid platform-specific sin/cos residuals.
         radius = .38
@@ -62,7 +62,7 @@ def parts(name, base_parts):
             result.append(("leg_" + leg, (x * size[0] * .25, .01, z * size[2] * .25), (.01, .01, .01)))
         return result
     if name == "enderman":
-        return [("body", (0, 1.8, 0), (.4, .9, .25)), ("head", (0, 2.65, 0), (.6, .5, .6)),
+        return [("body", (0, 1.8, 0), (.4, .9, .25)), ("head", (0, 2.55, 0), (.6, .6, .6)),
                 ("arm_l", (-.31, 1.5, 0), (.12, 1.8, .12)), ("arm_r", (.31, 1.5, 0), (.12, 1.8, .12)),
                 ("leg_l", (-.13, .7, 0), (.12, 1.4, .12)), ("leg_r", (.13, .7, 0), (.12, 1.4, .12))]
     if name == "strider":
@@ -70,7 +70,9 @@ def parts(name, base_parts):
                 ("leg_l", (-.24, .35, 0), (.2, .7, .2)), ("leg_r", (.24, .35, 0), (.2, .7, .2)),
                 ("arm_l", (-.58, 1.3, 0), (.35, .03, .35)), ("arm_r", (.58, 1.3, 0), (.35, .03, .35))]
     if name == "wither_skeleton":
-        return [(part, (c[0], c[1] * 1.3, c[2]), (d[0] * .7, d[1] * 1.3, d[2] * .7)) for part, c, d in base_parts]
+        return [(part, (c[0], c[1] * 1.3, c[2]),
+                 d if part == "head" else (d[0] * .7, d[1] * 1.3, d[2] * .7))
+                for part, c, d in base_parts]
     result = [(part, (c[0], c[1] * 1.08, c[2]), d) for part, c, d in base_parts]
     return result + [("snout", (0, 1.65, -.30), (.28, .18, .22)),
                      ("ear_l", (-.32, 1.8, 0), (.18, .22, .08)), ("ear_r", (.32, 1.8, 0), (.18, .22, .08))]

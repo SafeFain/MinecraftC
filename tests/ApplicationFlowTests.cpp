@@ -399,6 +399,28 @@ void checkDroppedItems(const std::filesystem::path& assets) {
     items.renderFirstPerson(local,{},{},1,1,1.6f,glm::mat4(1));
     require(third(local).right == idle.right && capture.uploads == 1,
             "switching views or rendering a peer changed the local pose or duplicated the rig");
+    const auto checkLook = [&](PlayerRenderer& player, PlayerPhysics::Pose pose) {
+        PlayerVisualState visual;
+        visual.grounded = true;
+        visual.pose = pose;
+        player.update(visual,.25f);
+        for (float pitch : {-85.f,-30.f,0.f,30.f,85.f}) {
+            player.renderThirdPerson(renderer,{},{},90,pitch,glm::mat4(1),{1,0});
+            const glm::vec3 forward = -glm::vec3((capture.last.transform * socket("face"))[2]);
+            const float angle = glm::radians(pose == PlayerPhysics::Pose::Swimming
+                ? pitch : std::clamp(pitch,-70.f,70.f));
+            require(glm::distance(forward,glm::vec3(std::cos(angle),std::sin(angle),0))<.0001f,
+                    "third-person face must follow camera pitch exactly once");
+            if (pose == PlayerPhysics::Pose::Crawling)
+                require(std::abs((capture.last.transform * socket("chest"))[1].y)<.0001f,
+                        "looking up or down while crawling must leave the torso horizontal");
+        }
+    };
+    checkLook(local,PlayerPhysics::Pose::Standing);
+    checkLook(remote,PlayerPhysics::Pose::Standing);
+    checkLook(local,PlayerPhysics::Pose::Crouching);
+    checkLook(local,PlayerPhysics::Pose::Crawling);
+    checkLook(local,PlayerPhysics::Pose::Swimming);
     state.sleeping = true;
     remote.update(state,.1f);
     require(third(remote).left != idle.left, "sleep rotation did not follow the actor");

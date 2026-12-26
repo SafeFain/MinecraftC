@@ -51,8 +51,7 @@ void PlayerRenderer::update(const PlayerVisualState& state, float dt) {
     const float target=state.blocking && !state.sleeping ? 1.0f : 0.0f;
     const float step=std::max(dt,0.0f)*8.0f;
     m_shieldRaise+=std::clamp(target-m_shieldRaise,-step,step);
-    m_prone = state.pose == PlayerPhysics::Pose::Swimming ||
-              state.pose == PlayerPhysics::Pose::Crawling;
+    m_swimming = state.pose == PlayerPhysics::Pose::Swimming;
     if (state.sleeping) {
         if (m_locomotion != "idle") {
             m_actor.mixer.play(m_definition->graph->actionFor("idle"), model::PlayPolicy::Replace);
@@ -113,20 +112,19 @@ PlayerHandTransforms PlayerRenderer::renderThirdPerson(
     glm::vec3 sleepingFacing) {
     if (!m_definition || !m_definition->handle) return {};
     auto& pose = m_actor.evaluateLocal(*m_definition);
-    if (m_headNode >= 0) {
+    // Local forward is -Z, so positive X pitch looks up. Swimmers pitch
+    // their whole body, while crawlers keep their torso parallel to the ground.
+    const float aimPitch = m_swimming ? 0.0f : glm::radians(std::clamp(pitchDegrees,-70.0f,70.0f));
+    if (m_headNode >= 0 && !m_sleeping) {
         const size_t head=static_cast<size_t>(m_headNode);
-        pose.rotation[head] = glm::angleAxis(
-            glm::radians(-std::clamp(pitchDegrees,-70.0f,70.0f)),glm::vec3(1,0,0)) *
-            pose.rotation[head];
-
+        pose.rotation[head] = glm::angleAxis(aimPitch,glm::vec3(1,0,0)) * pose.rotation[head];
     }
     // Action overlays rotate around the authored shoulder pivots.
     if(!m_sleeping) {
         if(m_bowCharging && m_right.bone>=0 && m_left.bone>=0) {
             const size_t right=static_cast<size_t>(m_right.bone);
             const size_t left=static_cast<size_t>(m_left.bone);
-            const float aimPitch=m_prone ? 0.0f : std::clamp(pitchDegrees,-70.0f,70.0f);
-            const glm::mat4 aim=glm::rotate(glm::mat4(1),glm::radians(aimPitch),glm::vec3(1,0,0));
+            const glm::mat4 aim=glm::rotate(glm::mat4(1),aimPitch,glm::vec3(1,0,0));
             const glm::vec3 grip=pose.translation[right]+glm::vec3(-.24f,-.06f,-.58f);
             const glm::vec3 nock=grip+glm::vec3(aim*glm::vec4(0,0,.70f*(.03f+.38f*m_bowCharge),0));
             const auto rightPose=playerArmGripPose(pose.translation[right],grip);
@@ -150,8 +148,8 @@ PlayerHandTransforms PlayerRenderer::renderThirdPerson(
     glm::mat4 world = glm::translate(glm::mat4(1), local) *
         glm::rotate(glm::mat4(1), glm::radians(facingYaw + 180.0f),
                     glm::vec3(0, 1, 0));
-    if (m_prone)
-        world *= glm::rotate(glm::mat4(1), glm::radians(-pitchDegrees),
+    if (m_swimming)
+        world *= glm::rotate(glm::mat4(1), glm::radians(pitchDegrees),
                              glm::vec3(1, 0, 0));
     if (m_sleeping) {
         world = glm::translate(glm::mat4(1), local + glm::vec3(0.0f, 0.42f, 0.0f)) *
@@ -170,8 +168,7 @@ PlayerHandTransforms PlayerRenderer::renderThirdPerson(
         const int parent = m_definition->asset->nodes[m_right.bone].parent;
         const glm::vec4 wrist = (*hands.right)[3];
         hands.right = world * (parent >= 0 ? pose.global[parent] : glm::mat4(1)) *
-            glm::rotate(glm::mat4(1), glm::radians(m_prone ? 0.0f :
-                std::clamp(pitchDegrees,-70.0f,70.0f)), glm::vec3(1,0,0));
+            glm::rotate(glm::mat4(1), aimPitch, glm::vec3(1,0,0));
         (*hands.right)[3] = wrist;
     }
     return hands;

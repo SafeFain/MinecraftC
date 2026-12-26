@@ -66,11 +66,16 @@ void dressPose(model::Pose& pose,const EntityModelDefinition& def,EntityAppearan
         }
         if(!visible) pose.scale[part.node]=glm::vec3(0);
     }
-    // Keep the crown at 1.75 and feet at zero in unscaled bind space.
+    // Keep the crown and feet at their bind heights before uniform scaling.
     if(state.juvenile) for(int i:def.appearance.juvenileBones) {
         const auto& name=def.asset->nodes[i].name;
         auto& offset=pose.translation[i];
-        if(name=="head") {offset.y-=.12f;pose.scale[i]*=1.30f;}
+        if(name=="head") {
+            constexpr float growth=.30f;
+            const int crown=def.appearance.socket("head");
+            if(crown>=0) offset.y-=pose.translation[crown].y*growth;
+            pose.scale[i]*=1.0f+growth;
+        }
         else if(name=="body") {offset.y-=.09f;pose.scale[i]*=glm::vec3(.94f,.91f,.94f);}
         else if(name.starts_with("arm_")) {offset.y-=.12f;offset.x*=.95f;pose.scale[i]*=.84f;}
         else {offset.y*=.92f;pose.scale[i].y*=.92f;}

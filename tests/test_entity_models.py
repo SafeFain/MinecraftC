@@ -6,6 +6,9 @@ MODEL_DIR = ROOT / "assets/models/entities"
 PLAYER_DIR = ROOT / "assets/models/player"
 NAMES = {"cow", "pig", "sheep", "chicken", "zombie", "skeleton", "spider",
          "blastling", "villager", "zombie_villager", "iron_golem"}
+CUBIC_HEADS = {"player", "zombie", "skeleton", "villager", "zombie_villager",
+               "iron_golem", "piglin", "piglin_brute", "zombified_piglin",
+               "wither_skeleton", "enderman", "blaze"}
 
 def document(path):
     data = path.read_bytes()
@@ -119,7 +122,10 @@ def verify_joint_pivots(doc,binary,name):
         # The original cuboid defines the joint, its additional trim can overhang.
         part_positions=part_positions[:24]
         assert len(part_positions)==24, f"{name} {part} has an incomplete base cuboid"
-        if (name=="spider" and part.startswith("leg_")) or part.startswith("wing_"):
+        if name=="blaze" and part.startswith("leg_"):
+            for axis,values in enumerate(zip(*part_positions)):
+                assert abs(pivot[axis]-(min(values)+max(values))/2)<1e-6, f"{part} rod pivot off center"
+        elif (name=="spider" and part.startswith("leg_")) or part.startswith("wing_"):
             proximal=max(p[0] for p in part_positions) if "_l" in part else \
                      min(p[0] for p in part_positions)
             assert abs(pivot[0]-proximal)<1e-6, \
@@ -130,6 +136,19 @@ def verify_joint_pivots(doc,binary,name):
         elif part=="head":
             assert abs(pivot[1]-min(p[1] for p in part_positions))<1e-6, \
                 f"{name} head does not pivot at its neck attachment"
+            if name in CUBIC_HEADS:
+                sides = [max(axis)-min(axis) for axis in zip(*part_positions)]
+                assert min(sides)>0 and max(sides)-min(sides)<1e-6, f"{name} head dimensions {sides}"
+                sockets = {nodes[i]["name"]:nodes[i] for i in nodes[node_index]["children"]}
+                crown = sockets["socket:head"]["translation"]
+                face = sockets["socket:face"]["translation"]
+                assert abs(crown[1]-sides[1])<1e-6, f"{name} incorrect crown height"
+                assert abs(face[1]-sides[1]/2)<1e-6 and abs(face[2]+sides[2]/2)<1e-6, \
+                    f"{name} face socket off center"
+                if name in {"villager","zombie_villager"}:
+                    brim = next(mesh for mesh in doc["meshes"] if mesh["name"]=="head_job:1")
+                    coords = vec3_accessor(doc,binary,brim["primitives"][0]["attributes"]["POSITION"])
+                    assert 0<=min(p[1] for p in coords)<.002, f"{name} farmer hat off crown"
         else:
             assert abs(pivot[1]-max(p[1] for p in part_positions))<1e-6, \
                 f"{name} {part} does not pivot at its upper joint"
@@ -173,6 +192,8 @@ def main():
                 assert index in head["children"]
     for path in native_files:
         doc,binary=document(path)
+        if path.stem in CUBIC_HEADS:
+            verify_joint_pivots(doc,binary,path.stem)
         assert {a["name"] for a in doc["animations"]}>={"idle","walk","hurt","death","attack"}
         assert doc["skins"] and max(len(s["joints"]) for s in doc["skins"])<=256
         primitives=doc["meshes"][0]["primitives"]

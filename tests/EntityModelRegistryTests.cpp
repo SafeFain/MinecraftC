@@ -78,14 +78,15 @@ int main() try {
             return result;
         }
         auto asset = std::make_shared<model::ModelAsset>();
-        if(path.filename()=="villager.glb") {
+        const bool infected=path.filename()=="zombie_villager.glb";
+        if(path.filename()=="villager.glb" || infected) {
             asset->nodes.resize(6);
             auto& nodes=asset->nodes;
             nodes[0].name="head";
-            nodes[0].translation.y=1.35f;
+            nodes[0].translation.y=infected ? 1.30f : 1.35f;
             nodes[1].name="socket:head";
             nodes[1].parent=0;
-            nodes[1].translation.y=.4f;
+            nodes[1].translation.y=infected ? .5f : .4f;
             nodes[2].name="wear:job:1";
             nodes[2].parent=1;
             nodes[3].name="wear:level:3";
@@ -120,6 +121,11 @@ int main() try {
             "juvenile proportions preserve crown and feet");
     dress({1,3});
     require(capture.pose.scale[0].x==1 && capture.variant==variant,"adult proportions and stable seed");
+    registry.queue(EntityType::ZombieVillager,79,{},glm::vec3(0,0,-1),314,{}, {},renderer,
+                   glm::vec3(1),{},false,.5f,{1,3,true});
+    require(capture.pose.scale[0]==glm::vec3(1.30f) &&
+            std::abs(capture.pose.global[1][3].y-1.80f)<.0001f,
+            "juvenile crown compensation must follow the actual head size");
     require(loads["cow.glb"] == 1, "cow model was not loaded exactly once");
     require(registry.definition(EntityType::Cow).graph != nullptr &&
             registry.definition(EntityType::Cow).graph->findAction("idle") != nullptr,
