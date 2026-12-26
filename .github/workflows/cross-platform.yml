@@ -244,9 +244,10 @@ jobs:
           $icon = [System.Drawing.Icon]::ExtractAssociatedIcon("$stage/minecraftc.exe")
           if ($null -eq $icon -or $icon.Width -lt 32) { throw "Executable icon is missing" }
           $icon.Dispose()
-          $version = & "$stage/minecraftc.exe" --version
+          # A pipeline makes PowerShell wait for the GUI executable and capture stdout.
+          $version = (& "$stage/minecraftc.exe" --version | Out-String).TrimEnd()
           if ($version -ne "MinecraftC $env:MINECRAFTC_VERSION_DISPLAY") { throw "Version check failed: $version" }
-          $help = (& "$stage/minecraftc.exe" --help 2>&1) -join "`n"
+          $help = & "$stage/minecraftc.exe" --help 2>&1 | Out-String
           if ($help -notmatch "renderer=vulkan\|vulkan-demo\|vulkan-textured-demo") {
             throw "Installed Windows executable does not advertise Vulkan renderer modes"
           }
@@ -258,6 +259,9 @@ jobs:
           $headers = (& $dumpbin.FullName /headers "$stage/minecraftc.exe" 2>&1) -join "`n"
           if ($LASTEXITCODE -ne 0 -or $headers -notmatch '(?im)^\s*${{ matrix.machine }} machine \(') {
             throw "Installed Windows executable is not ${{ matrix.arch }}: $headers"
+          }
+          if ($headers -notmatch '(?im)^\s*2 subsystem \(Windows GUI\)') {
+            throw "Installed Windows executable must use the GUI subsystem"
           }
           $dependencies = (& $dumpbin.FullName /dependents "$stage/minecraftc.exe" 2>&1) -join "`n"
           if ($LASTEXITCODE -ne 0) { throw "dumpbin dependency inspection failed" }

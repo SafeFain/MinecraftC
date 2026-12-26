@@ -235,6 +235,7 @@ else()
     add_executable(${MINECRAFTC_APP_TARGET} ${MINECRAFTC_ENTRY_SOURCES})
 endif()
 if(WIN32)
+    set_property(TARGET ${MINECRAFTC_APP_TARGET} PROPERTY WIN32_EXECUTABLE TRUE)
     file(TO_CMAKE_PATH
         "${CMAKE_CURRENT_SOURCE_DIR}/packaging/icons/minecraftc.ico"
         MINECRAFTC_WINDOWS_ICON)
