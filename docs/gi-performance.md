@@ -1,5 +1,10 @@
 # GI quality and performance validation
 
+Use [Settings → Performance](performance.md) and the Vista scenario to
+investigate frame delays in a playing world. The standalone benchmark
+below isolates fixed scenes and lets you compare GI settings at a fixed
+exposure. Keep captures from those two workloads separate.
+
 Very High and Ultra use colored voxel bounce with independent reflected/emissive
 scales (2.4 and 2.0). Exposure and the serialized strength slider retain their
 existing meaning. Valid stationary receivers refresh alternate 8×8 pixel tiles on each

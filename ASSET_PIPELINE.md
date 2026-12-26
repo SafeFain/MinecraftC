@@ -19,8 +19,22 @@ compiled face/material mappings. Rendering requires a valid generated albedo
 atlas; legacy atlases without semantic map declarations use runtime material-map
 synthesis. Authored/imported source images retain their provenance and are not
 silently substituted for malformed declared assets. The runtime atlas builds per-tile mip levels in linear light with alpha weighting
-and leaf coverage preservation. The v5 block atlas retains 216 foundation slots and appends physical variants/frames;
-its square grid is derived from physical count. Logical indices retain their existing order.
+and leaf coverage preservation. The v5 block atlas retains a foundation
+slot for each logical texture and appends physical variants and frames.
+The grid derives from the physical count. Read the checked-in manifests
+after resolving the official Heaven imports.
+
+| Manifest under `assets/textures/generated/` | Current output |
+|---|---|
+| `atlas.json` | 343 logical textures, 613 physical tiles on a 25×25 grid |
+| `items_atlas.json` | 458 icons in 8 columns and 58 rows |
+| `entity_atlas.json` | 11 mob swatches and the item fallback |
+| `entity_skins.json` | 11 mob skins and the player skin |
+
+The [Natural Pixels](docs/natural-pixels.md#contents) package overrides 342
+runtime materials. The base authoring catalog also includes an unused
+copper-ore comparison tile.
+
 Every registered `BlockTexture` now has a generated PNG loaded by its logical
 metadata name. Older authored and runtime-procedural tiles are fallback-only.
 
@@ -137,14 +151,14 @@ dimensions, and this priority. Items absent from the atlas retain the old path.
 
 ## Entity materials
 
-`--build-entity-atlas` deterministically creates eleven 16x16 wrapping material
-swatches for ten passive/hostile mobs and the item fallback. Unlike the
+`--build-entity-atlas` creates twelve 16×16 wrapping material
+swatches for the eleven base mobs and the item fallback. Unlike the
 legacy portrait sheet, these tiles contain hide, fleece, feather, bone, skin,
 robe, or carapace patterns that remain coherent on every cuboid model part. The
 4x4 atlas and its metadata are written to `generated/entity_atlas.png` and
 `generated/entity_atlas.json` with nearest filtering.
 
-`--build-entity-skins` creates eleven original 64x64 runtime skins for ten mobs
+`--build-entity-skins` creates twelve original 64×64 skins for the eleven base mobs
 and the player under `generated/entity_skins/` plus
 `generated/entity_skins.json`. Each 4x4 skin
 contains named 16x16 regions for all six head faces, all six body faces,
@@ -152,6 +166,9 @@ primary and secondary limbs, detail, and fallback material. Head and body
 backgrounds come from continuous cube-space fields so adjacent faces remain
 coherent; eyes, mouths, muzzles, beaks, and other identifying features are
 drawn as explicit overlays. Output remains nearest-filtered pixel art.
+
+The separate Nether generator supplies the remaining eleven mob rigs,
+slime and four projectiles. See [model provenance](ASSET_SOURCES.md#entity-glbs).
 
 ## Entity models and actions
 
@@ -181,9 +198,9 @@ verify with `python3 tests/test_entity_models.py`.
    test.
 
 For third-party art, place files under `third_party/<pack>/`, retain the
-upstream license, and add it to the third-party table in `README.md`. Never copy assets from
+upstream license and update [asset sources](ASSET_SOURCES.md) and [credits](docs/licenses.md). Never copy assets from
 Minecraft or another game without a compatible license.
-# Entity model generation
+## Entity model generation
 
 Run `python3 tools/generate_entity_models.py --output assets/models/entities`
 and `python3 tools/generate_nether_models.py --output assets/models/entities`
@@ -285,12 +302,13 @@ QA retains the 2.60 seam threshold, adding separate axis metrics for OKLab color
 and alpha. Directional turf caps wrap horizontally; upright sprites retain their
 orientation. Periodic-origin selection translates the whole tile without copying
 borders or changing connected clusters. Regression checks cover 36 seeds across
-all 216 materials, malformed/imported PNGs, authorable knobs, provenance, compact
+the original material set, malformed/imported PNGs, authorable knobs, provenance, compact
 packing, color-independent geometry, linear-light mip values and leaf coverage.
 
 ## V5 recipes, structural masks and sequences
 
-`definitions/recipes.json` version 1 covers all 216 block materials. A recipe starts
+`definitions/recipes.json` version 1 combines local recipes with the imported
+Heaven definitions. A recipe starts
 with `base`, may inherit a parent, and adds ordered `texture`, `cracks`, `veins` or
 `cover` layers. Each layer has independent integer `seed`, `density` (0–1), `scale`
 (0.25–16), palette `role`, optional RGBA `color`, a named `mask`, and optional
@@ -299,7 +317,7 @@ unknown operations, invalid palettes and budget overflows fail explicitly. A chi
 recipe can use `overrides: {"mask-name": {"density": 0.35}}` (or a zero-based layer
 index string) to override inherited layer parameters without mutating its parent.
 
-Canonical drawing palette choices carry role IDs through all 216 generators;
+Canonical drawing palette choices carry role IDs through material generation;
 colors are applied after structure and periodic-cut decisions. Each default PNG
 has a matching `.semantic.json` containing roles, coverage/role/layer masks,
 property overrides, recipe digest and pixel digest. Atlas assembly rejects a

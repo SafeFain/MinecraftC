@@ -5,8 +5,8 @@ New projects can use [self-contained content packages](content-packages.md), wit
 one definition per file and optional code in the same source package.
 The [documentation index](README.md) links gameplay, build and compatibility guides.
 
-MinecraftC loads official compiled-in plugins and user packages before creating its
-renderer or opening a world. It follows the registry, dependency and event-bus
+MinecraftC starts the Vulkan loading screen, registers compiled-in providers and
+user packages, then builds the gameplay atlases and models before opening a world. It follows the registry, dependency and event-bus
 approach of mod loaders such as NeoForge, with a MinecraftC-specific C ABI. Java
 mods, JAR files, Mixins and NeoForge binaries are not compatible.
 
@@ -22,7 +22,8 @@ a package in private storage. The loader reads unpacked directories only. Packag
 The main menu's **Plugins** page lists builtin/user plugins, descriptions, versions, dependencies,
 load errors and enabled state. Changes take effect after restarting the game.
 `<user-data>/plugins.json` stores enable switches. `--safe-mode` disables all
-optional plugins for diagnosis; it cannot open worlds that require those plugins.
+optional plugins for diagnosis. A world that requires one of them will fail the
+ordinary compatibility check. Cancel recovery and restart normally to keep its content.
 
 Optional `mod.json` field `description` accepts a string or a language-code object
 such as `{"en_us":"Adds crystal recipes.","zh_cn":"添加水晶配方。"}`. Objects
@@ -64,13 +65,9 @@ The provider remains statically linked on mobile; this cache contains resources.
 
 Ordinary loading requires the exact gameplay plugin set and package fingerprint.
 Local mismatches can be reviewed and explicitly recovered, retaining a full original-world
-backup by default or discarding it on request; see [Saves and limits](#saves-and-limits). The addition
-of this provider makes worlds saved with the previous plugin set incompatible.
-They remain listed and require explicit warning confirmation and recovery
-to open with the current plugin set. Ordinary refusal performs no writes. Worlds
-created with Heaven disabled contain only the dimensions currently registered.
-Enabling Heaven later also changes that world's required set. Terrain generation
-uses global v21 / native Nether v1 / Heaven v9; save v23 preserves existing numeric content IDs.
+backup by default or discarding it on request; see [Saves and limits](#saves-and-limits). Adding or removing Heaven changes the required set.
+If you want to keep an existing world's Heaven content, restore the matching
+provider and restart before loading. Recovery can remove unavailable dimensions.
 
 ## Registered localization, travel and presentation
 
@@ -284,6 +281,22 @@ and the [C example](../examples/plugins/recipe_native/README.md).
 
 ## Native SDK and events
 
+### Tick timing and authority
+
+The host waits for required terrain before `MC_UPDATE_PRE`. Both update
+events receive a fixed 0.05-second interval. Expensive dimension or circuit
+work can resume on later render frames without another pre event. A normal
+commit dispatches `MC_UPDATE_POST` once. A fault or portal transition can
+interrupt that sequence. Avoid tying gameplay timers to render callbacks.
+
+Guest commands marked `MC_COMMAND_ALLOW_GUEST` are validated and queued on
+receipt. At input freeze the host checks the dimension epoch and actor state
+again, then dispatches in peer and action order. Use the actor supplied by
+the callback. Pending operations from a running tick flush at commit.
+See [host tick phases](runtime.md#host-tick-and-continuation).
+
+### Native packages and callbacks
+
 Include [`sdk/minecraftc/plugin.h`](../sdk/minecraftc/plugin.h) (C) or `plugin.hpp`
 (C++). Export `const MC_Plugin* MCPlugin_Query(uint32_t abi)` and return an ABI 1
 structure with matching manifest identity. Initialize every descriptor's `size`.
@@ -314,7 +327,7 @@ BREAK/PLACE/USE/DAMAGE PRE events can cancel default behavior before its invento
 tool or health effects. Cancellation is monotonic. DAMAGE PRE may change damage;
 ENVIRONMENT may change the supplied colors/intensities. Other event inputs are
 read-only. Corresponding POST events observe completed operations. UPDATE PRE/POST
-receive frame time. HUD callbacks draw bounded rectangles, UTF-8 text and registered
+receive the fixed host tick interval. HUD callbacks draw bounded rectangles, UTF-8 text and registered
 material icons in bottom-left coordinates using the current UI dimensions.
 
 The host offers player snapshots, loaded-block reads and queued block/item writes.
@@ -399,10 +412,10 @@ and configuration; builtin plugins carry a fixed behavior identifier. The networ
 signature is a discovery hint, not an authentication mechanism. Existing world-save
 fingerprints remain unchanged, including native files and configuration.
 
-LAN protocol 6 uses canonical IDs sorted by namespaced content key and maps them to
+LAN protocol v12 uses canonical IDs sorted by namespaced content key and maps them to
 each process's frozen local registry. SDK IDs are never reassigned. Guest profiles
-version 4 persist an item palette and keyed per-dimension state; versions 1–3 are
-refused without rewriting. Unknown content,
+store an item palette and per-dimension state. The host reads versions 5–7
+and writes v7. Unknown content,
 invalid stacks and incompatible protocol versions are rejected rather than replaced.
 
 Only the host runs gameplay callbacks. Clients may run initialization/shutdown,
@@ -504,10 +517,10 @@ See [native dimension example](../examples/plugins/dimension_demo/README.md).
 Save v27 stores dimension keys, policy revisions, generation selections and player
 states. The main world and Heaven retain existing directories; other dimension keys
 use segmented hex-encoded directories. Ordinary loads with missing dimensions/plugins/revisions refuse
-loading without writes. LAN v6 sends keys rather than local dimension handles and
+loading without writes. LAN v12 sends keys rather than local dimension handles and
 includes canonical dimension policy descriptions in admission fingerprints. Older
-protocols cannot join. Player profile v4 persists dimension-keyed positions/beds;
-older profiles (including the local LAN identity profile) are explicitly refused.
+protocols cannot join. Position and bed records use dimension keys.
+See [LAN profile compatibility](lan-multiplayer.md#playing-on-a-lan).
 Additional dimensions use generic terrain/LOD and Overworld environment presentation.
 The optional [worldgen V2 interface](plugin-extensions.md#batch-and-multilayer-lod-worldgen-extension-version-2)
 adds batch generation and multilayer/decorative LOD sampling. V1 dimension registration does not add portals, arbitrary spawn callbacks or species-specific natural spawn tables.

@@ -7,10 +7,29 @@
 #include "game/Localization.h"
 #include "plugins/ContentQueries.h"
 
-#include <array>
 #include <cmath>
 #include <exception>
 #include <utility>
+
+namespace {
+constexpr const char* commandLogName(CommandType type) {
+    switch (type) {
+        case CommandType::Help: return "/help";
+        case CommandType::Gamemode: return "/gamemode";
+        case CommandType::Teleport: return "/tp";
+        case CommandType::Time: return "/time";
+        case CommandType::GameRule: return "/gamerule";
+        case CommandType::Weather: return "/weather";
+        case CommandType::LocateBiome: return "/locate biome";
+        case CommandType::LocateStructure: return "/locate structure";
+        case CommandType::Give: return "/give";
+        case CommandType::Dimension: return "/dimension";
+        case CommandType::Experience: return "/experience";
+        case CommandType::Enchant: return "/enchant";
+    }
+    return "unknown";
+}
+}
 
 GameSession::CommandResult GameSession::executeCommand(
     const ParsedCommand& command, const Localization& localization,
@@ -28,9 +47,7 @@ GameSession::CommandResult GameSession::executeCommand(
         gameRuleDefinition(command.gameRule.id).support != GameRuleSupport::Implemented;
     if (worldMetadata.cheatsEnabled && command.type != CommandType::Help && !query &&
         worldMetadata.gameRules.boolean(GameRuleId::LogAdminCommands))
-        LOG_INFO("Executed local command " << (std::array<const char*, 11>{
-            "/help", "/gamemode", "/tp", "/time", "/gamerule", "/weather", "/locate biome", "/locate structure", "/give", "/dimension", "/experience"
-        }.at(static_cast<size_t>(command.type))));
+        LOG_INFO("Executed local command " << commandLogName(command.type));
     if (worldMetadata.cheatsEnabled && !feedbackEnabled && !query &&
         command.type != CommandType::Help && !feedbackToggle) {
         if (supportWarning && result.messages.size() > 1) result.messages.erase(result.messages.begin());

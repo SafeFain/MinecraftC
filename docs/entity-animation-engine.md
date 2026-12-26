@@ -22,6 +22,10 @@ The player rig shares the entity model runtime. Its pose controller reads
 `PlayerVisualState` for local and LAN movement, gestures and sleep. Changing
 perspective preserves the mixer timeline. A camera-space pose uses the two
 view sockets to place the visible arms without changing the full-body animation.
+The player looks along local −Z. Positive X pitch raises the head.
+Standing and crawling aim clamp to ±70 degrees. Swimmers pitch the whole
+body, and sleeping suppresses the head overlay. The rotation is applied
+before composing the head sockets, so attached features follow the pose.
 Player registration is independent of serialized entity IDs and per-dimension mob lifetimes.
 
 Appearance revision 7 retains motion revision 6 for all 23 native mob rigs.
@@ -45,7 +49,8 @@ selects one of three looks. Changing profession, becoming infected and recoverin
 keep the same seed. Juvenile villager rigs shorten limbs and raise the head-to-body
 ratio before global composition. The original half-height root scale remains.
 Only the current LAN protocol and entity schema are accepted.
-All pose interpolation is transient. Save v25 and profile v7 are unchanged.
+Pose interpolation is transient. [World and profile formats](saves-and-commands.md#compatibility-and-recovery)
+store the underlying game state independently of the animation graph.
 
 ## Validation
 

@@ -8,6 +8,20 @@ inline int run(const std::filesystem::path& assets) {
     using EntityAiScenarios::Scene;
     using EntityAiScenarios::PresentationMode;
     {
+        TestSupport::TemporaryDirectory root;
+        ScenarioSession session(root.path() / "saves");
+        SessionScenario::flatRuleScene(session);
+        SessionScenario::setCheats(session, true);
+        Localization localization;
+        runCommand(session, localization, "/gamerule log_admin_commands true");
+        auto& sword = session.inventory().slot(session.playerState().selectedSlot());
+        sword = {ItemId::IRON_SWORD, 1};
+        const auto result = runCommand(session, localization, "/enchant @s sharpness 2");
+        require(result.messages.size() == 1 && result.messages.front() == "message.enchant_success" &&
+                    sword.enchantment(EnchantmentId::Sharpness) == 2,
+                "Logged enchant command returns feedback and applies the selected level");
+    }
+    {
         Scene scene(assets,PresentationMode::Unset);
         WorldMetadata::PersistedEntity source;source.type=static_cast<uint16_t>(EntityType::Zombie);
         source.health=20;source.position={3.5,1,.5};source.pluginState=EnchantmentHitContext::write("{}","local",5);

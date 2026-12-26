@@ -67,7 +67,8 @@ and its explosion; fireballs still owned by monsters remain dangerous.
 
 Smelt ancient debris to scraps, combine scraps and gold into netherite ingots,
 and obtain/copy an upgrade template. A smithing table atomically consumes template,
-diamond equipment and ingot while preserving existing equipment wear. Netherite
+diamond equipment and ingot while preserving wear, enchantments, custom names
+and repair costs. Netherite
 tools/armor have their own durability and combat/mining properties; their dropped
 items resist burning.
 
@@ -75,9 +76,11 @@ A brewing stand has three bottle slots, ingredient, blaze-powder fuel and progre
 Brew fire resistance, strength, regeneration, healing, harming and weakness, with
 applicable extended/strong variants and splash forms. Effects save type, level and
 time; instant healing/harming reverse on undead. Weakness and a golden apple cure
-zombie villagers. No enchanting or lingering potions are included.
+zombie villagers. Lingering potions are unavailable. See [enchanting](enchanting.md)
+for equipment progression and treasure restrictions.
 
 Names and controls integrate with all ten languages, normal container gestures and
 touch controls. LAN validates distance, inventory inputs and actions on the server.
-Riding, navigation, runtime IDs and time already spent inside a gate are transient;
-exiting safely detaches riders rather than restoring a stale seat after reload.
+A [host checkpoint](block-updates.md#checkpoints-and-recovery) retains portal
+dwell, retry and cooldown state. Riding, navigation and runtime IDs are transient.
+Exiting detaches riders.

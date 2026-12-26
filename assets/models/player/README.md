@@ -10,6 +10,10 @@ skeleton, and nearest-filtered face-specific skin regions. It includes idle,
 walk, run, jump, fall, sneak-idle, sneak-walk, swim, crawl, swing, hurt,
 and death clips.
 
+The head is a cube with 0.5-unit sides. Keep local forward along −Z.
+[Player pose evaluation](../../../docs/entity-animation-engine.md#assets-and-combat)
+adds the camera pitch to the animated head before computing socket transforms.
+
 `socket:head`, `socket:face`, `socket:chest`, `socket:back` and `socket:waist`
 follow the head or torso. Each arm has a wrist socket (`socket:hand_l` or
 `socket:hand_r`) and a scaled first-person frame (`socket:view_arm_l` or

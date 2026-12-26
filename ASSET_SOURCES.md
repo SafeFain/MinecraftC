@@ -76,16 +76,17 @@ Rebuild the default-seed artwork from the repository root with
 ## Procedural entity materials
 
 - Logical names: cow, pig, sheep, chicken, zombie, skeleton, spider, blastling,
-  villager, zombie_villager, and item; semantic skins additionally include the
-  player
+  villager, zombie_villager, iron_golem and item. The skin manifest replaces
+  the item fallback with the player. The iron golem has a separate license record below.
 - Local paths: `assets/textures/generated/entities/`, `assets/textures/generated/entity_atlas.png`, `assets/textures/generated/entity_skins/`
 - Creator/tool: `tools/texture_generator.py --build-entity-atlas --build-entity-skins`
 - Creation date: 2026-07-27; semantic skins upgraded 2026-07-29; villager and
   zombie-villager materials added 2026-08-25
-- Seed and generator version: atlas and skin metadata record seed, generator
-  version 3, visual style, and format version
+- The current atlas and skin manifests record generator v5, seed 213785369,
+  style `bright-comfortable` and format version 1.
 - Visual references: https://www.minecraft.net/en-us/article/minecraft-mobs and the CC0 references recorded in `assets/textures/LICENSE.md`
-- License: original project-generated assets
+- License: see [entity textures](assets/textures/LICENSE.md#generated-entity-textures) and the family records below.
+
 ## Entity GLBs
 
 The files under `assets/models/entities/` are original, deterministic

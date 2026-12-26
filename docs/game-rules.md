@@ -39,7 +39,9 @@ and `javap -c -p`. No Mojang executable code is vendored.
 Implemented means the rule controls its corresponding existing MinecraftC mechanism.
 Partial means the description states concrete limitations. Unavailable rules can
 be queried, set and persisted, and emit an explicit missing-mechanic message.
-Nether portal rules control the built-in Overworld/Nether network in singleplayer and LAN. Redstone systems, command blocks and advancements remain unavailable.
+Nether portal rules control the built-in Overworld/Nether network in singleplayer and LAN. [Redstone](redstone.md) operates on the host tick clock. Command blocks and advancements remain unavailable.
+Some stored rules have no effect even when the corresponding gameplay exists.
+For instance, the host's LAN room switch controls PvP.
 
 | Rule (prefix `minecraft:` optional) | Old name | Default | Range | Support |
 |---|---|---|---|---|
@@ -110,25 +112,25 @@ Nether portal rules control the built-in Overworld/Nether network in singleplaye
 - **`advance_weather`:** Advance natural weather timers and let sleep clear weather; explicit weather commands remain available.
 - **`allow_entering_nether_using_portals`:** Allow Nether portal entry. Controls both directions of the built-in portal network.
 - **`block_drops`:** Allow mined blocks, container contents and explosion-destroyed blocks to drop items.
-- **`block_explosion_drop_decay`:** Reduce drops from block-origin explosions other than TNT. No such explosions currently exist.
+- **`block_explosion_drop_decay`:** Reduce drops from block-origin explosions other than TNT. The rule does not control exploding beds or anchors.
 - **`command_blocks_work`:** Enable command blocks; command blocks are not implemented.
 - **`command_block_output`:** Send command block execution feedback; command blocks are not implemented.
 - **`drowning_damage`:** Allow drowning damage to the player; breathing and other damage continue independently.
-- **`elytra_movement_check`:** Enable server Elytra movement validation; no Elytra or multiplayer validation exists. Legacy disableElytraMovementCheck is inverted.
+- **`elytra_movement_check`:** Enable server Elytra movement validation; there is no Elytra flight. Legacy disableElytraMovementCheck is inverted.
 - **`ender_pearls_vanish_on_death`:** Remove thrown Ender pearls when their owner dies; Ender pearls are not implemented.
 - **`entity_drops`:** Allow non-mob entities such as boats and minecarts to drop items when destroyed; these entities are absent.
 - **`fall_damage`:** Allow player fall damage.
 - **`fire_damage`:** Allow player fire and lava damage. Does not prevent ignition or damage to mobs.
 - **`fire_spread_radius_around_player`:** Fire aging/spreading radius: 0 stops fire ticks, -1 removes the distance limit. Only loaded edited fire is modeled; up to 256 fires tick per pass. doFireTick false/true sets 0/128; allowFireTicksAwayFromPlayer true/false sets -1/128. Last write wins.
-- **`forgive_dead_players`:** Neutral mobs forgive dead players; neutral-mob anger is not implemented.
+- **`forgive_dead_players`:** Neutral mobs forgive dead players; the rule does not reset provocation.
 - **`freeze_damage`:** Allow powder-snow freezing damage; freezing is not implemented.
 - **`global_sound_events`:** Broadcast distant global events; no global sound event system exists.
 - **`immediate_respawn`:** Respawn automatically through the normal respawn flow without the death screen.
 - **`keep_inventory`:** Keep inventory, armor, offhand and all experience on death; otherwise drop inventory normally, reset experience and drop `min(7 × level, 100)` experience points.
 - **`lava_source_conversion`:** Allow supported flowing lava between two source neighbors to become a source.
 - **`limited_crafting`:** Restrict crafting to unlocked recipes; recipe unlocking is not implemented.
-- **`locator_bar`:** Show multiplayer locator bar; multiplayer tracking is not implemented.
-- **`log_admin_commands`:** Log successful local mutating command types through the logger; no server administration broadcast exists.
+- **`locator_bar`:** Show multiplayer locator bar; the LAN roster displays names without a locator bar.
+- **`log_admin_commands`:** Log the command name after local execution, excluding help and rule or experience queries. This does not broadcast to other players or enable file logging.
 - **`max_block_modifications`:** Limit blocks modified by fill/clone; these commands are absent.
 - **`max_command_forks`:** Limit execute command forks. Official 1.21.11 binary accepts 0; execute is absent.
 - **`max_command_sequence_length`:** Limit command-chain length; command chains are absent.
@@ -139,20 +141,20 @@ Nether portal rules control the built-in Overworld/Nether network in singleplaye
 - **`mob_explosion_drop_decay`:** Reduce Blastling explosion block drops with probability 1/explosion power.
 - **`mob_griefing`:** Allow Blastling explosions to destroy blocks; explosion damage still applies. Villager harvesting/replanting and dropped-food collection also require this rule. Other Java mob block interactions remain absent.
 - **`natural_health_regeneration`:** Allow food-based natural healing. Hunger depletion and starvation continue independently.
-- **`player_movement_check`:** Enable multiplayer movement validation; no multiplayer validation exists. Legacy disablePlayerMovementCheck is inverted.
+- **`player_movement_check`:** The host simulates guest movement independently of this setting. Legacy disablePlayerMovementCheck is inverted.
 - **`players_nether_portal_creative_delay`:** Creative Nether portal delay in ticks, applied by the authoritative simulation.
 - **`players_nether_portal_default_delay`:** Survival Nether portal delay in ticks, applied by the authoritative simulation.
-- **`players_sleeping_percentage`:** Single-player sleep skips the night when the percentage is at most 100. Higher values prevent the skip. Heaven travel is independent.
+- **`players_sleeping_percentage`:** In LAN play, count living non-spectators in each dimension separately. Multiply by the percentage, round up and require at least one sleeper. A sleeper must request morning. In single-player, values above 100 prevent skipping.
 - **`projectiles_can_break_blocks`:** Allow projectile destruction of supported fragile blocks; such projectile interactions are absent.
-- **`pvp`:** Allow player-versus-player combat; multiplayer is absent.
+- **`pvp`:** Stored for compatibility. Use the [LAN room switch](lan-multiplayer.md#playing-on-a-lan), which starts off.
 - **`raids`:** Enable raids; raids are absent. Legacy disableRaids is inverted.
 - **random_tick_speed** controls independent draws per active 16³ section within 128 horizontal blocks. The default is 3. Farmland, wheat, saplings, Nether wart, lit redstone ore, natural leaves and lava ignition share the draws. Zero stops these random effects. Scheduled flow and furnaces continue. Configured values above 4096 are retained with a visible effective limit of 4096. A slice of 16384 draws can resume within the same tick.
-- **`reduced_debug_info`:** Hide coordinates, chunk counts and GI statistics from the gameplay window title; FPS remains visible.
+- **`reduced_debug_info`:** Hide the F3 panel, live performance chart and title-bar coordinates, chunk counts and GI statistics. FPS remains visible.
 - **`respawn_radius`:** Search up to 16 safe loaded columns in the horizontal square around world spawn; otherwise use world spawn. Valid beds override the radius.
 - **`send_command_feedback`:** Show successful command feedback. Queries/help/errors and support warnings remain visible; toggling this rule acknowledges once.
 - **`show_advancement_messages`:** Announce advancements; advancements are absent.
 - **`show_death_messages`:** Show the local player death message without changing the death or respawn flow.
-- **`spawner_blocks_work`:** Enable spawner blocks; spawners are absent.
+- **`spawner_blocks_work`:** This setting does not control the built-in Nether spawners.
 - **`spawn_mobs`:** Allow natural mob spawning and first-load village population in the Overworld. Existing entities and spawn eggs are independent. Re-enabling retries pending population without duplicating loaded entities.
 - **`spawn_monsters`:** Allow natural hostile spawning. Does not delete existing hostiles or block spawn eggs.
 - **`spawn_patrols`:** Enable patrol spawning; patrols are absent.
@@ -163,6 +165,6 @@ Nether portal rules control the built-in Overworld/Nether network in singleplaye
 - **`spread_vines`:** Allow vine growth; vine random growth is absent.
 - **`tnt_explodes`:** Allow primed TNT to explode at the end of its fuse; disabled TNT disappears without an explosion.
 - **`tnt_explosion_drop_decay`:** Reduce TNT block drops with probability 1/explosion power when true, default false. Explosion drops remain capped at 32 stacks.
-- **`universal_anger`:** Share neutral-mob anger with all players; neutral anger is absent.
+- **`universal_anger`:** This setting does not spread provocation to other players.
 - **`water_source_conversion`:** Allow supported flowing water between two source neighbors to become a source.
 - **`DayNightDuration`:** MinecraftC extension: day/night duration in seconds, 1–4294967295. Also accepts minecraftc:day_night_duration.

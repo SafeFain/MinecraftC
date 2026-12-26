@@ -93,8 +93,8 @@ concurrently or repeatedly on generation/cache/LOD workers. Use immutable data a
 hashes; never use scheduling, mutable RNG, host mutations or GPU operations. Returned strings
 must remain valid until the host copies the output after the callback.
 Changing seeded output requires a structure revision and an explicit generation-version decision;
-builtin generation remains Overworld v20 / Heaven v9 in this change.
-`locate` and `/locate namespace:structure` use the same acceptance algorithm without loading
+see [current generation requirements](saves-and-commands.md#compatibility-and-recovery).
+`locate` and `/locate structure namespace:structure` use the same acceptance algorithm without loading
 chunks; search radius is at most 8192 blocks.
 
 Loot tables have a key/revision and 1–256 entries (chance 0–100, minimum ≤ maximum ≤ stack limit).
@@ -164,7 +164,7 @@ wear. Survival wear requires a durable held item. Cooldowns are per actor/action
 for the session, continue across travel and clear when leaving/reopening a world.
 There are at most 256 action definitions. The explicit `teleport` API queues a host-authorized
 safe same-dimension move. Dimension switching remains available through the dimensions API.
-LAN v6 synchronizes host cooldown/time state; right-use already routes through host actor input.
+LAN v12 synchronizes host cooldowns and time policies. Use actions route through host actor input.
 Client preview and its target marker use the local replica and never consume items or cooldown.
 
 ### Action V2

@@ -76,6 +76,25 @@ target. No changes are needed to worlds, network profiles or plugin manifests.
   water fades toward lit scatter at a grazing angle, while nearby shallows
   keep their transparency. This approximation needs no distance image. All enhanced toggles remain independent of material shading.
 
+## Menu and HUD rendering
+
+The startup island uses the presentation path while gameplay resources load.
+In the main menu, animated teal cubes provide the background. Pause, sleep,
+inventory and workstation panels can use the current world as their backdrop.
+The UI marks the boundary before drawing foreground controls and text, so the
+blur samples the background without blurring labels.
+
+On frames with glass panels the Vulkan backend captures the backdrop,
+filters it horizontally and vertically and composites it through the panel
+edges. The blur targets use half resolution on desktop, quarter resolution
+on mobile or Low. If the format cannot be filtered or allocation fails,
+rounded controls remain usable. Chat and the in-game hotbar use translucent
+panels without requesting a separate glass pass.
+
+See [runtime architecture](runtime.md#locating-renderer-and-performance-work)
+for renderer ownership. Compare gameplay frames with the same menu state
+when using the [performance recorder](performance.md).
+
 ## Reproducible checks
 
 Build the optional Vulkan benchmark in Release. Run each measurement three

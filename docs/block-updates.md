@@ -54,6 +54,8 @@ the surrounding sections within six steps. Unknown paths wait on the missing
 chunk and are checked again when it becomes active. Reconnecting a
 trunk before the check protects the leaf. BlockDrops controls natural drops.
 
+## Host tick scheduling
+
 The host accumulates integer nanoseconds and starts at most four new 50 ms
 ticks per frame. A 4 ms soft time budget permits yielding after entity updates,
 weather, block entities, ordinary updates, each circuit phase, piston reactions,
@@ -73,6 +75,11 @@ the update. A continuation never repeats pre. The host requests an eight-chunk
 simulation radius around players in streamed worlds, independently of view
 distance. The streamer uses the union for generation and separate sets for
 rendering and simulation.
+
+## Simulation diagnostics
+
+For frame time, GPU work and worker queues, use the [performance recorder](performance.md).
+For an individual timer or delayed neighbor update, start here.
 
 Press F3 in local gameplay to toggle the host timing overlay and a 9 by 9 map
 of queued non-circuit timers around the player. The overlay reports rolling
@@ -94,6 +101,8 @@ a sample taken during a partial host tick. Parked chunks are outside the
 live queue. The export groups events on demand and keeps no pressure history.
 The [II] and [*] indicators denote pause and trace respectively. Registration sequence and instance identity distinguish executions
 at the same coordinate.
+
+## Checkpoints and recovery
 
 Storage v27 includes dynamic flow overrides, pending fluid registration order,
 protected leaves, gravity, support and leaf checks, circuit state, button and
@@ -140,6 +149,8 @@ renamed, before completing outstanding renames. A missing or damaged partition
 stops recovery. Files staged before the manifest was published are ignored.
 Piston motion journals and entity transfer records retain their own recovery
 paths.
+
+## Reproducing simulation workloads
 
 The session test accepts an optional output directory with
 `session_flow_tests --gamerule-tests <assets> <output-directory>`.

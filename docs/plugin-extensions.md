@@ -7,8 +7,9 @@ interfaces through `MC_Host::query_extension`. Include
 `Host::blockShapes()` helpers.
 Unsupported names/versions return null. Set every descriptor's `size` and check
 return codes. Registrations are copied, transactional and frozen before play.
-Native desktop packages can use all interfaces; compiled-in packages use the same
-contracts on mobile. Portable data packages support entity definitions, flat
+Desktop libraries, [approved Android arm64 packages](../android/README.md#plugin-installation)
+and compiled-in providers use the same extension contracts. On iOS, native code
+must be compiled into the application. Portable data packages support entity definitions, flat
 terrain generators and declarative render resources/passes.
 
 ## Entities
@@ -99,7 +100,7 @@ approximate builtin terrain. Column height describes the generator before modifi
 Generator/modifier keys, author revisions, parameter bytes and order contribute to
 full cache identities; old base/LOD caches are rebuilt on a mismatch. Bump the
 registration's revision whenever its deterministic output changes. Plugin output
-has its own saved identity: unchanged builtin generation remains v20/Heaven v9.
+has its own saved identity: see [generation requirements](saves-and-commands.md#compatibility-and-recovery).
 Additional dimensions use the [dimension registration extension](plugins.md#dimension-registration-abi-1-extension-version-1). No automatic generation migration is supplied.
 
 A portable flat generator is configured as:
@@ -306,8 +307,8 @@ Family policies and geometry participate in the gameplay handshake.
 
 ## Compatibility and regression checks
 
-Save v27 stores keyed entities and dimension state. Other versions cannot open. LAN protocol 12 retains dimension keys to entity/state/terrain replication
-and the complete world generation table; older peers are incompatible. Registrations and author behavior identifiers
+Save v27 stores keyed entities and dimension state. Other versions cannot open. LAN protocol v12 uses dimension keys for entity, player and terrain replication.
+Peers must agree on the generation table and protocol version. Registrations and author behavior identifiers
 participate in the existing exact gameplay handshake. Visual-only render packages
 can differ across peers, while entity/generator registrations require gameplay scope.
 The original ABI 1 table offsets and legacy native-entry support remain unchanged.

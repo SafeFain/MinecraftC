@@ -86,5 +86,14 @@ Xcode from applying `-no_exported_symbols` to the final app. Release archives
 use the `non-global` strip style: local symbols are removed, while the global
 MoltenVK entry required by SDL remains available to `dlsym`.
 
-Worlds, settings, and logs use the application preference directory. Assets and
-the GPL/MoltenVK license texts are read-only Bundle resources.
+## Data and diagnostics
+
+Worlds and settings use the application preference directory. Assets and
+the GPL/MoltenVK license texts are read-only bundle resources. External
+plugins can supply data. Native code must be compiled into the app.
+
+Export from **Settings → Performance**. Look in the app's `Documents/performance`
+folder in Files, then copy the report directory to a desktop for
+[offline analysis](../docs/performance.md#retrieve-and-compare-results).
+If the Documents path is unavailable the app falls back to private storage.
+See [touch layout](../docs/controls.md#touch-layout) for in-game customization.

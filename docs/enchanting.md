@@ -4,7 +4,7 @@ Equipment carries applied enchantments, stored book enchantments, a UTF-8 custom
 
 The 32 native enchantments are defined separately by level, weight, exclusions, applicability and acquisition source. Enchanting tables exclude treasure enchantments. Librarian offers are stable per villager; fishing and existing chest pools can supply books and enchanted equipment. Soul Speed is restricted to bastion rewards and piglin barter; Swift Sneak uses jungle ruins in this game's existing structure set.
 
-Craft paper from reeds, books from paper/leather, bookshelves, iron blocks, an enchanting table and an anvil. Lapis veins use an independent coordinate seed domain after existing ore decisions. Global generation 22 retains seed layout, Heaven 9 and Nether terrain 1. Older generation worlds remain visible but cannot be played or rewritten by a refused load.
+Craft paper from reeds, books from paper/leather, bookshelves, iron blocks, an enchanting table and an anvil. Lapis veins use an independent coordinate seed domain after existing ore decisions. Generation v22 introduced lapis. Current generation v23 retains those veins and adds redstone. Older generation worlds remain visible but cannot be played or rewritten by a refused load.
 
 An enchanting table accepts one eligible item and lapis. Up to 15 unobstructed bookshelves affect the three offers. The displayed requirement differs from payment: the options consume 1/2/3 levels and lapis. Reopening retains the player's enchanting seed; a successful enchant changes it.
 
@@ -16,7 +16,10 @@ Mending considers the selected main hand, offhand and armor, randomly choosing d
 
 Frost Walker creates persisted, scheduled frosted ice without loading distant chunks. Mining, melee, arrows, armor protection, breathing, movement and fishing consume their relevant enchantment levels. `/enchant <targets> <enchantment> [level]` requires cheats; Creative provides all stored book variants.
 
-World writes use format 24 (reads 22/23), player profiles use 7 (reads 5/6), and LAN uses protocol 9. Generation compatibility remains independent of storage readability. Cursor, crafting and station inputs are durable player state and are returned when the window closes. The plugin ABI remains 1.
+Worlds require storage v27 and generation v23. LAN uses protocol v12.
+Guest profiles write v7 and also read v5/v6. See [compatibility and recovery](saves-and-commands.md#compatibility-and-recovery).
+
+Cursor, crafting and station inputs are durable player state and are returned when the window closes. The plugin ABI remains 1.
 
 Original procedural materials are documented in `assets/textures/LICENSE.md`; no Mojang art or audio is distributed.
 

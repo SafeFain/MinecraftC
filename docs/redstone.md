@@ -15,27 +15,27 @@ Levers and redstone blocks supply continuous power. Existing wood/stone buttons,
 arrow-triggered wood buttons, wood/iron doors and TNT use the same directional
 signal queries. Multiple inputs use their maximum strength.
 
-- Torches invert their support's power after2 game ticks. Eight off transitions
-  within60 active ticks burn a torch out for160 active ticks.
-- Repeaters face from input to output, restore strength15 and cycle through1–4
+- Torches invert their support's power after 2 game ticks. Eight off transitions
+  within 60 active ticks burn a torch out for 160 active ticks.
+- Repeaters face from input to output, restore strength 15 and cycle through 1–4
   redstone ticks on interaction. Side repeaters/comparators lock them. A short
   on pulse receives the configured minimum output duration.
 - Comparators face from rear to front. Interaction toggles comparison/subtraction;
-  rear and side signals are sampled with a2-game-tick delay. Chests, furnaces and
+  rear and side signals are sampled with a 2-game-tick delay. Chests, furnaces and
   brewing stands report normalized inventory fullness, including through one
-  conductive block; strength15 on that block takes precedence. Inventory changes
+  conductive block; strength 15 on that block takes precedence. Inventory changes
   invalidate comparator readings without firing observers.
-- Observers watch their front and pulse out their back:2 ticks of delay followed
-  by2 ticks at strength15. Repeated notifications coalesce; chunk loading does not
+- Observers watch their front and pulse out their back after a delay of 2 ticks.
+  The pulse lasts 2 ticks at strength 15. Repeated notifications coalesce; chunk loading does not
   count as a block change.
-- Lamps turn on immediately when their circuit commits, and turn off after4 ticks
+- Lamps turn on immediately when their circuit commits, and turn off after 4 ticks
   without power. TNT is handed to the existing authoritative ignition queue once.
 
 ## Pistons
 
 Ordinary and sticky pistons work in all six directions. They validate the entire
-chain before moving up to12 blocks;13 movable blocks, unavailable chunks, world
-bounds or an immovable block block the push. Containers, spawners, bedrock,
+chain before moving up to 12 blocks. The push fails if it would move more blocks,
+reach an unavailable chunk, cross a world boundary or hit an immovable block. Containers, spawners, bedrock,
 obsidian, portals and protected workstations block movement. Fragile attachments
 break once; ordinary movable block states retain their orientation/state.
 
@@ -63,18 +63,17 @@ stale epochs are ignored and malformed/out-of-order fragments are rejected.
 
 ## Survival and compatibility
 
-Generation23 adds normal/deepslate redstone ore with independent seeded veins,
+Generation v23 adds normal/deepslate redstone ore with independent seeded veins,
 iron-pickaxe harvesting, XP, Fortune and Silk Touch. Lit ore emits light, not a
 redstone signal. Underground slime chunks provide the three slime sizes and
 slimeballs; Peaceful suppresses spawning/splitting. Sticky pistons and all circuit
 components have survival recipes; redstone blocks can be packed/unpacked.
 
-IDs are appended. World format 27 and LAN 12 carry circuit state; generation23 is
-required for play. Profile7, plugin ABI1, Heaven9 and Nether terrain1 are unchanged.
-Older generation worlds remain inspectable and incompatible; refusal does not
-write or migrate their files.
+World storage v27 and LAN protocol v12 carry circuit state. See
+[compatibility and recovery](saves-and-commands.md#compatibility-and-recovery)
+for generation and player profile requirements.
 
-The behavior target is common Java1.21.11 circuits. Quasi-connectivity, zero-tick
+The behavior target is common Java 1.21.11 circuits. Quasi-connectivity, zero-tick
 or duplication exploits, update-order tricks, sticky short-pulse block spitting,
 slime-block structures and swamp/moon slime spawning are outside this feature.
 

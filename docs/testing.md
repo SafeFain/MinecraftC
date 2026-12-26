@@ -28,6 +28,31 @@ tests share the `vulkan_device` resource lock. Their runner has a 220-second
 budget, including both default and Natural texture runs; CTest allows 240 seconds
 so the runner can print a timeout diagnostic before the outer timeout.
 
+## Finding a focused scenario
+
+Several scenarios share one executable. Use the registered CTest name to
+select the scenario and supply its asset paths and fixtures automatically.
+For example, the enchantment command and workstation cases use this sequence
+in a configured desktop build.
+
+```sh
+cmake --build build-local --config Release --target session_flow_tests
+ctest --test-dir build-local -C Release -R '^enchantment_integration$' --output-on-failure
+```
+
+| Change | Registered examples |
+|---|---|
+| Command parsing and host execution | `cheat_gamemode_command_parsing`, `game_session_flow`, `gamerule_integration` |
+| Equipment and orbs | `enchantment_integration`, `experience_integration` |
+| Input profiles and UI routing | `client_settings_bindings_and_inventory_gestures`, `application_input_routing` |
+| Replication and motion | `lan_gameplay_authority`, `lan_game_replica`, `redstone_lan_atomic_motion` |
+| Adapter use and module ownership | `api_dependency_boundaries`, `module_dependency_boundaries` |
+
+See [test registrations](../cmake/MinecraftCTests.cmake) for the owning
+targets and [simulation workloads](block-updates.md#reproducing-simulation-workloads)
+for timing and replay tools. A performance report describes a workload.
+A regression scenario checks a particular contract.
+
 ## Files and failure diagnosis
 
 `minecraftc_add_test` launches each invocation through `tests/run_test.py`.
@@ -123,10 +148,46 @@ change without invalidating that algorithm.
   case protects both host variants and the buried-only exposure gate at the four
   chunks adjoining the origin; full-generation equivalence covers determinism.
 
-The original audit is a baseline, not a certification of the repaired tree.
-The [104-row follow-up ledger](testing-audit-followup.csv) preserves its original
-judgments/line references and distinguishes repaired, retained-contract and
-pending-validation dispositions; these statuses are not a new A/B/C rating.
-[Contract decisions](testing-contract-review.md) explain retained exact assertions,
-coverage ownership and the public session composition boundary. Modified scenarios
-must complete validation before their ledger status becomes implemented.
+## Coverage ownership
+
+- Weather unit checks own seeded state and precipitation. Command/rule integration
+  owns `/weather`, paused weather and sleep behavior; SaveStore tests own weather
+  round trips. Repeating all three in WeatherTests would duplicate coverage.
+- ModelAsset tests own hierarchy composition, weight normalization and named clip
+  lookup. ModelAnimation tests own interpolation/pose sampling. Registry tests own
+  resource reuse and fallback events; event crossing is derived from the published
+  action definition, with authoritative timing independently covered by combat tests.
+- Multiplayer simulation checks multiple actor views and targeting/independent
+  dimensions. AI tests own navigation/fairness; combat timing tests compare real,
+  null and absent presentation and inject misleading presentation timings. These
+  protect different integration failures.
+- Catalog operations and staged recovery transactions are separate CTests.
+  Recovery progress is driven to a deadline; it does not assume 100 internal steps.
+- The no-plugin Nether scenario verifies absent optional registries and unavailable
+  Heaven, in addition to running native generation. It is no longer only a missing
+  fixture argument.
+- Heaven comparisons use [frozen v9 sources](../tests/reference/heaven_v9/README.md).
+  Preserve the original manifest and compare boundary writes after application.
+  Avoid deriving the expected result from the provider under test.
+
+## Composition, isolation and failure handling
+
+Session scenarios supply real workers, transports, dimension and guest factories
+through GameSessionServices. Normal application construction still owns its
+collaborators. Factories transfer ownership; external services must outlive the
+session. Tests observe the collaborators they supplied and invoke actual loading,
+interaction, save, fishing, portal and network operations. No GameSession, World or
+LodTerrainSystem test friendship, private container getter or injected completion
+queue remains. Live-world scenarios must not reload metadata as a state-setting
+shortcut: that destroys inactive dimensions and transient entity IDs. Beds/anchors
+use real interactions, and Heaven safe positions use a grounded save.
+
+Faulted room closure forwards the original plugin fault to connected clients
+while refusing profile/metadata writes. A generic socket-close message must not
+erase that diagnostic; the LAN integration exercises this public shutdown path.
+
+Nonblocking network and streaming integration needs condition polling. Use a real
+deadline and a short scheduling yield, or a worker barrier when the test controls
+the work. Simulation tick counts are virtual time, not wall-clock sleeps. The
+30 ms platform test releases a deliberately held sharing lock to exercise transient
+atomic-replace retry behavior; it does not guess when a background operation ended.

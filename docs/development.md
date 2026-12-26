@@ -4,6 +4,9 @@ Follow the architecture boundaries and checks below, together with the
 [task workflow](task-workflow.md). See [building](building.md)
 for platform prerequisites; run commands from the repository root.
 
+For the ordering of startup, world loading, gameplay frames and saves,
+start with [runtime architecture](runtime.md).
+
 ## Source map
 
 | Area | Entry points |
@@ -12,6 +15,11 @@ for platform prerequisites; run commands from the repository root.
 | Terrain, streaming, meshing | `src/world/`, `src/threading/` |
 | Gameplay and persistence | `src/game/`, `src/player/`, `src/entity/` |
 | Plugins and public SDK | `src/plugins/`, `sdk/minecraftc/`, [authoring guide](plugin-development.md) |
+| LAN protocol and profiles | `src/network/`, `src/app/GameSessionLan*.cpp`, `GameSessionClient.cpp` |
+| Fixed ticks and persistence | `GameSessionUpdate.cpp`, `GameSessionPersistence.cpp`, [block updates](block-updates.md) |
+| Models and poses | `src/model/`, `src/entity/EntityModelRegistry.cpp`, `src/player/PlayerRenderer.cpp` |
+| Capture and diagnostics | `src/debug/Performance*.h`, `src/app/Application.cpp`, [profiling](performance.md) |
+| Audio | `src/audio/`, `src/platform/sdl/`, [playlists](../assets/audio/README.md) |
 | Renderer | `src/renderer/`, `src/renderer/backend/vulkan/` |
 | Platform adapters | `src/platform/sdl/`, `src/platform/native/` |
 | UI and localization | `src/ui/`, `assets/lang/` |
@@ -25,12 +33,21 @@ declare its permitted includers in
 [MinecraftCBoundaries.cmake](../cmake/MinecraftCBoundaries.cmake). The
 `module_dependency_boundaries` test checks source and header ownership, target
 dependency direction, and header consumers. See the
-[modularization roadmap](modularization.md).
+[module boundaries and named-module builds](modularization.md).
 
 Keep SDL, native OS and Vulkan APIs inside their existing adapters. Public
 gameplay, UI and rendering contracts stay backend-neutral. GPU resources
 belong to the main/render thread. Preserve serialized IDs and generation
 determinism.
+
+## Keeping contracts in sync
+
+| When changing | Review together |
+|---|---|
+| World storage and generation | `GameRules.h`, `WorldGenContext.h`, [format table](saves-and-commands.md#compatibility-and-recovery), partition and cache compatibility |
+| LAN replication | `Protocol.h`, `EntityProtocol.cpp`, `PlayerProfile.cpp`, [admission](lan-multiplayer.md) and independent identity reads |
+| Gameplay plugin APIs | `sdk/minecraftc/`, [extension versions](plugin-development.md#negotiate-extensions), registration rollback, fingerprints and examples |
+| Assets or a direct dependency | [Asset sources](../ASSET_SOURCES.md), [licenses and About](licenses.md#checking-the-inventory), mobile and desktop packaging |
 
 ## Validation and tools
 
@@ -52,7 +69,8 @@ cmake --build build-local -j2
 ctest --test-dir build-local -L vulkan --output-on-failure
 ```
 
-These tests check GI and model fog/UV sampling on a real Vulkan device. They use
+Readbacks cover GI, model fog and UV sampling, equipment, redstone, Natural Pixels,
+plugin rendering and Heaven on a Vulkan device. They use
 an existing display, or Xvfb on headless Linux. Set `MINECRAFTC_TEST_XVFB=1` to
 force Xvfb when the inherited display is unavailable. A missing display and
 missing Xvfb produce an explicit skip; scene failures and Vulkan validation

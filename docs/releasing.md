@@ -25,9 +25,18 @@ Windows produces separate `MinecraftC-<version>-windows-x86_64.zip` and
 `MinecraftC-<version>-windows-arm64.zip` portable packages. The Windows matrix
 builds and runs CTest on `windows-2025` (x64) and `windows-11-arm` (native ARM64),
 using the pinned Vulkan SDK 1.4.350.0 installer and checksum for each architecture.
-Each job checks the installed executable's PE machine type, version, assets and
+Each job checks the installed executable's PE machine type, GUI subsystem, version, assets and
 dependencies before packaging. Both Windows jobs must pass before publication;
 both ZIPs are included in the release assets and `SHA256SUMS`.
+
+## Which version to compare
+
+For a source value of `1.5.0-rc.1`, the menu and `--version` display
+`1.5.0-RC.1`, the tag is `v1.5.0-rc.1` and the mobile build number is
+`105003001`. Plugin game-version checks use the source prerelease string
+or the numeric core for a release. A release bump alone does not change the
+[world, LAN or profile formats](saves-and-commands.md#compatibility-and-recovery).
+Reconfigure the build after editing `VERSION` so compiled metadata matches.
 
 Android versionCode and Apple bundle build numbers use
 `(major * 10000 + minor * 100 + patch) * 10000 + channel * 1000 + iteration`,

@@ -3,7 +3,7 @@
 This guide takes a plugin from an example package to a distributable build.
 For installation, manifest fields and world recovery, start with
 [the loader reference](plugins.md). Public declarations in
-[`plugin.h`](../sdk/minecraftc/plugin.h), [`extensions.h`](../sdk/minecraftc/extensions.h)
+[`plugin.h`](../sdk/minecraftc/plugin.h), [`extensions.h`](../sdk/minecraftc/extensions.h),
 [`capabilities.h`](../sdk/minecraftc/capabilities.h), and
 [`recipes.h`](../sdk/minecraftc/recipes.h) define the exact C layouts.
 Use a source checkout for source, build and test links in this documentation;
@@ -152,6 +152,7 @@ block/item IDs are launch/session-local; persist stable keys and author revision
 
 | Example | What to learn |
 |---|---|
+| [package_demo](../examples/plugins/package_demo/README.md) | One definition per file, localization and compiled-in delivery |
 | [example_content](../examples/plugins/example_content) | Data materials, blocks/items, recipe |
 | [native_demo](../examples/plugins/native_demo) | C ABI, events, HUD, commands and per-actor cooldown |
 | [entity_demo](../examples/plugins/entity_demo/README.md) | Custom mob decisions, model, spawn egg and override |
@@ -162,7 +163,7 @@ block/item IDs are launch/session-local; persist stable keys and author revision
 | [block_shapes_data](../examples/plugins/block_shapes_data/README.md), [block_shapes_demo](../examples/plugins/block_shapes_demo/README.md) | JSON/native shape families and boxes |
 | [capability_demo](../examples/plugins/capability_demo/README.md), [capability_native](../examples/plugins/capability_native/README.md) | Behavior, structures, actions, environment and presentation |
 | [render_demo](../examples/plugins/render_demo/README.md) | Host-owned render resources, shaders and stages |
-| [recipe_demo](../examples/plugins/recipe_demo/README.md), [recipe_native](../examples/plugins/recipe_native/README.md) | Item groups, shapeless crafting and furnace experience in data and C |
+| [recipe_demo](../examples/plugins/recipe_demo/README.md), [recipe_native](../examples/plugins/recipe_native/README.md) | Item groups, crafting, smelting, brewing and smithing in data and C |
 
 ## Compatibility, testing and distribution
 
@@ -194,6 +195,7 @@ Before distribution, test a clean install, disable/restart, missing dependencies
 save/reopen and version mismatch. Include manifest, libraries/data, all referenced
 assets, dependency requirements and license/provenance notices. Do not include
 local config, saves, build trees or generated test evidence. Diagnose failed load
-via **Plugins** status and `<user-data>/minecraftc.log`; common causes are ID/path
+via **Plugins** status or captured diagnostic output. File logging is off by default.
+Common causes are ID/path
 mismatch, missing platform library, unsupported API/version, undeclared foreign
 references, invalid resources or an exception escaping native code.

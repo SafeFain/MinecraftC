@@ -26,6 +26,17 @@ GPL-3.0-only except for third-party components and assets that identify a
 different license; their notices remain beside the corresponding source or
 asset and are summarized in [third-party licenses](../docs/licenses.md).
 
+## Data and diagnostics
+
+The arm64 APK targets Android 10 (API 29) and newer. The app uses packaged
+assets and private preferences for worlds, settings and installed plugins.
+[Touch profiles](../docs/controls.md#touch-layout) can be edited in Settings.
+
+For a frame capture, use **Settings → Performance** and export recent samples.
+The app prefers its external files directory for reports. See the
+[ADB retrieval command](../docs/performance.md#retrieve-and-compare-results)
+and private-storage fallback. Plugin imports use the separate flow below.
+
 ## Plugin installation
 
 In **Plugins → Import ZIP**, select a ZIP containing one package with `mod.json`

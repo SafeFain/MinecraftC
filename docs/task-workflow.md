@@ -101,4 +101,5 @@ It is an explicit local-workspace tool, not a CI dependency on ignored context f
 
 See `docs/tasks/evidence-gaps.md`. Unrecoverable history remains explicitly unknown;
 fresh verification establishes present behavior and cannot prove earlier execution order.
-The current instruction authorizes this remediation, not earlier unrelated Git actions.
+Record authorization from the instruction that applies to each task. Later
+maintenance does not establish authorization for earlier Git actions.

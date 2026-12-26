@@ -10,17 +10,41 @@
 | Android / iOS | Application-private preference directory |
 
 On desktop, an existing `saves/` in the launch directory takes precedence and
-that launch directory becomes the user-data root. Otherwise, user data is the
-parent of the default save directory above. Settings, logs, `mods/`, `plugins.json`
-and `config/plugins/` use this root. Mobile paths come from SDL preferences.
-Assets are read-only and resolved separately from the executable/package.
+that launch directory becomes the user-data root. Otherwise, user data is the parent
+of the default save directory above. Mobile paths come from SDL preferences.
+Assets are read-only and resolved separately from the executable or package.
+
+| Relative to the data root | What to look for |
+|---|---|
+| `saves/options.txt` | Graphics, sound, language and [device profiles](controls.md#local-profiles) |
+| `saves/<world>/` | World metadata, partitions, dimension data and guest profiles under `players/` |
+| `saves/.plugin-recovery/` | Staged conversions and retained originals |
+| `lan-identity` | Local identity and credential for rejoining a host |
+| `mods/`, `plugins.json`, `config/plugins/` | Installed packages, enable switches and plugin configuration |
+| `minecraftc.log` | Optional log when file output is enabled at build time |
+| `performance/` | Desktop [capture reports](performance.md#retrieve-and-compare-results). Mobile exports have separate destinations. |
+
+To copy a world, close it first and copy the entire world directory. A chunk
+file alone omits the metadata, player state and other partitions. Keep the
+matching gameplay packages and their configuration available. Keep identity
+files private when sharing a save or diagnostic report.
 
 ## Compatibility and recovery
 
-Worlds require **save v27**, **global generation v23**, and matching gameplay
-plugin requirements. The optional official Heaven provider uses generation **v9**.
-Save-format and generation versions are independent of the application version.
-Only v27 can be opened. Other versions are identified by header and listed as incompatible. Their contents are never upgraded or rewritten.
+Check these versions separately when diagnosing a refused load or connection.
+
+| Data | Accepted versions | What a mismatch means |
+|---|---|---|
+| World storage | **v27 only** | Earlier and future headers remain listed as incompatible. Opening never migrates them. |
+| Global generation | **v23 only** | A readable save header cannot override a different terrain version. Native Nether uses v1 and optional Heaven uses v9. |
+| Gameplay plugins | Saved requirements and generation selections | Review the local recovery options below. LAN admission stays strict. |
+| LAN wire format | **v12**, entity batch schema 3 | Peers must also match the game and generation versions. |
+| Guest profile and local LAN identity | Read v5, v6 or v7, write **v7** | Earlier formats are refused. Profile compatibility does not make an old world playable. |
+| Client settings | Current format 27 | Older settings use the [controls backup procedure](controls.md#local-profiles). |
+
+The application release number in `VERSION` is independent of these formats.
+[World checkpoints](block-updates.md#checkpoints-and-recovery) preserve scheduled
+work and simulation state. Lighting, meshes and navigation paths are rebuilt.
 
 A missing, extra or changed gameplay plugin can trigger a local compatibility
 warning. Cancel is the default. Review the listed versions, fingerprints, content,
@@ -37,30 +61,32 @@ contents are preserved; derived caches rebuild. Plugin-private files and LAN
 profiles keep their own compatibility rules. Recovery cannot bypass corrupt data
 or unsupported save/generation versions. See [full recovery rules](plugins.md#saves-and-limits).
 
-LAN requires matching gameplay plugins; visual-only packages may differ.
-The wire protocol is v8; guest profiles v5/v6 are readable and writes use v6.
-V22 worlds start with zero experience and upgrade partitions during normal saving;
-v23 persists player/orb experience and pending furnace rewards. Older programs
-refuse the new formats. V2–v21 worlds remain inspection-only.
-See [LAN play](lan-multiplayer.md).
+Visual-only packages may differ between peers. See [LAN play](lan-multiplayer.md)
+for admission, profile and replication details.
 
 ## Commands
 
 T opens chat; `/` opens a command. Tab/Shift+Tab cycle completions.
-Commands that change gameplay require cheats; administrative LAN commands are
-host-only. `/help` lists commands and `/help gamerule [<rule>]` describes rules.
+Built-in commands other than help require cheats, including queries.
+In LAN games the host runs these commands. `/help` lists commands and `/help gamerule [<rule>]` describes rules.
 
 | Command | Purpose |
 |---|---|
-| `/gamemode` | Change game mode |
-| `/tp` | Teleport |
-| `/time`, `/weather` | Change time or weather |
+| `/gamemode <mode>` | 0 Survival, 1 Creative, 3 Spectator |
+| `/tp <x> <y> <z>` | Teleport to numeric coordinates |
+| `/time set day`, `/time set night` | Change the time preset |
+| `/weather <type>` | Choose `clear`, `rain` or `thunder` |
+| `/enchant <targets> <enchantment> [level]` | Apply a compatible [enchantment](enchanting.md) to selected equipment |
 | `/give <item_name> [1..64]` | Give an item |
 | `/experience`, `/xp` | Add, set or query player points/levels; see [experience](experience.md) |
 | `/gamerule <rule> [<value>]` | Query or set a world rule |
 | `/locate biome <biome>` | Find a biome |
-| `/locate structure <structure>` | Find a structure in the active dimension |
+| `/locate structure <structure>` | Find a built-in or `namespace:structure` target in the active dimension |
 | `/dimension list`, `/dimension <key>` | List or travel to registered dimensions |
+
+For example, select an iron sword and run `/enchant @s sharpness 2`.
+The target can be `@s`, `@a` or an online nickname. Empty hands, books,
+unsupported items and conflicting enchantments are skipped.
 
 The day/night cycle defaults to 1200 seconds. Set it per world with
 `/gamerule DayNightDuration 1200`. Registered dimensions may override time policies.

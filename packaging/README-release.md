@@ -1,11 +1,11 @@
 # MinecraftC Release Package
 
-This is a portable MinecraftC build. Keep the executable and `assets` directory
-together.
+This is a portable MinecraftC build. Keep the extracted directory structure intact.
+On macOS the assets reside inside the app bundle.
 
 Package filenames contain the full version, including prerelease iterations such
 as `1.4.0-beta.1`. Running `--version` for that build prints
-`MinecraftC Beta.1-1.4.0`. Alpha/beta/rc support iterations 1..999; `release`
+`MinecraftC 1.4.0-Beta.1`. Alpha/beta/rc support iterations 1..999; `release`
 remains unnumbered. The included `docs/releasing.md` describes the version-code mapping
 and release rules. GitHub publishes packages only for pushed tags exactly
 matching `v<VERSION>` after all platform jobs pass; prerelease channels create
@@ -18,7 +18,8 @@ corresponding assets and source dependencies.
 
 - Windows: select the `windows-x86_64.zip` package for x64 PCs or
   `windows-arm64.zip` for Windows 11 on Arm, then run `minecraftc.exe` or
-  `run-minecraftc.cmd`. A Vulkan-capable graphics driver is required.
+  `run-minecraftc.cmd`. Launch the executable directly for a console-free start.
+  A Vulkan-capable graphics driver is required.
 - Linux: run `./run-minecraftc.sh` from a terminal. A desktop entry and hicolor
   application icon are included under `share/`.
 - macOS: open `MinecraftC.app` or run `./run-minecraftc.sh`. The application
@@ -37,7 +38,11 @@ All supported platforms use Vulkan exclusively. `--renderer=vulkan` remains a
 compatibility alias; initialization failures have no fallback renderer.
 
 Worlds and settings use the platform user-data directory documented in
-`docs/saves-and-commands.md`. If startup fails, inspect `minecraftc.log` in that directory.
+`docs/saves-and-commands.md`. An existing `saves/` in the
+launch directory overrides the desktop default. If startup fails, record the
+error dialog or capture standard output and error. File logging defaults to off.
+Use `--safe-mode` to diagnose optional plugins. Cancel any world recovery prompt
+while troubleshooting. For frame delays, see `docs/performance.md`.
 Unsigned macOS downloads may require Control-clicking the executable and
 choosing Open the first time.
 The Android release APK is intentionally unsigned and cannot be installed until

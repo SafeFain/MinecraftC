@@ -12,11 +12,44 @@
 | Pick targeted block / swap offhand / drop | Middle mouse / `F` / `Q` (`Ctrl+Q` drops the stack) |
 | Change perspective / toggle fullscreen | `F5` / `F11` |
 | Complete command / previous completion | `Tab` / `Shift+Tab` |
+| Browse submitted input / return toward draft | `Up` / `Down` |
 | Pause or back | `Esc` |
 
 Bindings are configurable under Settings > Controls. Controllers use an
 Xbox-style layout by default. Native touch controls are available on Linux,
 Windows, Android, and iOS and can be adjusted under Settings > Touch Controls.
+
+## Chat and hotbar
+
+Open chat with `T` or start a command with `/`. Suggestions follow the word
+at the cursor. Cycle them with Tab or Shift+Tab, or tap a suggestion to
+insert it. Up and Down browse submitted inputs. Returning past the newest
+entry restores the draft. The session keeps up to 100 submitted inputs and
+100 received messages separately.
+
+With chat open, scroll or swipe through messages. If new lines arrive while
+you are reading, select the unread prompt to jump to the latest message.
+When chat is closed, recent messages remain visible for up to eight seconds.
+The selected slot changes immediately, even while its underline is moving.
+On short screens chat hides the hotbar to leave room for survival indicators.
+
+## Controller defaults
+
+| In play | Xbox-style input |
+|---|---|
+| Move / sprint | Left stick / press left stick |
+| Jump / sneak | A / B |
+| Attack / use | RT / LT |
+| Previous or next slot | LB / RB |
+| Open inventory | Y |
+| Open command / change perspective | D-pad up / down |
+
+Bindings are contextual. In a container, Y transfers a stack and B closes
+the window. In menus the D-pad moves focus. Keyboard users can also move
+between menu controls with Tab and Shift+Tab.
+
+## Inventory and workstations
+
 Inventory screens support Java-style left/right stack handling, Shift-click
 transfer, double-click gathering, left/right drag distribution, hovered-slot
 `1`-`9`/`F` swaps, and `Q`/`Ctrl+Q` dropping. Creative inventory also supports
@@ -53,10 +86,11 @@ the three active selections together. Groups share profiles. Select a group
 and use Save as on a device before editing to give only that group a new
 copy. Delete a group before deleting a profile still referenced by it.
 
-On the first launch with settings older than version 27, the game backs up
-the original settings beside the settings file with the suffix
-`.pre-controls` and activates default bindings. Use the backup for reference
-when recreating custom keys. There is no import or export step.
+Settings are stored in `saves/options.txt` under the [data root](saves-and-commands.md#data-locations).
+When saving settings from before format 27, the game preserves the old
+file as `options.txt.pre-controls` if that backup does not already exist.
+Bindings start from defaults. Use the backup as a reference when recreating
+custom keys. There is no profile import or export step.
 
 ## Touch layout
 
@@ -67,5 +101,12 @@ starts inside its assigned area. Dragging from empty space keeps controlling
 the camera even when the finger crosses a button. Pause remains available
 in the upper corner.
 
-Gameplay details: [feature reference](project-features.md),
-[commands and saves](saves-and-commands.md).
+## Diagnostics
+
+F3 opens the host simulation panel. In single-player with the panel open,
+F6 pauses or resumes ticks, F7 steps a paused tick, F8 controls event tracing
+and F9 exports CSV files. See [filters and export limits](block-updates.md#simulation-diagnostics).
+For frame charts, CPU/GPU timings and benchmarks, open
+[Settings → Performance](performance.md).
+
+See the [feature reference](project-features.md) and [commands and saves](saves-and-commands.md).

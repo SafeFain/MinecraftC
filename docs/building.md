@@ -69,6 +69,12 @@ cmake --install build-local-arm64 --config Release --prefix install-local-arm64
 .\install-local-arm64\bin\minecraftc.exe
 ```
 
+The game is a Windows GUI executable. Launching it from Explorer opens
+the game without a console. To wait for output in PowerShell, use
+`.\install-local\bin\minecraftc.exe --version | Out-Host`. For startup
+failures, record the error dialog or redirect standard output and error.
+The portable `run-minecraftc.cmd` wrapper runs through a command shell.
+
 ## macOS
 
 macOS 11 or newer requires Xcode Command Line Tools, CMake, Git, GLM, and the
@@ -79,8 +85,13 @@ brew install cmake git glm
 cmake -S . -B build-local -DCMAKE_BUILD_TYPE=Release \
   -DMINECRAFTC_MOLTENVK_ROOT=/path/to/MoltenVK
 cmake --build build-local -j2
-./build-local/minecraftc
+cmake --install build-local --prefix install-local
+open ./install-local/MinecraftC.app
 ```
+
+Installation copies the resources into the app bundle. To run the
+uninstalled build with checkout assets, invoke
+`./build-local/MinecraftC.app/Contents/MacOS/MinecraftC` from the repository root.
 
 ## Android
 
@@ -113,6 +124,35 @@ cmake --build build-ios-simulator --config Release --parallel 2
 ```
 
 See [ios/README.md](../ios/README.md) for device builds, signing, and installation.
+
+## Assets and user data
+
+A normal Linux or Windows install places the executable in `bin/` and data in
+`share/minecraftc/assets/` under the prefix. For a portable desktop package,
+configure with `-DMINECRAFTC_PORTABLE_LAYOUT=ON` and install to a separate
+prefix. Keep its directory structure intact. On macOS both layouts put assets
+inside `MinecraftC.app/Contents/Resources/`.
+
+On desktop the resolver tries the install data directory relative to the
+executable's parent prefix, bundle `Resources/assets`, `assets` beside the
+executable and finally `assets` in the working directory. A candidate must
+contain `shaders/vulkan/chunk.vert.spv` and `textures/definitions/blocks.json`.
+Starting from the source root supplies the last option for development builds.
+
+The writable root is separate. An existing `saves/` in the working directory
+takes precedence even with a portable binary. See [data locations](saves-and-commands.md#data-locations)
+before moving saves or installing plugins. File logging defaults to off in
+`Config::LogConfig`. The optional `minecraftc.log` can be absent even after a
+successful launch.
+
+## Launch options
+
+| Option | Use |
+|---|---|
+| `--help`, `--version` | Print command-line help or the runtime version and exit before window creation. |
+| `--safe-mode` | Start with optional plugins disabled. Cancel a world mismatch prompt to leave the world intact. |
+| `--renderer=vulkan-demo`, `--renderer=vulkan-textured-demo` | Open isolated renderer scenes. `--benchmark-frames=N` accepts 1–100000 only with a demo. |
+| `--perf=Flight --perf-detailed` | Run a [gameplay benchmark](performance.md#repeat-a-single-player-workload), export locally and exit. |
 
 ## Install and test
 
@@ -165,14 +205,8 @@ Ordinary translation units remain cached; simulator and device configurations us
 the same policy. Apple cache namespaces start at v2 to exclude artifacts from the
 failed PCH-enabled run. Other platforms and normal local builds retain their PCH settings.
 
-The baseline [Actions run 43598121257](https://github.com/SafeFain/MinecraftC/actions/runs/43598121257)
-spent 1195 seconds building Linux, 1162/1135 seconds building Windows x64/ARM64,
-and 1488 seconds building macOS universal. iOS simulator configuration/build took
-410 seconds; device configuration/build/packaging took 413 seconds. macOS resource
-verification alone took 465 seconds: compressed tar resources are now hashed in
-archive order to avoid repeated decompression when manifest order differs.
-New runner timings must be measured after CI execution, including cold/warm cache
-state; these historical durations are not promised speedups.
+The macOS package verifier hashes compressed tar resources in archive
+order to avoid repeatedly decompressing the same archive.
 
 ### iOS configuration snapshots and measurements
 
@@ -200,12 +234,7 @@ Diagnostics are uploaded even after failures under `ios-ci-diagnostics`, outside
 the release artifact pattern. Actions Summary reports step durations including
 cache transfer, configuration, build, smoke preparation, checks and packaging.
 
-Baseline [run 43723067838](https://github.com/SafeFain/MinecraftC/actions/runs/43723067838)
-(2026-11-15) passed: iOS 1543s, simulator configuration 399s, build about 202s,
-smoke 469s, device configuration 288s. Native measurements for this
-change are pending: compare three cold and three warm runs of the same commit,
-including cache transfer. The warm median target is at most 18 minutes; the cold
-median must stay within 110% of an equivalent uncached baseline. Validate source
-and resource edits, toolchain/configuration misses and both release artifacts.
-These targets are not measured speedup claims. Windows portable helper tests do
-not replace macOS/iOS builds or simulator execution.
+To measure cache effectiveness, compare cold and warm runs at the same
+commit, including cache transfer, configuration, compilation, smoke checks
+and packaging. Inspect simulator and device artifacts separately. Portable
+helper checks on Windows do not replace macOS/iOS builds or simulator execution.

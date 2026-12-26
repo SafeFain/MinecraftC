@@ -3,7 +3,13 @@
 Current gameplay reference. Version numbers in section titles identify when content
 was introduced; they do not expand the set of loadable saves. Current requirements
 are save **v27**, global generation **v23**, native Nether **v1**, optional Heaven **v9**. See
-[save compatibility](saves-and-commands.md), [controls](controls.md) and [documentation index](README.md).
+[save compatibility](saves-and-commands.md), [controls](controls.md) and the [documentation index](README.md).
+
+Jump to [terrain](#terrain-and-graphics), [player and LAN](#player-inventory-and-multiplayer),
+[menus and audio](#menus-accessibility-and-audio), [villages](#village-lifecycle-generation-v19),
+[fishing](#classic-fishing), [equipment](enchanting.md) or [redstone](redstone.md).
+
+## Terrain and graphics
 
 - Infinite chunk loading around the player with a runtime-selectable render distance.
 - Independent, persistent far-terrain LOD progressively refines deterministic
@@ -35,7 +41,7 @@ are save **v27**, global generation **v23**, native Nether **v1**, optional Heav
   The advanced page independently
   toggles and scales Bloom, AO, sun shafts, reflections, atmosphere, material
   motion, ambient particles, and GI.
-- Aligned progress bars show chunk generation or loading, chunk preparation,
+- [Loading progress bars](runtime.md#opening-a-world) show chunk generation or loading, chunk preparation,
   and far-terrain coverage when LOD is enabled. Once the first bar finishes,
   preparation and LOD can advance together. Each row shows its own percentage
   or a waiting label. Exact LOD cache extraction and refinements
@@ -43,13 +49,15 @@ are save **v27**, global generation **v23**, native Nether **v1**, optional Heav
   New worlds persist spawn caches; compatible caches bypass later generation.
 - One world seed deterministically controls terrain, biome, cave, ore, surface
   decoration, tree, and overworld-structure placement.
-- Generation version 20 retains 15 fixed-anchor, boundary-blended macro terrain
+- Global generation v23 uses 15 fixed-anchor, boundary-blended macro terrain
   archetypes, finite volcanic overlays, and a local-level drainage graph across
   Y=-64..319 while preserving the v6 hybrid-cave algorithm, and includes seventeen
   deterministic overworld structures (plains/desert/taiga/snow/savanna villages, traveler huts,
   abandoned camps, desert wells, igloos, ruined towers, lumber camps, desert
   temples, jungle ruins, swamp huts, mountain watchtowers, stone circles,
-  abandoned farmsteads). Base cache revision 1 is part of the v20 cache key. Version 14 adds four
+  abandoned farmsteads). Ruined portals also appear in the Overworld as part of the
+  [Nether](nether.md) portal network. The base cache key combines v23 with
+  revision 1. Version 14 added four
   deterministic cave biomes, large chambers/rifts, cave surface materials,
   supported cave flora, dripstone, crystals, and volcanic decoration while
   retaining neutral transition caves. Version 13 seals the wall/roof
@@ -60,26 +68,32 @@ are save **v27**, global generation **v23**, native Nether **v1**, optional Heav
   and the Heaven-only Starstep Scepter provide safe vertical travel.
 - 3×3 region generation uses padded world-coordinate sampling and a singleton
   fallback for incomplete regions.
-- 30 surface biomes, five cave biomes, seven vegetation/tree shapes, five ore
-  types, and 1178 serialized
-  non-air block IDs, including level-based water/lava states and 50 oriented
-  stair/slab states across five architectural material families.
+- 30 surface biomes, five cave biomes, seven vegetation/tree shapes, seven Overworld
+  ores (coal, iron, gold, diamond, emerald, lapis and redstone). Lapis and
+  redstone have separate seed domains, introduced in v22 and v23.
+- 1,493 serialized non-air block IDs include fluid levels, 90 stair and slab
+  states across nine families, redstone components and 14 additional wall
+  torch and crystal orientations. Several IDs can represent one inventory item.
+  [Attachment checks](block-updates.md#attachments) remove unsupported blocks.
 - Opaque, cutout, and translucent rendering; greedy cubes and crossed plants.
 - Scheduled level-based fluids, glass, ignition and chained TNT explosions,
   naturally generated flowers, and seeded moving render-only voxel clouds with
   world-aligned 32/64/128-block LOD cells beyond the selected exact-cloud radius,
   extending to 4096 blocks independently of terrain LOD.
-- Separate nearest-filtered block, 445-item, and entity atlases come from JSON.
+- Separate nearest-filtered block, 458-item, and entity atlases come from JSON.
   Block-item icons share world material mappings and retain runtime fallbacks.
 - Independent 0-15 sky/block light, smooth vertex lighting/AO, cross-chunk
   propagation, day/night sky, fog, tile-safe mipmaps, sRGB, and configurable
   1×/2×/4× MSAA through the visual-quality setting.
+
+## Player, inventory and multiplayer
+
 - First-person movement, collision, flight, raycast interaction, configurable
   auto jump, hotbar, settings, and a creative inventory with Minecraft-style
   category tabs. F5 cycles first person
   and front/back third person; the animated player and first-person right hand
   display the selected block or item and swing during interaction.
-- All five tiers of swords, pickaxes, axes, shovels and hoes have complete
+- Swords, pickaxes, axes, shovels and hoes have complete
   block-style held models, alongside bows, shields, flint and steel and the
   Starstep Scepter. Both perspectives show continuous bow bending, string draw
   and a nocked arrow while charging, and the offhand shield smoothly raises
@@ -109,8 +123,8 @@ are save **v27**, global generation **v23**, native Nether **v1**, optional Heav
 - Persistent Survival, Creative, and Spectator worlds with crafting, furnaces,
   containers, farming, weather, combat, passive/hostile entities, and commands.
   `/locate structure` queries the nearest deterministic structure in the
-  Overworld or Heaven;
-  chat shows live command and argument suggestions. Tab/Shift+Tab cycle
+  active dimension, including registered plugin structures.
+  Chat shows live command and argument suggestions. Tab/Shift+Tab cycle
   choices, tapping fills the current word, and Up/Down browse submitted
   inputs without losing the draft. Scroll or swipe through recent messages
   and use the unread prompt to return to the newest message.
@@ -121,14 +135,14 @@ are save **v27**, global generation **v23**, native Nether **v1**, optional Heav
   DNS-SD discovery and numeric IPv4/IPv6 joining share paired TCP streams.
   The host simulates built-in gameplay and validates storage/trade actions;
   guests predict movement and display authoritative terrain, entities and feedback.
-  Players can occupy Overworld and Heaven independently, retain personal profiles,
+  Players can occupy different registered dimensions, retain personal profiles,
   sleep, die and respawn. Chat and a global roster accompany remote player/item
   animation. Near chunks require authoritative snapshots; distant seeded LOD
   receives versioned host edits and uses removable temporary caches. Host pause
   continues simulation; background closes the room or leaves the client session.
   Matching gameplay plugins support LAN sessions with namespaced content mapping,
   host authority and opt-in guest commands; visual plugins may differ.
-  See [LAN guide](lan-multiplayer.md) for platform validation boundaries.
+  See [LAN guide](lan-multiplayer.md) for connection diagnostics and profile compatibility.
 - Villagers and zombie villagers have spawn eggs and persistent original models.
   Runtime villages include living adult/child villagers with exclusive reachable
   beds; workstation regions merge dynamically. Thirteen professions trade five-level
@@ -147,8 +161,12 @@ are save **v27**, global generation **v23**, native Nether **v1**, optional Heav
 - Survival hunger uses hidden saturation and exhaustion, saturation-funded fast
   regeneration, ordinary regeneration, starvation floors, and activity-based
   exhaustion measured from actual movement.
+
+## Menus, accessibility and audio
+
 - The home, world selection, loading, settings, LAN, plugin and pause screens use a refractive glass
   theme inspired by [Liquid Glass Studio](https://github.com/iyinchao/liquid-glass-studio).
+  The startup island gives way to animated teal glass cubes in the main menu.
   An independently authored Vulkan shader refracts the text-free backdrop
   through each panel's curved edge. The center uses a separable blur at half
   resolution (quarter on mobile and Low). Controls blend over the panel,
@@ -177,7 +195,9 @@ are save **v27**, global generation **v23**, native Nether **v1**, optional Heav
   and procedural weather/effect synthesis; persistent master, music, weather,
   and sound-effect volume controls cover every mixed game sound. Audio
   initialization failure does not prevent the client from starting.
-- Determinism/boundary tests for caves and complete world generation.
+- [Settings → Performance](performance.md) records frame times, GPU timings
+  and worker traces. [Simulation diagnostics](block-updates.md#simulation-diagnostics)
+  expose pending updates, tick timing and chunk pressure.
 
 ## Crafted masonry and dyed wool
 
@@ -189,8 +209,7 @@ All have original generator-produced 16×16 materials/icons, ten-language names,
 creative entries and survival crafting/smelting paths. Masonry requires at least
 a wooden pickaxe and drops itself; dyed wool retains white wool mining/fire rules.
 This crafted pack introduced no generation or save-format changes.
-The subsequent natural biome expansion advances Overworld generation to v15;
-At that stage Heaven remained v8 and save format remained v12; current versions are v9/v14.
+The next generation revision, v15, expanded natural biomes.
 
 `/give <item_name> [1..64]` supplies the current player's inventory when cheats
 are enabled, defaulting to one item. Names use lowercase English with underscores,
@@ -254,8 +273,8 @@ below uses provider generation v9. Save compatibility is documented centrally in
   Star Crystal Lamp, Sky Fern, Dawn Bell, Moonflower, Glimmer Reed,
   Cloudberry Bush and Hanging Cloud Vine.
 - Five appended items: Star Crystal Shard, Cloudberry, Roasted Cloudberry,
-  Cloudberry Bread and Roasted Glowshroom. All 286 items have icons and names
-  in all ten languages; 268 non-air block IDs retain existing numeric values.
+  Cloudberry Bread and Roasted Glowshroom. These items have icons and names
+  in all ten languages. Their serialized IDs remain reserved when Heaven is disabled.
 - Existing eight biomes/five layers gain clustered vegetation, distinct soils,
   ore pockets, rock pillars, sealed one-block-deep pools and supported underside
   vines. Primary island shapes and shrine transport remain; ecology and fine LOD
@@ -318,11 +337,11 @@ stay consumed across unload and reload. Commands also accept `minecraftc:` names
   Curved three-block roads connect homes, profession rooms, lit markets and irrigated
   wheat fields; snow farms have glass covers. Terrain checks cover lots and roads,
   avoiding aquatic/cliff layouts without flattening the entire reservation.
-- Existing seven professions append Fisherman, Librarian, Cartographer, Cleric,
-  Butcher and Mason. Barrel, Lectern, Cartography Table, Brewing Stand, Smoker and
-  Stonecutter are craftable full-cube workstations; they confer professions only,
-  without adding storage, brewing, map, enchanting or special crafting screens.
-  All offers use existing items. Traded professions remain locked.
+- The thirteen professions include Fisherman, Librarian, Cartographer,
+  Cleric, Butcher and Mason. Their job sites are the barrel, lectern,
+  cartography table, brewing stand, smoker and stonecutter respectively.
+  The [brewing stand](nether.md#survival-progression) also processes potions.
+  Librarians can offer enchanted books. Trading locks a villager's profession.
 - Adults collect wheat/seeds/bread into eight slots. Two willing nearby adults
   consume three bread or twelve wheat each only after a reachable free bed and
   successful birth; parent cooldown is 300 simulated seconds. Children grow after
@@ -344,9 +363,10 @@ stay consumed across unload and reload. Commands also accept `minecraftc:` names
   Defenders use navigation, sight-gated melee and normal damage/save paths, patrol
   near home and do not naturally despawn. Death imposes a 600-second village cooldown.
   Low-reputation Survival players can become targets; Creative/Spectator cannot.
-- Save v22 persists food, growth/cooldowns, reputation and demand (introduced in
-  v17). No offline growth or cooldown catch-up. No raids, zombie curing, gossip
-  simulation, or automatic construction.
+- Save v27 persists food, growth/cooldowns, reputation and demand (introduced in
+  v17). Growth and cooldowns stop while offline. Give a golden apple to a
+  zombie villager affected by Weakness to start curing. Raids, gossip
+  simulation and automatic construction are unavailable.
 
 ## Classic fishing
 
@@ -361,13 +381,18 @@ stay consumed across unload and reload. Commands also accept `minecraftc:` names
   signal a one-second catch window. Missing the window restarts the wait.
 - Base waiting time is 5–30 seconds, followed by 1–2 seconds of approaching fish.
   Exposed rain makes waiting progress 25% faster; covered water halves progress.
-  Natural and artificial water works in both dimensions, including flowing water.
+  Natural and artificial pools work, including flowing water.
   Lava does not. Each player has one bobber, limited to 32 blocks.
-- Open water yields fish/junk/treasure at 85%/10%/5%. Other pools yield 90%/10%/0%.
+- With an unenchanted rod, open water yields fish/junk/treasure at 85%/10%/5%. Other pools yield 90%/10%/0%.
   Treasure requires a loaded 5×5 source-water surface, another source-water layer
   underneath, and two layers of air above. Fish are 60% cod and 40% salmon.
-  Junk is equally weighted sticks, string, bones and rotten flesh; treasure is
-  equally weighted unenchanted full-durability bows, rods and emeralds.
+  Junk includes sticks, string, bones and rotten flesh in equal shares.
+  Treasure rolls choose a bow, rod or book with equal probability, then apply
+  a level-30 enchantment roll. Bows and rods arrive heavily worn.
+- Each Lure level shortens the initial wait by five seconds, down to 0.05 s.
+  In open water, Luck of the Sea level L changes the relative weights to
+  85 − L for fish, 10 − 2L for junk and 5 + 2L for treasure. Divide each by
+  their sum to get its probability.
 - Each catch produces one normal item drop pulled toward the player. A full
   backpack leaves the item in the world. Successful fishing costs one rod
   durability; reeling a stuck bobber costs two; empty reels cost none. Creative
@@ -377,7 +402,7 @@ stay consumed across unload and reload. Commands also accept `minecraftc:` names
 - First and third person show the rod, float and curved line attached to its tip,
   including cast/reel swing. Bite effects work with enhancements disabled and
   audio initialization failure does not affect fishing.
-- Pausing freezes fishing. Opening inventory follows normal world ticking.
+- Single-player pause freezes fishing. A LAN host's pause menu keeps the room running. Opening inventory follows normal world ticking.
   Switching slots, dropping/losing the rod, sleeping, death, Spectator mode,
   dimension changes, unloaded water and excess distance cancel it.
   A v27 save captures the local host's bobber, timers, rod binding and random
@@ -385,25 +410,25 @@ stay consumed across unload and reload. Commands also accept `minecraftc:` names
   rod before continuing the cast. LAN guest casts remain session-owned.
   Successful catches also award 1–6 experience points.
 
-### GameRule commands
+## GameRule commands
 
 Complete Java 1.21.11 GameRule registry (59 rules plus DayNightDuration), typed
 query/set, old/new names, Tab completion and `/help gamerule [<rule>]`. Rules
-are world-wide and persisted in save v22 (introduced in v15); opening worlds requires storage v27 and generation v23. Missing/partial mechanics are explicit in feedback.
+are world-wide and persisted in save v27 (introduced in v15). Missing/partial mechanics are explicit in feedback.
 See [game-rules.md](game-rules.md) for the full table and limits.
 
-### Plugin loader
+## Plugin loader
 
-ABI 1 supports optional compiled-in examples, desktop native plugins and portable
+ABI 1 supports optional compiled-in examples, native plugins on desktop and approved Android arm64 builds, and portable
 data packages; frozen block/item/recipe registries, shared material atlases, controlled
 gameplay events/operations, environment colors and HUD. Versioned extensions register
 new/overridden mobs with models, AI and instance state, selected per-dimension terrain
 generators/modifiers, and Vulkan-owned resources with replaceable render stages.
 Dimension registration supplies namespaced identities, default generators, weather,
 natural spawning, entry/respawn and void-return policies. SDK travel and `/dimension`
-commands use host authority. Save v22 and LAN protocol 7 retain keyed dimension state
-and stable entity keys/generation choices. Older saves are inspection-only; builtin
-generation is v21/Nether v1/Heaven v9.
+commands use host authority. Saves and LAN sessions use stable keys for dimensions
+and entities. Check [format requirements](saves-and-commands.md#compatibility-and-recovery)
+before changing the gameplay plugin set.
 [Installation and SDK](plugins.md), [extension contracts/examples](plugin-extensions.md).
 Optional [gameplay/presentation capabilities](plugin-capabilities.md) add block/item behavior,
 deterministic cross-chunk structures and loot metadata, host actions with preview/cooldown/wear,
@@ -433,9 +458,9 @@ LAN mappings. See [SDK reference](plugin-extensions.md#block-shapes-and-state-fa
 
 ## Doors and buttons (introduced in generation v20)
 
-Six wood families (oak, birch, spruce, jungle, acacia, skyroot) have distinct
+Six Overworld and Heaven wood families (oak, birch, spruce, jungle, acacia, skyroot) have distinct
 planks, two-block doors and buttons; iron doors and stone buttons complete
-the feature. Serialized state IDs keep their original values. Ordinary
+the original set. The Nether adds crimson and warped variants. Serialized state IDs keep their original values. Ordinary
 wood recipes accept all plank families; six same-family planks or iron ingots
 make three doors. One plank or stone makes a button. Wooden doors support
 direct use; iron doors respond to redstone power. Buttons support wall,
@@ -446,24 +471,22 @@ Buttons feed the directional redstone network, including conductive support
 blocks, wires, logic components and pistons. Multiple inputs combine without
 premature releases. Save v27 retains remaining button ticks (introduced in v18)
 and circuit delays; unloaded chunks pause and resume simulation.
-Simultaneous pulse releases have a 256-transition tick budget; excess due
-releases remain queued for following ticks.
+The host checks up to 256 pending door power entries per tick before moving
+pistons. See [scheduled updates](block-updates.md#scheduled-updates) for timer ordering.
 
 All village homes/workshops and enclosed hut, igloo, farmstead, tower, temple
 and ruins-room entrances have wooden doors. Village wood is oak for plains
 and desert, spruce for taiga/snow, and acacia for savanna. Open shelters and
 ruined gateways remain open. Villager navigation plans around the open door
 panel, opens doors before passage, and closes doors it opened when the route
-is clear. Iron doors are not openable by villagers. Global generation v20
-retains seed layout 5, terrain/caves and Heaven v9; v19 files remain untouched
-and incompatible.
+is clear. Iron doors are not openable by villagers. Doors and buttons arrived in generation v20. Current worlds retain seed layout 5.
 
 ## Built-in Nether (generation v21)
 
 The native five-biome Nether, structures, portals and core survival progression work
 with every plugin disabled. See [Nether gameplay and persistence](nether.md).
 
-## Experience (save v23)
+## Experience (introduced in save v23)
 
 Java-style levels, a green HUD bar, durable physical orbs, mining/mob/smelting/fishing/trading rewards,
 keep-inventory death semantics and host-owned LAN pickup. V5 guest profiles default to zero experience. Playing a world also
@@ -471,7 +494,7 @@ requires current generation v23; storage readability alone does not permit legac
 
 Equipment progression: [enchanting, anvils, grindstones and Mending](enchanting.md).
 
-### Redstone circuits and mechanisms
+## Redstone circuits and mechanisms
 
 Directional redstone dust, levers/blocks, torches, locked/delayed repeaters,
 comparators, observers, lamps and six-way ordinary/sticky pistons integrate with

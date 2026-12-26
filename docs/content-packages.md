@@ -4,6 +4,18 @@ A package contains definitions, translations, assets and optional C++. The same
 source can be published to `mods/<id>/` or explicitly compiled into the application.
 Existing Heaven and legacy packages retain their loading behavior.
 
+## Choose the delivery path
+
+| Distribution | What the player installs | When to use it |
+|---|---|---|
+| Data | An unpacked package or an Android ZIP import | Portable definitions, assets and translations |
+| Native | A package containing a library for the target OS and architecture | Runtime callbacks and custom generation on desktop or approved Android arm64 installations |
+| Compiled-in | A build of the application with the provider included | Official content or native code for iOS |
+
+Use [the SDK version table](plugin-development.md#negotiate-extensions)
+to select APIs. For a package that changes gameplay, review
+[save and LAN requirements](plugins.md#saves-and-limits) before distribution.
+
 ## Create and publish
 
 From a checkout, using your Python 3 executable:

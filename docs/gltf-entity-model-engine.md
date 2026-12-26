@@ -32,7 +32,7 @@
   GPU handle. Held items retain their own meshes.
   Dropped items use their block/tool/icon rendering paths; arrows and primed TNT
   retain their entity rendering paths.
-- Animation mixer/transition state is transient. Current world persistence is v25;
+- Animation mixer/transition state is transient. World storage v27 records gameplay state, and
   plugin entity types persist stable keys and revisioned instance state.
 - Local pose workspaces are reused, node globals compose in precomputed topology
   order, and revision caching avoids duplicate evaluation. Game events advance in
@@ -107,8 +107,7 @@ production caches use the defaults. Diagnostics retain the source and resource p
 Loader fixtures cover malformed accessors, buffers, skinning and animations;
 asset tests regenerate deterministic models. Renderer changes additionally need
 real Vulkan execution. See [development checks](development.md) and
-[plugin model contracts](plugin-extensions.md#entities). The [original integration record](history/gltf-integration.md) preserves its
-dated commits, test totals and validation limits.
+[plugin model contracts](plugin-extensions.md#entities).
 
 ## Performance validation
 

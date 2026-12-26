@@ -1,7 +1,6 @@
 # LAN multiplayer implementation
 
-Status: **Implemented. Dated validation records and their platform/device
-coverage are distinguished below.**
+For world and profile version requirements, see the [compatibility table](saves-and-commands.md#compatibility-and-recovery).
 
 ## Playing on a LAN
 
@@ -28,16 +27,31 @@ The local user-data `lan-identity` file supplies a persistent identity/credentia
 The host keeps guest profiles under each world's `players` directory. Rejoining
 restores that guest's inventory, experience, health, bed spawn and dimension positions.
 Protocol/game/generation incompatibilities and mismatching gameplay plugins reject
-admission. Matching gameplay plugins are supported; visual plugins may differ. The host requires save v27 with generation
-v23, native Nether v1 and Heaven v9; LAN v8 carries experience state/orbs as well as dimension keys, action cooldowns/time policies and scoped particles.
-Guest sidecars write profile v6 with experience, palettes and keyed dimension state; v5 reads start at zero experience and preserve credentials. Older profiles are refused without writes.
+admission. Matching gameplay plugins are supported; visual plugins may differ.
 
-## Implemented foundation
+Guest profiles are independent of the world format.
+A v5 profile starts with zero experience. V6 retains experience, and v7 also
+stores item components, enchanting seeds and workstation inputs. The host
+reads v5–v7 and writes v7. Compatible local identities retain their credentials.
+
+## What the host replicates
+
+Protocol v12 carries dimension keys, scoped particles, cooldowns and time
+policies. Owner updates include experience, equipment and workstation previews.
+Circuit changes and piston moves use [block transactions](redstone.md#pistons).
+A receiver waits for every fragment before applying a split transaction.
+
+Entity batch schema 3 transmits gaze, action timing and scale. Death records
+freeze profession, level, juvenile and saddle state, so a late snapshot can
+render the dying entity after its live record disappears. See the
+[animation contract](entity-animation-engine.md#multiplayer).
+
+## Transport and host authority
 
 - `Platform::NetworkSocket` owns nonblocking native TCP handles. IPv4/IPv6 numeric
   connections, a dual-stack listener, bounded reads/writes and closure/error
   handling are isolated inside the native adapter. Windows links Winsock.
-- `Lan::Decoder` parses fragmented/coalesced TCP frames. Protocol v8 uses a
+- `Lan::Decoder` parses fragmented/coalesced TCP frames. Protocol v12 uses a
   little-endian, 20-byte header (magic, protocol, type, length, sequence), a 1 MiB
   payload limit, a 4 MiB connection queue limit and 128 ready-frame limit.
   Scalars reject non-finite values; strings reject NUL and invalid UTF-8.
@@ -51,13 +65,11 @@ Guest sidecars write profile v6 with experience, palettes and keyed dimension st
   increasing counters per channel. Network polling has a per-connection 256 KiB
   I/O allowance per direction. These APIs perform no game or GPU mutation.
 - `Lan::ProfileStore` stores local identity and credential plus checked,
-  atomically replaced per-world player sidecars. Profile v6 adds experience to v5;
-  v1–v4 are refused without writes. It contains namespaced item palettes, held
+  atomically replaced per-world player sidecars. Versions 1–4 are refused without writes.
+  Each guest record contains namespaced item palettes, held
   cursor/crafting contents, independent dimension positions, beds, anchors, effects,
-  game mode, survival values and inventory. It
-  does not alter block IDs or generation output; profile storage is independent of
-  save v27. Admission validation
-  only reads existing profiles; callers save a new profile after actual admission.
+  game mode, survival values and inventory. Admission reads existing profiles.
+  New profiles are saved only after successful admission.
 - `InventoryTransaction` applies logical slot commands to authoritative storage,
   cursor, crafting and optional container data. Sequence/revision checks reject
   replays and stale windows; rejected operations leave inventory state unchanged.
@@ -71,16 +83,14 @@ Guest sidecars write profile v6 with experience, palettes and keyed dimension st
   cannot satisfy the host's rendering/loading gate. GameSession submits interests for independent guest players and retains occupied
   dimensions while the host travels.
 
-## Current application integration
+## Discovery and replication
 
-Main menu → LAN Multiplayer lists discovered rooms and offers direct numeric
-IPv4/IPv6 address, port and nickname entry. Desktop uses pinned mjansson/mdns;
-Apple uses Bonjour and Android uses NSD. Native services and platform metadata
-are implemented; physical/cross-platform validation remains outstanding.
-In a loaded world, Pause → Open to LAN opens/closes a 2–8-player room and controls
-PvP (off by default). Gameplay plugins must match across participants; see [plugin LAN compatibility and SDK](plugins.md#lan-multiplayer-and-abi-1-extension). Host pause and
-loading keep room simulation/polling active. Connection/loading can be cancelled by Escape, gamepad Back or a pointer/touch button. Room chat uses authoritative names, bounded UTF-8 messages and per-player rate limits. Join/leave notices are localized. Background closes a host room or
-leaves a joined room; disconnected clients return to the main menu.
+Linux and Windows use mjansson/mdns for discovery, Apple platforms use
+Bonjour and Android uses NSD. Discovery advertises room metadata. The TCP
+handshake checks [gameplay compatibility](plugins.md#lan-multiplayer-and-abi-1-extension)
+before admission. The host assigns chat names, enforces message size and rate
+limits, and broadcasts localized join and leave events. A disconnected
+client returns to the main menu.
 
 Each dimension retains its world, entities, environment and save ownership.
 Guest movement intent is simulated with server elapsed time; client movement is
@@ -114,38 +124,18 @@ still never generates locally. The global roster spans registered dimensions. Fe
 events provide combat, fishing, explosions, lightning and interactive block sounds;
 owner mining and held-item visuals are replicated. LAN labels cover all ten languages.
 
-## Historical platform validation
+## Troubleshooting a connection
 
-The following describes the original LAN integration baseline. Later plugin
-Windows validation is recorded separately in [Heaven P1 acceptance](heaven-p1-validation.md);
-none of these records establishes separate-device discovery across platforms.
+| Symptom | Check |
+|---|---|
+| Room absent from the list | Refresh on the local network. Try the host's numeric address and TCP port to separate discovery problems from connection problems. On Apple devices verify local network access. |
+| Visible room refuses admission | Check capacity, application version, protocol, generation and gameplay plugin requirements. Restart after changing plugins. |
+| Returning player has no previous inventory | Verify the same world and local data root. Guest records belong to the host world and match a local identity and credential. |
+| Movement corrects or terrain reloads | The client reconciles with host state. A missing chunk revision triggers a fresh snapshot. Check the host's simulation load and network connection. |
 
-Linux Release and the explicit `vulkan_lan_smoke` target build locally. Independent
-host/client processes pass full terrain loading, authoritative movement and 100
-joined Vulkan frames at 960×640 and 360×640 under Xvfb/llvmpipe. Captures show the
-remote host and held sword, villager, dropped item, terrain and roster. This is
-software Vulkan coverage; physical GPU and separate-device latency are unmeasured.
-
-Real TCP regression covers near recovery, private inventory/window/trade races,
-chat, mixed mob/item/arrow/TNT presentation, cold negative and coarse distant edits,
-subscription cancellation, stale pending/in-flight meshes, maximum LOD selection,
-guest-only Heaven terrain loading, reconnect, destroyed-bed fallback and manual/
-immediate respawn. The complete final CTest suite passed 63/63 in 537.51s,
-including real local DNS-SD without skips. The last host-loading persistence
-check also passed; host saves guest profiles and terrain while changing dimensions.
-
-| Platform | Local evidence | Remaining coverage |
-|---|---|---|
-| Linux | Release build, real loopback TCP/mDNS, joined software Vulkan | Physical GPUs and separate devices |
-| Windows | MinGW TCP/discovery object compilation and session/protocol syntax | Full MSVC build, Windows runtime/device discovery |
-| Android | SDK 35 Java compilation, NDK arm64 API 29 native/session/SDL-entry syntax | Gradle APK and device lifecycle/discovery |
-| macOS/iOS | Bonjour implementation and service/privacy bundle metadata; earlier public-header API check | Apple SDK builds and device permission/discovery |
-
-At that Linux validation baseline, an Android SDK/NDK was available, Gradle and
-a wrapper were unavailable, and no Apple SDK/device was available. Local syntax checks are
-not packaged application or cross-device execution tests. Movement prediction
-uses correction against received authority state; it does not rewind/replay an
-input history. Desktop discovery re-enumerates interfaces when refreshed.
+A loopback run covers both processes on one computer. Separate devices are
+needed to check network permissions, multicast discovery and mobile background
+transitions on the target platforms.
 
 ## Reproducing the joined Vulkan check
 

@@ -1,8 +1,9 @@
 # Experience
 
 MinecraftC follows Java 1.21.11's experience foundation. Levels do not increase
-damage or health. Enchanting, anvils, Mending, experience bottles and new breeding
-gameplay are outside this implementation.
+damage or health. Spend levels at an [enchanting table or anvil](enchanting.md).
+Mending can divert orb points into equipment repairs before the remainder
+reaches the bar. Direct command grants bypass Mending.
 
 ## Levels and orbs
 
@@ -24,23 +25,29 @@ Only loaded simulation time advances age. Any eligible player may collect an orb
 | Source | Experience points |
 |---|---|
 | Coal ore | 0–2, with a suitable pickaxe |
+| Lapis ore, including deepslate | 2–5 |
+| Redstone ore, including lit and deepslate states | 1–5 |
 | Diamond ore | 3–7, with a suitable pickaxe |
 | Nether quartz ore | 2–5, with a suitable pickaxe |
 | Nether gold ore | 0–1, with a suitable pickaxe |
 | Native spawners | 15–43 |
-| Existing passive animals / Striders | 1–3 |
+| Cows, pigs, sheep, chickens and Striders | 1–3 for adults, 0 for babies |
+| Zombies, zombie villagers and zombified piglins | 5 for adults, 12 for babies |
 | Most existing hostile mobs / Blastlings | 5 |
 | Blazes / Piglin Brutes | 10 / 20 |
-| Magma Cubes | 1, 2 or 4 according to size, independently for each killed cube |
+| Slimes and Magma Cubes | 1, 2 or 4 according to size, independently for each killed cube |
 | Villagers / Iron Golems | 0 |
 | Successful fishing catch | 1–6 |
 | Successful villager trade | 3–6; 8–11 when it raises the villager's level |
+
+Ore rewards require a tool that yields drops. Silk Touch suppresses ore
+experience. See [reward rules](../src/game/ExperienceRewards.h).
 
 Mob experience requires a registered player hit during the preceding five
 seconds; angered Zombified Piglins retain their native exception. Environmental
 deaths without player credit and natural despawns give none. `mob_drops` controls
 mob rewards; `block_drops` controls mined-block rewards. Plugin-only mobs and ores
-default to zero experience. No terrain generation or random seed layout changes.
+default to zero experience.
 
 Furnaces bank experience by completed recipe. Taking any result by an accepted
 inventory operation releases the bank once; breaking or exploding the furnace
@@ -48,7 +55,9 @@ also releases it. Failed, full-inventory and replayed operations cannot claim it
 Whole points are awarded and each recipe's fractional remainder is rounded
 probabilistically. Existing recipes use Java values, including 0.1 for stone and
 glass, 0.35 for cooked food, 0.7 for iron, 1 for gold/cactus, and 2 for ancient
-debris. Plugin recipes currently default to zero without changing ABI 1 layouts.
+debris. [Plugin furnace recipes](plugins.md#item-groups-and-typed-recipes) use
+`experience_milli` with a default of zero. For example, 500 banks half a
+point per completed operation before rounding.
 
 On death, `keep_inventory=true` retains all experience. Otherwise the player's
 experience resets and `min(7 × level, 100)` points drop in the death dimension.

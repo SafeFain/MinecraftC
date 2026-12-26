@@ -1,0 +1,130 @@
+# Runtime architecture
+
+A rendered frame, a simulation tick and a worker completion advance independently.
+For example, the loading screen can draw while chunk jobs finish, and a busy
+redstone circuit can take several frames to finish one tick. The host publishes
+completed gameplay state at tick boundaries.
+
+## From launch to the main menu
+
+1. [SDL callbacks](../src/platform/sdl/SdlMain.cpp) pass lifecycle and input events
+   to `ApplicationHost`. [The entry point](../src/main.cpp) handles version and
+   help requests before resolving paths. Renderer demos have separate hosts.
+2. [Application](../src/app/Application.cpp) opens the window and starts Vulkan
+   presentation. A surface with zero extent defers swapchain creation.
+   Minimizing pauses the island animation. The first successful startup frame
+   precedes plugin registration.
+3. Registration runs on the main thread. The loader can yield at definition
+   boundaries to pump window events and redraw the island. Frozen registries
+   supply materials and models to the following stages. Changing the enabled
+   set requires a restart. See [package loading](plugins.md).
+4. Atlas preparation, entity models, scene, optional audio, UI and menu setup
+   follow in order. Normal input routing starts after the animation completes
+   and the first normal frame is presented. A graphics reset recreates renderer,
+   model and UI resources through the application.
+
+The window, clipboard, storage and audio adapters live under `src/platform/sdl/`.
+Platform paths and sockets live under `src/platform/native/`. Use
+[RuntimePaths](../src/core/Platform.h) for writable data and the asset store
+for packaged resources. See [path lookup](building.md#assets-and-user-data).
+
+## Opening a world
+
+[GameSessionLoading.cpp](../src/app/GameSessionLoading.cpp) coordinates the
+loading screen. [ChunkStreamer](../src/world/ChunkStreamer.cpp) maintains
+interests, prioritizes nearby requests and limits work in flight.
+
+| Stage | Work that can proceed | What the player sees |
+|---|---|---|
+| Generation or load | Read compatible base chunks or generate terrain, apply persistent changes and hand completed blocks to the owner. New worlds persist spawn chunks and validate the landing. | The first bar measures the selected chunks. A corrected spawn can move the streaming center. |
+| Preparation | Reconcile lighting, build CPU meshes, upload current revisions and drain completed work from the previous area. | The near terrain bar can continue after generation reaches 100%. |
+| Distant terrain | Build initial coverage in parallel with preparation when LOD is enabled. | The third bar waits for coverage. Exact extraction and refinement can continue in play. |
+
+For local play the final gate checks the streaming target, nonempty completed
+chunk progress, idle workers and LOD coverage. A LAN host can still have guest
+jobs in flight. A joining client needs authoritative terrain before it can
+finish loading. The host dispatches `MC_WORLD_READY` at the gate.
+
+Rendering and simulation select separate chunk sets. A small view distance
+can leave the default eight-chunk simulation radius larger than the view.
+During a single-player load the host can start preparing that extra area
+while visible meshes finish. In motion it can prefetch the next leading edge.
+Prefetch does not activate a future tick. Far terrain and the cloud grid
+have their own distance and resolution policies.
+
+## One gameplay frame
+
+[GameFlowController](../src/app/GameFlowController.cpp) handles transitions.
+The application routes input by context, advances session or loading work,
+submits the world through `GameScenePresenter`, draws `GameUiController`,
+presents and applies the frame limiter. Opening a local pause screen stops
+ordinary single-player simulation. Hosting keeps the room running.
+
+[GameSessionServices](../src/app/GameSessionServices.h) supplies optional worker
+and transport references and factories for dimensions and guests. The session
+owns factory results. Borrowed workers and transports must outlive it. Each
+[DimensionSimulation](../src/app/DimensionSimulation.h) retains its own store,
+world, entities, presenter, weather, daylight clock and tick phase across travel.
+
+### Host tick and continuation
+
+[GameSessionUpdate.cpp](../src/app/GameSessionUpdate.cpp) accumulates elapsed
+nanoseconds. At 20 Hz the host can start up to four ticks per frame. Its 4 ms
+slice is a soft budget, checked between units of work. Tuning lives in
+[Config.h](../src/Config.h).
+
+1. **Prepare terrain.** Update interests for occupied dimensions, consume worker
+   results and check the required chunks. Missing terrain delays the tick.
+   Entity synchronization merges prepared village spawn candidates on the owner.
+2. **Freeze input.** Retain a presentation snapshot, validate queued guest
+   commands, dispatch `MC_UPDATE_PRE` and apply input, movement and fishing.
+3. **Advance dimensions.** Entity and weather work precede block entities,
+   scheduled updates, circuit and piston reactions, fluids and random ticks.
+   A continuation keeps its phase and cursors. It resumes without applying
+   input twice. The previous complete scene remains available for drawing.
+4. **Commit.** Finish all occupied dimensions, handle portals and deaths and,
+   on normal completion, dispatch `MC_UPDATE_POST` and flush plugin operations.
+   Catch-up can publish LAN state between ticks. Synchronous commands finish
+   a pending tick before reading or changing authority state.
+
+A guest follows the [replica path](../src/app/GameSessionClient.cpp).
+The client predicts local movement, reconciles host snapshots and builds
+local light and meshes. The host owns inventory transactions, entity decisions
+and block writes. See [LAN replication](lan-multiplayer.md#what-the-host-replicates).
+
+## Edits, workers and persistence
+
+- Use a [block edit batch](block-updates.md#batch-writes) for related world
+  changes. Validate reservations before exposing any writes. Publish final
+  states before notifying neighbors, relighting and replicating the edit.
+- Workers generate blocks, prepare mesh data and perform bounded
+  [read-only work](block-updates.md#read-only-work). Results retain their
+  ordering and revision information. The owner rejects stale results and
+  handles GPU uploads and retirement.
+- [Session persistence](../src/app/GameSessionPersistence.cpp) requests an
+  autosave after 30 seconds of accumulated play time. Capture waits for a
+  completed tick. Immutable partition data can continue publishing while
+  later ticks run. A synchronous save finishes outstanding publication.
+- [Simulation checkpoints](../src/game/SimulationCheckpoint.h) stage partition
+  files and publish a manifest. Recovery verifies the set before finishing
+  renames. Piston motion and cross-dimension entity transfers use separate
+  journals. [Plugin recovery](plugins.md#saves-and-limits) instead converts a
+  reviewed world copy. It cannot migrate an unsupported world format.
+
+## Locating renderer and performance work
+
+The [Vulkan backend](../src/renderer/backend/vulkan) owns device objects.
+Public render and UI contracts pass typed handles. `VulkanFramePreparation.cpp`
+prepares upload and draw buffers. `VulkanScenePass.cpp` records scene work,
+`VulkanVoxelGI.cpp` handles clipmaps, `VulkanPostProcess.cpp` handles post
+effects and `VulkanGlass.cpp` prepares menu backdrops. `VulkanFrame.cpp`
+coordinates swapchain, recording, timestamps and presentation.
+
+| Symptom | First observation | Follow-up |
+|---|---|---|
+| Flight stalls at chunk boundaries | Compare `Waiting for terrain` with `Tick debt`. | Trace `stream.request`, `stream.commit`, `stream.lighting` and `population.initial`. |
+| An update appears delayed | Compare effective TPS, MSPT and continuations on F3. | Use [F8/F9 filters and pressure export](block-updates.md#simulation-diagnostics) to distinguish a boundary wait from overdue work. |
+| Slow frames with stable ticks | Compare limiter, CPU submission, fence and GPU times. | Match submission IDs and inspect [GI phases](gi-performance.md) or LOD draw counts. |
+
+Use [performance captures](performance.md) for the complete workflow and
+[test contracts](testing.md) for reproducible correctness checks.
