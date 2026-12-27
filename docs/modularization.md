@@ -93,8 +93,9 @@ can exercise that contract without terrain generation or a running simulation.
 The existing SDL asset dependency still supplies block definition reads.
 
 `ReplicaLodSubscriptions` owns client-side revisions, pending requests,
-and cancellation state. `GameSession` owns stream lifetime, dimension and
-epoch validation, transport, and application of the accepted columns.
+and cancellation state. [ReplicaStream](game-session.md#stage-3-replica-lifecycle)
+resets subscriptions on epoch changes. `GameSession` owns the connection,
+validates the target dimension and applies accepted columns.
 The LOD packet codec stays in the network layer. Focused subscription tests cover host
 and replica behavior, including backpressure, stale results, cancellation
 and request budgets.

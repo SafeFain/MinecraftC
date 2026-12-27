@@ -498,6 +498,33 @@ int main(int argc, char** argv) try {
             require(!failed && snapshot.loadMetadata().worldTicks==start+1 && runtime.ticks==start+1,
                     "autosave did not persist exactly the first completed tick");
         }
+        {
+            ScenarioSession retry(root / "publication-saves");
+            SessionScenario::ensureWorld(retry, 779);
+            const auto directory = retry.pluginWorldDirectory();
+            const auto blocker = directory / ".tick-commit.tmp";
+            retry.inventory().slot(0) = {ItemId::DIAMOND, 3, 0};
+            bool failed = false;
+            retry.requestAutosave([&] { failed = true; });
+            require(!failed && std::filesystem::create_directory(blocker), "publication failure fixture");
+            for (int i = 0; i < 2048 && !failed; ++i)
+                retry.advanceAutosave([&] { failed = true; });
+            require(failed && !std::filesystem::exists(directory / ".tick-commit"),
+                    "failed staging published a partial snapshot");
+            require(std::filesystem::remove(blocker), "restore publication path");
+            retry.inventory().slot(0).count = 5;
+            failed = false;
+            retry.advanceAutosave([&] { failed = true; });
+            require(!failed && SaveStore(directory).loadMetadata().inventory.slot(0).count == 3,
+                    "retry captured live inventory instead of publishing the frozen snapshot");
+            retry.requestAutosave([&] { failed = true; });
+            retry.inventory().slot(0).count = 7;
+            retry.leaveWorld();
+            retry.startWorld(directory.filename().string(), false, clock.now());
+            require(!failed && retry.inventory().slot(0).count == 7,
+                    "leave failed to drain the pending snapshot before the final save");
+            retry.leaveWorld();
+        }
         // Autosave begin/process round trips without error.
         bool autosaveError = false;
         SessionScenario::beginAutosave(session,

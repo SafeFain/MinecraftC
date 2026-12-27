@@ -1,8 +1,6 @@
-#include "debug/PerformanceStages.h"
 #include "plugins/Runtime.h"
 #include "app/GameSession.h"
 #include <utility>
-#include "game/EntityTransferJournal.h"
 #include "game/SaveStore.h"
 #include "debug/Log.h"
 #include "game/SurvivalSession.h"
@@ -149,10 +147,9 @@ void GameSession::removeLanPlayer(uint64_t id) {
 }
 
 void GameSession::closeLanRoom() {
-    if(hostingLan() && saveStore && Plugins::runtimeFault().empty() &&
-       !EntityTransferJournal::exists(saveStore->worldDirectory())) {
+    if (hostingLan() && canCheckpoint()) {
         captureSave();
-        finishSave();
+        checkpoints.finish();
     }
     if (hostingLan()) closeAuthorityWindow(player, simulation(), hostWindow, hostWindowView);
     lodJobs.clear();
@@ -483,90 +480,6 @@ void GameSession::publishBlockTransactions(DimensionId id) {
         }
     }
 }
-
-bool GameSession::simulateDimension(DimensionId id, const std::vector<EntityPlayerView>& views,
-                                    const Feedback& feedback, size_t& fluidRemaining,
-                                    std::chrono::steady_clock::time_point fluidDeadline) {
-    auto& runtime = *simulations[static_cast<size_t>(id)];
-    const auto& policy=Plugins::dimensionContent(id);
-    const auto exhausted=[&]{return std::chrono::steady_clock::now()>=fluidDeadline;};
-    using Phase = DimensionSimulation::Phase;
-    auto& world = runtime.world;
-    if (runtime.phase == Phase::Idle) {
-        Perf::Phase timer{Perf::Entities,{"Entities"}};
-        if(policy.weather!=MC_WEATHER_NORMAL)runtime.weather.setWeather(static_cast<WeatherType>(policy.weather-1));
-        runtime.tickPositions.clear();
-        for (const auto& view : views) runtime.tickPositions.push_back(view.player->getPosition());
-        runtime.entities.update(views, .05f, runtime.daylight.isDay(),
-            worldMetadata.difficulty == Difficulty::Peaceful, runtime.weather.thundering(),
-            runtime.weather.raining(), runtime.ticks);
-        runtime.phase=Phase::Weather;
-        if(exhausted())return false;
-    }
-    if(runtime.phase==Phase::Weather) {
-        Perf::Phase timer{Perf::Weather,{"Weather"}};
-        if(policy.weather==MC_WEATHER_NORMAL)runtime.weather.tick(worldMetadata.gameRules.boolean(GameRuleId::AdvanceWeather));
-        tickLightning(runtime,feedback);
-        runtime.phase=Phase::BlockEntities;
-        if(exhausted())return false;
-    }
-    if(runtime.phase==Phase::BlockEntities) {
-        Perf::Phase timer{Perf::BlockEntities,{"BlockEntities"}};
-        world.tickBlockEntities();
-        runtime.phase = Phase::Interactive;
-        if(exhausted())return false;
-    }
-    if (runtime.phase == Phase::Interactive) {
-        Perf::Phase timer{Perf::Redstone,{"Redstone"}};
-        RedstoneWorkBudget budget;
-        budget.deadline=fluidDeadline;
-        if (!world.tickInteractiveBlocks([&](const glm::ivec3& p){return runtime.entities.arrowTouchesButton(p);},budget))
-            return false;
-        runtime.phase=Phase::Reactions;
-        if(exhausted())return false;
-    }
-    if(runtime.phase==Phase::Reactions) {
-        Perf::Phase timer{Perf::Reactions,{"Reactions"}};
-        for(const auto& sweep:world.takePistonSweeps()) {
-            runtime.entities.pushPiston(sweep);
-            for(const auto& view:views)view.player->pushPiston(sweep);
-        }
-        for (const auto& drop : world.takeSupportDrops())
-            runtime.entities.spawnItem(glm::dvec3(drop.first) + glm::dvec3(.5), drop.second);
-        runtime.phase = Phase::Fluid;
-        if(exhausted())return false;
-    }
-    const auto tick = runtime.ticks + 1;
-    if (runtime.phase == Phase::Fluid) {
-        Perf::Phase timer{Perf::Fluids,{"Fluids"}};
-        const size_t allowance=Config::FLUID_UPDATES_PER_TICK-runtime.fluidExamined;
-        if (fluidRemaining < allowance) return false;
-        const auto stats=world.tickFluids(tick,FluidTickBudget{allowance,fluidDeadline,true});
-        runtime.fluidExamined+=stats.examined;
-        fluidRemaining-=stats.examined;
-        if (stats.deadlineReached) return false;
-        runtime.fluidExamined=0;
-        runtime.phase = Phase::Random;
-        if (std::chrono::steady_clock::now() >= fluidDeadline) return false;
-    }
-    if (runtime.phase == Phase::Random) {
-        Perf::Phase timer{Perf::Random,{"Random"}};
-        if (!world.stepRandomTicks(runtime.tickPositions,tick,runtime.weather.raining(),
-                                   Config::RANDOM_TICK_DRAWS_PER_TICK)) return false;
-        runtime.phase=Phase::Environment;
-        if(exhausted())return false;
-    }
-    if(runtime.phase==Phase::Environment) {
-        Perf::Phase timer{Perf::Environment,{"Environment"}};
-        if (tick % 20 == 0)
-            world.tickWeather(runtime.weather, runtime.daylight.isDay(), tick);
-        for (const auto& position : world.takeTntIgnitions())
-            runtime.entities.primeTnt(position, 4, false);
-        runtime.phase = Phase::Complete;
-    }
-    return true;
-}
-
 
 void GameSession::sendLanChunks() {
     if(tickInProgress())return;

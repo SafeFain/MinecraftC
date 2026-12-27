@@ -51,7 +51,7 @@ void GameSession::bindLanFeedback(Player& owner, uint64_t id) {
 void GameSession::presentLanEvents(const Feedback& feedback) {
     auto events = std::move(lanEvents); lanEvents.clear();
     for (const auto& event : events) {
-        if (event.dimension != dimension || (lanJoining && event.epoch != replicaEpoch)) continue;
+        if (event.dimension != dimension || (lanJoining && event.epoch != replica.epoch())) continue;
         const bool self = lanJoining ? event.owner == lanClient.peerId() : event.owner == 0;
         const auto delta = event.position - player.getPosition(); const float distance = static_cast<float>(glm::length(delta));
         switch (event.kind) {

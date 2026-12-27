@@ -47,6 +47,8 @@ ctest --test-dir build-local -C Release -R '^enchantment_integration$' --output-
 | Command parsing and host execution | `cheat_gamemode_command_parsing`, `game_session_flow`, `gamerule_integration` |
 | Equipment and orbs | `enchantment_integration`, `experience_integration` |
 | Input profiles and UI routing | `client_settings_bindings_and_inventory_gestures`, `application_input_routing` |
+| Replica travel and recovery | `lan_replica_stream_lifecycle`, `lan_game_replica`, `lan_lod_subscription_replacement` |
+| Snapshot publication and retry | `game_session_flow`, `survival_progression_persistence_and_recovery` |
 | Replication and motion | `lan_gameplay_authority`, `lan_game_replica`, `redstone_lan_atomic_motion` |
 | Adapter use and module ownership | `api_dependency_boundaries`, `module_dependency_boundaries` |
 

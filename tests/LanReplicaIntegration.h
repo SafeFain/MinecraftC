@@ -397,12 +397,17 @@ inline int run(const std::filesystem::path& assets) {
             "validated gameplay events reach owner feedback once without client simulation");
     const auto oldEpoch = client.lanStreamEpoch();
     SessionScenario::travelLan(host, guest, DimensionId::Heaven);
+    // Control has not announced travel to the client yet.
+    client.openInventoryWindow(InventoryWindowKind::Player);
+    client.closeInventoryWindow();
+    require(client.inventoryWindowPending(), "travel fixture needs outstanding actions");
     const auto heavenPosition = guest.player.getPosition();
     for (int i = 0; i < 40 && client.lanStreamEpoch() == oldEpoch; ++i) pump();
     require(client.lanStreamEpoch() > oldEpoch && client.metadata().activeDimension == DimensionId::Heaven &&
             host.metadata().activeDimension == DimensionId::Overworld && client.roomRoster().size() == 2 &&
             client.roomRoster().front().dimension == DimensionId::Overworld && client.remotePlayers().empty(),
             "independent travel advances terrain epoch and keeps the global roster across dimensions");
+    require(!client.inventoryWindowPending(), "old window actions survived the new epoch");
     client.configureLod({false,16,LodAggressiveness::PowerSaver,LodPrecision::Low});
     require(!client.advanceLoading(&renderer, RuntimeClock{}.now()) && guest.loading,
             "new dimension cannot satisfy its loading gate with previous-dimension chunks");

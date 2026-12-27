@@ -110,9 +110,9 @@ void GameSession::leaveWorld() {
     if (terrainGenerated || saveStore) {
         saveActiveDimensionState();
         updateSaveMetadata();
-        if (saveStore && !EntityTransferJournal::exists(saveStore->worldDirectory())) {
+        if (canCheckpoint()) {
             captureSave();
-            finishSave();
+            checkpoints.finish();
         }
     }
     fishing.cancel(); fishingFeedback.clear();
@@ -228,7 +228,7 @@ bool GameSession::advanceLoading(
     if (lanJoining && !lanWorldReady()) return false;
     if (lanJoining) {
         for (const auto* chunk : world().getActiveChunks())
-            if (!replicaRevisions.count({dimension, chunk->cx, chunk->cz})) return false;
+            if (!replica.revision({dimension, chunk->cx, chunk->cz})) return false;
     }
     // Overlap the first simulation ring with visible mesh preparation.
     // A zero-radius request explicitly prepares only the spawn column.
@@ -350,15 +350,14 @@ void GameSession::resetTransientState(
     loadingRecoverySpawn = false;
     loadingGenerationComplete = false;
     worldLoadingStarted = loadingStarted;
-    autosaveSeconds = 0.0f;
-    finishSave();
+    checkpoints.reset();
     playerDead = false;
     pendingRespawn = false;
     survivalTicks() = worldTicks;
     world().restoreFluidClock(worldTicks);
     tickScheduler = {};
     localInput = {};
-    dimensionCursor = 0;
+    dimensionStepper = {};
     tickOrigin = {};
     presentation = {};
     lightningEvents.clear();

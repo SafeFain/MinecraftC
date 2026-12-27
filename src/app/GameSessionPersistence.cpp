@@ -16,32 +16,32 @@ SaveStore* GameSession::activeDataStore() const {
     return dimension != DimensionId::Overworld ? simulation().store.get() : saveStore.get();
 }
 
-void GameSession::flushDimensions(bool synchronous) {
-    if(saveStore && EntityTransferJournal::exists(saveStore->worldDirectory()))return;
-    if (synchronous) finishPendingTick();
+void GameSession::flushDimensions() {
     for (auto& runtime : simulations) {
         if (!runtime || !runtime->initialized) continue;
         runtime->entities.beginChunkEntityAutosave();
         runtime->world.beginModifiedChunkAutosave();
-        if (synchronous) {
-            runtime->world.flushDeferredBlockEdits();
-            for(const auto& sweep:runtime->world.takePistonSweeps()) {
-                runtime->entities.pushPiston(sweep);
-                if(&runtime->world==&world())player.pushPiston(sweep);
-                for(auto& guest:guests)if(simulations[static_cast<size_t>(guest.second->profile.dimension)].get()==runtime.get())guest.second->player.pushPiston(sweep);
-            }
-            for(const auto& drop:runtime->world.takeSupportDrops())runtime->entities.spawnItem(glm::dvec3(drop.first)+glm::dvec3(.5),drop.second);
-            for(const auto& p:runtime->world.takeTntIgnitions())runtime->entities.primeTnt(p,4,false);
-            runtime->entities.flushChunkEntities(std::numeric_limits<size_t>::max(), true);
-            runtime->world.beginModifiedChunkAutosave();
-            while(!runtime->world.flushModifiedChunks()){}
+        runtime->world.flushDeferredBlockEdits();
+        for(const auto& sweep:runtime->world.takePistonSweeps()) {
+            runtime->entities.pushPiston(sweep);
+            if(&runtime->world==&world())player.pushPiston(sweep);
+            for(auto& guest:guests)if(simulations[static_cast<size_t>(guest.second->profile.dimension)].get()==runtime.get())guest.second->player.pushPiston(sweep);
         }
+        for(const auto& drop:runtime->world.takeSupportDrops())runtime->entities.spawnItem(glm::dvec3(drop.first)+glm::dvec3(.5),drop.second);
+        for(const auto& p:runtime->world.takeTntIgnitions())runtime->entities.primeTnt(p,4,false);
+        runtime->entities.flushChunkEntities(std::numeric_limits<size_t>::max(), true);
+        runtime->world.beginModifiedChunkAutosave();
+        while(!runtime->world.flushModifiedChunks()){}
     }
 }
 
 void GameSession::detachSaveStore() {
     closeLanRoom();
     closeReplica();
+    // Never carry a detached publication into another world. An outstanding
+    // transfer owns recovery, and a failed plugin session must not save.
+    if (checkpoints.pending() && !canCheckpoint()) checkpoints = {};
+    else checkpoints.reset();
     portalStates.clear();
     pendingRespawn = false;
     player.clearPluginCooldowns();
@@ -150,29 +150,28 @@ void GameSession::updateSaveMetadata() {
     worldMetadata.entities.clear();
 }
 
-void GameSession::finishSave() {
-    if (!autosaveStep) return;
-    while (!autosaveStep()) {}
-    autosaveStep={};
+bool GameSession::canCheckpoint() const {
+    return saveStore && Plugins::runtimeFault().empty() &&
+           !EntityTransferJournal::exists(saveStore->worldDirectory());
 }
 
 void GameSession::captureSave() {
-    finishSave();
+    checkpoints.finish();
     finishPendingTick();
-    autosaveStep=captureSimulationCheckpoint(saveStore->worldDirectory(),survivalTicks(),[this] {
-        flushDimensions(true);
-        saveActiveDimensionState();
+    // Finishing a tick can trigger travel, an entity transfer or a plugin fault.
+    if (tickInProgress() || !canCheckpoint()) return;
+    checkpoints.start(captureSimulationCheckpoint(saveStore->worldDirectory(), survivalTicks(), [this] {
+        flushDimensions();
         updateSaveMetadata();
         saveStore->saveMetadata(worldMetadata);
-    },[this](size_t count,const auto& encode) {
-        ParallelRead::run(&threadPool,count,2,encode);
-    });
+    }, [this](size_t count, const auto& encode) {
+        ParallelRead::run(&threadPool, count, 2, encode);
+    }));
     for (auto& entry : guests) saveLanPlayer(*entry.second);
 }
 
 void GameSession::requestAutosave(const std::function<void()>& onError) {
-    if (!saveStore || !terrainGenerated || autosaveStep ||
-        EntityTransferJournal::exists(saveStore->worldDirectory())) return;
+    if (!terrainGenerated || checkpoints.pending() || !canCheckpoint()) return;
     try {
         captureSave();
     } catch (const std::exception& error) {
@@ -182,9 +181,9 @@ void GameSession::requestAutosave(const std::function<void()>& onError) {
 }
 
 void GameSession::advanceAutosave(const std::function<void()>& onError) {
-    if(!autosaveStep || (saveStore && EntityTransferJournal::exists(saveStore->worldDirectory())))return;
+    if (!checkpoints.pending() || !canCheckpoint()) return;
     try {
-        if (autosaveStep()) autosaveStep={};
+        checkpoints.advance();
     } catch (const std::exception& error) {
         LOG_ERROR("Autosave publication failed: " << error.what());
         if (onError) onError();
@@ -192,12 +191,10 @@ void GameSession::advanceAutosave(const std::function<void()>& onError) {
 }
 
 void GameSession::saveNow(const std::function<void()>& onError) {
-    if(saveStore && EntityTransferJournal::exists(saveStore->worldDirectory()))return;
-    if (!Plugins::runtimeFault().empty()) return;
-    if (!saveStore || (!terrainGenerated && !hostingLan())) return;
+    if ((!terrainGenerated && !hostingLan()) || !canCheckpoint()) return;
     try {
         captureSave();
-        finishSave();
+        checkpoints.finish();
     } catch (const std::exception& error) {
         LOG_ERROR("Could not save world: " << error.what());
         if (onError) onError();

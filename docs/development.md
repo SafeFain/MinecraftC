@@ -15,8 +15,8 @@ start with [runtime architecture](runtime.md).
 | Terrain, streaming, meshing | `src/world/`, `src/threading/` |
 | Gameplay and persistence | `src/game/`, `src/player/`, `src/entity/` |
 | Plugins and public SDK | `src/plugins/`, `sdk/minecraftc/`, [authoring guide](plugin-development.md) |
-| LAN protocol and profiles | `src/network/`, `src/app/GameSessionLan*.cpp`, `GameSessionClient.cpp` |
-| Fixed ticks and persistence | `GameSessionUpdate.cpp`, `GameSessionPersistence.cpp`, [block updates](block-updates.md) |
+| LAN protocol and profiles | `src/network/`, `src/app/GameSessionLan*.cpp`, `GameSessionClient.cpp`, `HostEventQueue.cpp`, `ReplicaStream.cpp` |
+| Fixed ticks and persistence | [Session components](game-session.md), `GameSessionUpdate.cpp`, `GameSessionPersistence.cpp`, [block updates](block-updates.md) |
 | Models and poses | `src/model/`, `src/entity/EntityModelRegistry.cpp`, `src/player/PlayerRenderer.cpp` |
 | Capture and diagnostics | `src/debug/Performance*.h`, `src/app/Application.cpp`, [profiling](performance.md) |
 | Audio | `src/audio/`, `src/platform/sdl/`, [playlists](../assets/audio/README.md) |

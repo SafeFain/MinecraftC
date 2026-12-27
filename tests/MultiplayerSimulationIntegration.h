@@ -162,14 +162,21 @@ inline void threeDimensionBarrier(const std::filesystem::path& assets) {
         for(int x=-9;x<9;++x)for(int z=-9;z<9;++z)
             model.world.setBlock(x,68,z,BlockId::WATER);
     }
+    int commits = 0;
+    GameSession::Feedback feedback;
+    feedback.tickCommitted = [&] { ++commits; };
     for(int tick=1;tick<=12;++tick) {
-        host.updatePlaying(.05f,nullptr,{},false);
+        if (tick == 1) feedback.simulationSlice = std::chrono::nanoseconds::zero();
+        else feedback.simulationSlice.reset();
+        host.updatePlaying(.05f,nullptr,feedback,false);
+        if (tick == 1) require(host.tickInProgress() && !commits, "zero slice committed early");
         for(int slice=0;slice<512 && host.simulationStats().debt;++slice) {
             for(size_t i=0;i<dimensions.size();++i)
                 require(SessionScenario::runtime(host,dimensions[i]).ticks==start[i]+tick-1,
                         "no dimension publishes a partial host tick");
-            host.updatePlaying(0,nullptr,{},false);
+            host.updatePlaying(0,nullptr,feedback,false);
         }
+        require(commits == tick, "dimension barrier must emit one host commit");
         for(size_t i=0;i<dimensions.size();++i)
             require(SessionScenario::runtime(host,dimensions[i]).ticks==start[i]+tick,
                     "active dimensions commit once together");

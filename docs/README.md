@@ -44,8 +44,8 @@ examples. Links into source, test fixtures and CI configuration require a checko
 ## Engine and development
 
 - [Runtime architecture](runtime.md) follows startup, loading, fixed ticks,
-  persistence and rendering. See the [GameSession refactoring plan](game-session.md)
-  for ownership and proposed changes. [Development](development.md) maps code to targets.
+  persistence and rendering. See the [GameSession responsibilities](game-session.md)
+  for component boundaries and test coverage. [Development](development.md) maps code to targets.
 - [Module boundaries and optional C++20 modules](modularization.md) ·
   [Test execution and coverage](testing.md) · [Profiling and benchmarks](performance.md)
 - [GI measurement](gi-performance.md) · [GI smoke](vulkan-gi-smoke.md) ·

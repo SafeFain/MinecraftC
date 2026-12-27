@@ -1,10 +1,11 @@
 #pragma once
-#include "network/PistonProtocol.h"
+#include "app/ReplicaStream.h"
 
 #include "plugins/Runtime.h"
 
 #include "core/RuntimeClock.h"
 #include "app/DimensionSimulation.h"
+#include "app/DimensionStepper.h"
 #include "app/LanPlayerRuntime.h"
 #include "app/GameSessionServices.h"
 #include "network/GameplayProtocol.h"
@@ -16,6 +17,7 @@
 #include "network/EventProtocol.h"
 #include "core/LanDiscovery.h"
 #include "app/HostEventQueue.h"
+#include "app/CheckpointPublisher.h"
 #include "app/HostTickScheduler.h"
 #include "app/LocalTickInput.h"
 #include <chrono>
@@ -128,7 +130,7 @@ public:
     bool setLanNickname(const std::string& nickname);
     bool lanPvpEnabled() const { return lanPvp; }
     void setLanPvp(bool enabled) { lanPvp = enabled; }
-    uint64_t lanStreamEpoch() const { return replicaEpoch; }
+    uint64_t lanStreamEpoch() const { return replica.epoch(); }
     bool openLanRoom(uint16_t port = Lan::DEFAULT_PORT, size_t capacity = Lan::MAX_PLAYERS,
                      bool loopbackOnly = false);
     void closeLanRoom();
@@ -146,7 +148,7 @@ public:
     static Lan::Compatibility lanCompatibility();
     bool usesInventoryCommands() const override { return true; }
     InventoryWindowView inventoryWindow() const override;
-    bool inventoryWindowPending() const override { return lanJoining && !replicaActions.empty(); }
+    bool inventoryWindowPending() const override { return lanJoining && replica.pending(); }
     void openInventoryWindow(InventoryWindowKind kind, glm::ivec3 position = {}) override;
     void submitInventoryAction(InventoryAction action) override;
     void closeInventoryWindow() override;
@@ -314,10 +316,9 @@ private:
     Lan::ChunkJournal chunkJournal;
     InventoryTransaction hostWindow;
     InventoryWindowView hostWindowView, replicaWindow;
-    uint64_t hostActionSequence = 0, replicaActionSequence = 0;
-    std::deque<Lan::GameAction> replicaActions;
-    uint64_t replicaActionInFlight = 0;
-    void queueReplicaAction(Lan::GameAction action);
+    uint64_t hostActionSequence = 0;
+    ReplicaStream replica;
+    bool queueReplicaAction(Lan::GameAction action);
     void sendReplicaAction();
     void applyLanAction(LanPlayerRuntime& guest, const Lan::GameAction& action);
     bool openAuthorityWindow(Player& owner, DimensionSimulation& runtime, InventoryTransaction& transaction,
@@ -329,7 +330,6 @@ private:
     struct LodJob { uint64_t peer, epoch, revision, subscription; DimensionId dimension; LodTileKey key; std::future<Lan::Bytes> result; };
     std::vector<LodJob> lodJobs;
     uint64_t lodLastPeer = 0;
-    Lan::ReplicaLodSubscriptions replicaLodSubscriptions;
     void requestLanLod(LanPlayerRuntime& guest, const Lan::LodUpdate& request);
     void sendLanLod();
     void pollReplicaLod();
@@ -351,17 +351,10 @@ private:
     bool replicaDeathNotified = false, replicaSleepStarted = false, replicaSleepEnded = false;
     bool hostWantsMorning = false;
     bool lanJoining = false, replicaWorldInfo = false, replicaOwnerState = false;
-    uint64_t lastEntityEpoch=0, lastEntityTick=0;
-    uint64_t replicaEpoch = 0;
     Lan::PlayerInput replicaInput;
     double replicaLastInputSent = -1;
     std::vector<Lan::PlayerView> replicaOthers;
     std::vector<Lan::RoomPlayer> replicaRoster;
-    Lan::BlockTransactionAssembler replicaBlockAssembler;
-    std::deque<Lan::Message> replicaChunks;
-    size_t replicaChunkBytes = 0;
-    std::map<Lan::ChunkAddress, uint64_t> replicaRevisions;
-    std::set<Lan::ChunkAddress> replicaRecovery;
     FishingView replicaFishing;
     void pollReplica(double now);
     void sendReplicaInput(bool force = false);
@@ -407,15 +400,11 @@ private:
     void updateSleepState(float dt, const Feedback& feedback);
     void updateRainExposure(const Feedback& feedback);
     void processFishingFeedback(const Feedback& feedback);
-    bool updateDimensions(const Feedback& feedback, size_t& fluidRemaining,
-                          std::chrono::steady_clock::time_point deadline);
+    bool updateDimensions(const Feedback& feedback, DimensionStepper::Budget& budget);
     void processGuestDeaths();
     void processWorldEvents(const Feedback& feedback);
     void processPlayerDeath(const Feedback& feedback);
     void updateAutosave(float dt, const Feedback& feedback);
-    bool simulateDimension(DimensionId id, const std::vector<EntityPlayerView>& views,
-                           const Feedback& feedback, size_t& fluidRemaining,
-                           std::chrono::steady_clock::time_point fluidDeadline);
 
     DimensionSimulation& simulation() { return *simulations[static_cast<size_t>(dimension)]; }
     const DimensionSimulation& simulation() const { return *simulations[static_cast<size_t>(dimension)]; }
@@ -431,7 +420,7 @@ private:
     void applyLocalInput(const Feedback& feedback);
     HostTickScheduler tickScheduler;
     LocalTickInput localInput;
-    size_t dimensionCursor = 0;
+    DimensionStepper dimensionStepper;
     glm::dvec3 tickOrigin{0};
     struct TickPresentation {
         // Owned copies are only read by presentation while a tick is suspended.
@@ -451,7 +440,7 @@ private:
     std::optional<glm::dvec3> dimensionLanding(DimensionId, std::optional<glm::dvec3> preferred = {}, std::optional<glm::ivec3> bed = {});
     DimensionId deathDimension(DimensionId) const;
     bool enterDimension(DimensionId, RuntimeClock::Tick, const glm::dvec3& validatedLanding);
-    void flushDimensions(bool synchronous);
+    void flushDimensions();
     LodSettings lodSettings;
     ParticleSystem particles;
     FishingSystem fishing;
@@ -470,10 +459,9 @@ private:
     RuntimeClock::Tick worldLoadingStarted = 0;
     WorldCatalog worldCatalog;
     WorldMetadata worldMetadata;
-    float autosaveSeconds = 0.0f;
-    std::function<bool()> autosaveStep;
+    CheckpointPublisher checkpoints;
+    bool canCheckpoint() const;
     void captureSave();
-    void finishSave();
     bool playerDead = false;
     LoadingReason loadingReason = LoadingReason::World;
     SleepVisualState sleepState = SleepVisualState::Awake;

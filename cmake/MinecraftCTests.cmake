@@ -781,6 +781,10 @@ if(BUILD_TESTING)
     endif()
     minecraftc_add_test(NAME application_input_routing COMMAND input_routing_tests)
 
+    add_executable(replica_stream_tests tests/ReplicaStreamTests.cpp)
+    target_link_libraries(replica_stream_tests PRIVATE minecraftc_session_lan minecraftc_engine_policy)
+    minecraftc_add_test(NAME lan_replica_stream_lifecycle COMMAND replica_stream_tests)
+
     add_executable(host_event_queue_tests tests/HostEventQueueTests.cpp)
     target_link_libraries(host_event_queue_tests PRIVATE minecraftc_session_lan minecraftc_engine_policy)
     minecraftc_add_test(NAME lan_host_event_queue COMMAND host_event_queue_tests)

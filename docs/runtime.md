@@ -64,15 +64,15 @@ ordinary single-player simulation. Hosting keeps the room running.
 and transport references and factories for dimensions and guests. The session
 owns factory results. Borrowed workers and transports must outlive it. Each
 [DimensionSimulation](../src/app/DimensionSimulation.h) retains its own store,
-world, entities, presenter, weather, daylight clock and tick phase across travel.
+world, entities, presenter, weather, daylight clock and tick count across travel.
 
 ### Host tick and continuation
 
 [HostTickScheduler](../src/app/HostTickScheduler.cpp) accumulates elapsed
 nanoseconds. At 20 Hz the host can start up to four ticks per frame. Resuming
-a suspended tick uses no new start. [GameSessionUpdate.cpp](../src/app/GameSessionUpdate.cpp)
+a suspended tick uses no new start. [DimensionStepper](../src/app/DimensionStepper.cpp)
 checks the 4 ms soft budget between units of work. Tuning lives in
-[Config.h](../src/Config.h). The [session refactoring plan](game-session.md)
+[Config.h](../src/Config.h). The [session guide](game-session.md)
 describes the ownership boundaries.
 
 1. **Prepare terrain.** Update interests for occupied dimensions, consume worker
@@ -94,6 +94,8 @@ describes the ownership boundaries.
    tick before reading or changing authority state.
 
 A guest follows the [replica path](../src/app/GameSessionClient.cpp).
+[ReplicaStream](../src/app/ReplicaStream.cpp) tracks the active terrain epoch,
+pending recovery requests and acknowledged actions.
 The client predicts local movement, reconciles host snapshots and builds
 local light and meshes. The host owns inventory transactions, entity decisions
 and block writes. See [LAN replication](lan-multiplayer.md#what-the-host-replicates).
@@ -107,7 +109,7 @@ and block writes. See [LAN replication](lan-multiplayer.md#what-the-host-replica
   [read-only work](block-updates.md#read-only-work). Results retain their
   ordering and revision information. The owner rejects stale results and
   handles GPU uploads and retirement.
-- [Session persistence](../src/app/GameSessionPersistence.cpp) requests an
+- [CheckpointPublisher](../src/app/CheckpointPublisher.cpp) schedules an
   autosave after 30 seconds of accumulated play time. Capture waits for a
   completed tick. Immutable partition data can continue publishing while
   later ticks run. A synchronous save finishes outstanding publication.

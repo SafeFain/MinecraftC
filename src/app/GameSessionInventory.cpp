@@ -211,18 +211,16 @@ void GameSession::closeInventoryWindow() {
     if (lanJoining) { Lan::GameAction action; action.kind = Lan::ActionKind::CloseWindow; queueReplicaAction(std::move(action)); }
     else closeAuthorityWindow(player, simulation(), hostWindow, hostWindowView);
 }
-void GameSession::queueReplicaAction(Lan::GameAction action) {
-    if (!lanWorldReady() || replicaActions.size() >= 32) return;
-    action.sequence = ++replicaActionSequence; action.epoch = replicaEpoch;
-    replicaActions.push_back(std::move(action)); sendReplicaAction();
+bool GameSession::queueReplicaAction(Lan::GameAction action) {
+    if (!lanWorldReady() || !replica.queue(std::move(action))) return false;
+    sendReplicaAction();
+    return true;
 }
 void GameSession::sendReplicaAction() {
-    if (replicaActionInFlight || replicaActions.empty() || lanClient.state() != Lan::Client::State::Connected) return;
-    auto action = replicaActions.front();
-    if (action.epoch != replicaEpoch) { replicaActions.pop_front(); sendReplicaAction(); return; }
-    action.window = replicaWindow.id; action.inventory.revision = replicaWindow.revision;
-    if (action.kind != Lan::ActionKind::Trade) action.inventory.containerRevision = replicaWindow.containerRevision;
-    if (lanClient.send({Lan::MessageType::Action, 0, Lan::encodeGameAction(action)})) replicaActionInFlight = action.sequence;
+    if (lanClient.state() != Lan::Client::State::Connected) return;
+    const auto action = replica.nextAction(replicaWindow);
+    if (action && lanClient.send({Lan::MessageType::Action, 0, Lan::encodeGameAction(*action)}))
+        replica.sent(action->sequence);
 }
 void GameSession::applyLanAction(LanPlayerRuntime& guest, const Lan::GameAction& action) {
     if(saveStore && EntityTransferJournal::exists(saveStore->worldDirectory()))return;
@@ -315,7 +313,7 @@ bool GameSession::sendPluginCommand(const std::string& command) {
             services.flushPluginOperations();
         return accepted;
     }
-    if(!lanWorldReady()||lanClient.state()!=Lan::Client::State::Connected||replicaActions.size()>=32||command.empty()||command.size()>512||command.front()!='/')return false;
+    if(!lanWorldReady()||lanClient.state()!=Lan::Client::State::Connected||command.empty()||command.size()>512||command.front()!='/')return false;
     try{Lan::Writer validate;validate.text(command,512);}catch(const Lan::ProtocolError&){return false;}
-    Lan::GameAction action;action.kind=Lan::ActionKind::PluginCommand;action.command=command;queueReplicaAction(std::move(action));return true;
+    Lan::GameAction action;action.kind=Lan::ActionKind::PluginCommand;action.command=command;return queueReplicaAction(std::move(action));
 }

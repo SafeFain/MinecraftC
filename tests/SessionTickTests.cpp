@@ -1,3 +1,4 @@
+#include "app/CheckpointPublisher.h"
 #include "app/HostTickScheduler.h"
 #include "app/LocalTickInput.h"
 #include "Config.h"
@@ -15,6 +16,26 @@ constexpr uint64_t tick = Config::GAME_TICK_NS;
 
 void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
+}
+
+void publication() {
+    CheckpointPublisher publisher;
+    require(!publisher.elapse(29, true) && publisher.due(1), "save due before catch-up");
+    require(!publisher.elapse(3, false) && publisher.elapse(0, true), "lost suspended save");
+    int attempts = 0;
+    publisher.start([&] {
+        if (++attempts == 2) throw std::runtime_error("injected publication failure");
+        return attempts == 4;
+    });
+    publisher.advance();
+    require(attempts == 1 && !publisher.elapse(31, true), "overlapping snapshots");
+    bool failed = false;
+    try { publisher.finish(); } catch (const std::runtime_error&) { failed = true; }
+    require(failed && publisher.pending(), "failed publication lost its cursor");
+    publisher.finish();
+    require(attempts == 4 && !publisher.pending() && publisher.due(), "drain lost elapsed time");
+    publisher.reset();
+    require(!publisher.due(), "timer survived world change");
 }
 
 void scheduling() {
@@ -130,6 +151,7 @@ void inputBuffer() {
 
 int main() {
     try {
+        publication();
         scheduling();
         singleStep();
         timingHistory();

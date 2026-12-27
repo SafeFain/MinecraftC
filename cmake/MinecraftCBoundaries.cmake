@@ -42,8 +42,14 @@ function(minecraftc_header_boundary header owner)
     set(header_manifest "${header_manifest}" PARENT_SCOPE)
 endfunction()
 
+minecraftc_header_boundary(src/app/DimensionStepper.h minecraftc_app_session
+    src/app/DimensionStepper.cpp src/app/GameSession.h)
+minecraftc_header_boundary(src/app/ReplicaStream.h minecraftc_session_lan
+    src/app/ReplicaStream.cpp src/app/GameSession.h tests/ReplicaStreamTests.cpp)
 minecraftc_header_boundary(src/app/HostEventQueue.h minecraftc_session_lan
     src/app/HostEventQueue.cpp src/app/GameSession.h tests/HostEventQueueTests.cpp)
+minecraftc_header_boundary(src/app/CheckpointPublisher.h minecraftc_session_ticks
+    src/app/CheckpointPublisher.cpp src/app/GameSession.h tests/SessionTickTests.cpp)
 minecraftc_header_boundary(src/app/HostTickScheduler.h minecraftc_session_ticks
     src/app/HostTickScheduler.cpp src/app/GameSession.h tests/SessionTickTests.cpp)
 minecraftc_header_boundary(src/app/LocalTickInput.h minecraftc_session_ticks

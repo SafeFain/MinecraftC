@@ -425,6 +425,8 @@ endfunction()
 minecraftc_add_scene(minecraftc_scene minecraftc_simulation)
 
 minecraftc_add_engine_library(minecraftc_session_ticks
+    src/app/CheckpointPublisher.cpp
+    src/app/CheckpointPublisher.h
     src/app/HostTickScheduler.cpp
     src/app/HostTickScheduler.h
     src/app/LocalTickInput.cpp
@@ -433,12 +435,16 @@ target_link_libraries(minecraftc_session_ticks PUBLIC minecraftc_core glm::glm)
 
 minecraftc_add_engine_library(minecraftc_session_lan
     src/app/HostEventQueue.cpp
-    src/app/HostEventQueue.h)
+    src/app/HostEventQueue.h
+    src/app/ReplicaStream.cpp
+    src/app/ReplicaStream.h)
 target_link_libraries(minecraftc_session_lan PUBLIC minecraftc_network)
 
 set(MINECRAFTC_SESSION_SOURCES
     src/app/ApplicationInputRouter.cpp
     src/app/DimensionSimulation.cpp
+    src/app/DimensionStepper.cpp
+    src/app/DimensionStepper.h
     src/app/GameFlowController.cpp
     src/app/GameScenePresenter.cpp
     src/app/GameSession.cpp

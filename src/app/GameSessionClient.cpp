@@ -37,15 +37,12 @@ void GameSession::closeReplica() {
     }
     player.setRoomPlayerId(0);player.clearPluginCooldowns();
     lanClient.close(); lanJoining = false; replicaWorldInfo = replicaOwnerState = false;
-    replicaLodSubscriptions.clear();
+    replica.reset();
     for (auto& runtime : simulations) if (runtime) runtime->world.clearReplicaLod();
-    lastEntityEpoch=lastEntityTick=0;
-    replicaEpoch = 0; replicaInput = {}; replicaLastInputSent = -1;
-    replicaBlockAssembler.clear();
-    replicaChunks.clear(); replicaChunkBytes = 0; replicaRevisions.clear(); replicaRecovery.clear();
+    replicaInput = {}; replicaLastInputSent = -1;
     lanEvents.clear();replicaExperiencePickup=replicaExperienceLevel=false;
     replicaRoster.clear(); replicaOthers.clear(); replicaFishing = {}; lanChat.clear(); hostChatTokens = 5; hostChatLast = lanNow;
-    replicaDeathNotified = replicaSleepStarted = replicaSleepEnded = false; replicaWindow = {}; replicaActions.clear(); replicaActionInFlight = replicaActionSequence = 0;
+    replicaDeathNotified = replicaSleepStarted = replicaSleepEnded = false; replicaWindow = {};
 }
 
 void GameSession::sendReplicaInput(bool force) {
@@ -64,7 +61,8 @@ void GameSession::sendReplicaInput(bool force) {
 
 void GameSession::applyReplicaState(const Lan::AuthorityState& state) {
     if (!replicaWorldInfo || state.self.id != lanClient.peerId()) throw Lan::ProtocolError("Invalid authority recipient");
-    const bool initial = !replicaOwnerState || state.epoch != replicaEpoch;
+    if (state.epoch < replica.epoch()) return;
+    const bool initial = !replicaOwnerState || state.epoch != replica.epoch();
     if (!initial && state.dimension != dimension) throw Lan::ProtocolError("Dimension changed without stream epoch");
     if (initial) {
         dimension = state.dimension;
@@ -72,8 +70,8 @@ void GameSession::applyReplicaState(const Lan::AuthorityState& state) {
         world().setReplicaMode(true); entities().setNaturalSpawningEnabled(false);
         player.bindWorld(world(), &entities()); player.setAuthority(false);player.setRoomPlayerId(lanClient.peerId());
         updateLanInterests();
-        replicaEpoch = state.epoch; replicaRevisions.clear(); replicaRecovery.clear();
-        replicaLodSubscriptions.clear(); world().clearReplicaLod();
+        replica.begin(state.epoch);
+        world().clearReplicaLod();
         resetTransientState(false, state.tick, RuntimeClock{}.now());
         loadingReason = dimension != DimensionId::Overworld ? LoadingReason::Dimension : LoadingReason::World;
         player.setOrientation(state.self.yaw, state.self.pitch);
@@ -105,13 +103,64 @@ void GameSession::applyReplicaState(const Lan::AuthorityState& state) {
     replicaOthers = state.others; replicaRoster = state.roster; replicaFishing = state.self.fishing;
     replicaWindow = state.window; replicaWindow.revision = state.inventoryRevision;
     replicaWindow.cursor = state.cursor; replicaWindow.crafting = state.crafting;
-    if (replicaActionInFlight && state.actionAcknowledged >= replicaActionInFlight) {
-        if (!replicaActions.empty()) replicaActions.pop_front();
-        replicaActionInFlight = 0;
+    if (replica.acknowledge(state.actionAcknowledged) || initial)
         player.setSelectedSlot(state.self.selected);
-    }
     replicaOwnerState = true;
     sendReplicaAction();
+}
+
+namespace {
+void applyTerrain(World& world, ReplicaStream& stream, const ReplicaStream::Range& range) {
+    for (int count = 0; count < 2; ++count) {
+        auto message = stream.take();
+        if (!message) break;
+        if (message->type == Lan::MessageType::LodColumns) {
+            const auto update = Lan::decodeLodUpdate(message->payload, true);
+            if (update.dimension != range.dimension) continue;
+            stream.lod().receive(update.key, update.revision, [&] {
+                world.applyReplicaLod(update.key, update.revision, update.columns);
+            });
+        } else if (message->type == Lan::MessageType::BlockTransaction) {
+            const auto transaction = stream.assemble(message->payload);
+            if (!transaction || transaction->dimension != range.dimension) continue;
+            // Reserve companion chunks outside the radius before publishing any
+            // part of a motion. Mesh submission waits for the whole transaction.
+            for (const auto& chunk : transaction->chunks) {
+                auto* target = world.getChunk(chunk.address.x, chunk.address.z);
+                if (target->lifecycle.load() == Chunk::LifecycleState::Warm)
+                    target->lifecycle = Chunk::LifecycleState::Requested;
+            }
+            for (const auto& chunk : transaction->chunks) {
+                if (!world.installReplicaSnapshot(chunk.address.x, chunk.address.z, chunk.blocks))
+                    throw Lan::ProtocolError("Failed atomic transaction snapshot");
+                world.queueAtomicChunkMesh(chunk.address.x, chunk.address.z);
+                stream.installed(chunk.address, chunk.revision);
+            }
+            world.installReplicaMotions(transaction->tick, transaction->motions);
+        } else if (message->type == Lan::MessageType::ChunkSnapshot) {
+            const auto snapshot = Lan::decodeChunkSnapshot(message->payload);
+            if (!range.contains(snapshot.address) || stream.revision(snapshot.address) >= snapshot.revision) continue;
+            if (world.installReplicaSnapshot(snapshot.address.x, snapshot.address.z, snapshot.blocks))
+                stream.installed(snapshot.address, snapshot.revision);
+            else stream.invalidate(snapshot.address);
+        } else {
+            const auto delta = Lan::decodeChunkDelta(message->payload);
+            if (!range.contains(delta.address)) continue;
+            const auto previous = stream.revision(delta.address);
+            if (previous >= delta.revision) continue;
+            if (previous == delta.base) {
+                std::vector<std::pair<uint32_t, BlockId>> edits;
+                for (const auto& edit : delta.edits) edits.emplace_back(edit.index, static_cast<BlockId>(edit.block));
+                if (world.installReplicaEdits(delta.address.x, delta.address.z, edits)) {
+                    stream.installed(delta.address, delta.revision);
+                    continue;
+                }
+            }
+            stream.invalidate(delta.address);
+        }
+    }
+    stream.retain(range);
+}
 }
 
 void GameSession::pollReplica(double now) {
@@ -120,11 +169,7 @@ void GameSession::pollReplica(double now) {
         for (auto& received : lanClient.poll(now)) {
             auto& message = received.message;
             if (received.chunks) {
-                if (message.type != Lan::MessageType::ChunkSnapshot && message.type != Lan::MessageType::ChunkDelta && message.type != Lan::MessageType::LodColumns && message.type != Lan::MessageType::BlockTransaction)
-                    throw Lan::ProtocolError("Unexpected host bulk message");
-                if (replicaChunkBytes + message.payload.size() > Lan::MAX_QUEUED_BYTES || replicaChunks.size() >= Lan::MAX_MESSAGES_PER_POLL)
-                    throw Lan::ProtocolError("Replica terrain queue is full");
-                replicaChunkBytes += message.payload.size(); replicaChunks.push_back(std::move(message));
+                replica.enqueue(std::move(message));
             } else if (message.type == Lan::MessageType::Environment) {
                 if (replicaWorldInfo) throw Lan::ProtocolError("Duplicate world description");
                 const auto info = Lan::decodeWorldInfo(message.payload);
@@ -137,15 +182,15 @@ void GameSession::pollReplica(double now) {
             else if (message.type == Lan::MessageType::Chat) enqueueLanChat(Lan::decodeChat(message.payload));
             else if (message.type == Lan::MessageType::Event) {
                 auto event = Lan::decodeGameEvent(message.payload);
-                if (event.dimension == dimension && event.epoch == replicaEpoch && lanEvents.size() < 256) lanEvents.push_back(std::move(event));
+                if (event.dimension == dimension && event.epoch == replica.epoch() && lanEvents.size() < 256) lanEvents.push_back(std::move(event));
             }
             else if(message.type==Lan::MessageType::PluginParticle){
-                Lan::Reader reader(message.payload);const auto dim=Lan::readDimension(reader);const auto epoch=reader.u64();const auto key=reader.text();MC_ParticleEmission e{};e.size=sizeof(e);e.dimension=static_cast<uint32_t>(dim);e.local_only=1;e.particle=key.c_str();e.count=reader.u32();for(double& v:e.position){v=reader.f64();if(!std::isfinite(v)||std::abs(v)>30000000)throw Lan::ProtocolError("Invalid particle position");}reader.finish();if(!e.count||e.count>128)throw Lan::ProtocolError("Invalid particle count");if(dim==dimension&&epoch==replicaEpoch&&Plugins::content().extensions.particles.count(key))particles.emitPlugin(e);
+                Lan::Reader reader(message.payload);const auto dim=Lan::readDimension(reader);const auto epoch=reader.u64();const auto key=reader.text();MC_ParticleEmission e{};e.size=sizeof(e);e.dimension=static_cast<uint32_t>(dim);e.local_only=1;e.particle=key.c_str();e.count=reader.u32();for(double& v:e.position){v=reader.f64();if(!std::isfinite(v)||std::abs(v)>30000000)throw Lan::ProtocolError("Invalid particle position");}reader.finish();if(!e.count||e.count>128)throw Lan::ProtocolError("Invalid particle count");if(dim==dimension&&epoch==replica.epoch()&&Plugins::content().extensions.particles.count(key))particles.emitPlugin(e);
             }
             else if (message.type == Lan::MessageType::LodInvalidate) {
                 const auto update = Lan::decodeLodUpdate(message.payload, false);
-                if (update.epoch == replicaEpoch && update.dimension == dimension) {
-                    replicaLodSubscriptions.invalidate(update.key, update.revision);
+                if (update.epoch == replica.epoch() && update.dimension == dimension) {
+                    replica.lod().invalidate(update.key, update.revision);
                 }
             }
             else if (message.type == Lan::MessageType::EntityState) {
@@ -153,10 +198,7 @@ void GameSession::pollReplica(double now) {
                 if (!lanWorldReady()) throw Lan::ProtocolError("Entity state before bootstrap");
                 // Ordered updates can share a tick (e.g. spawn then trade).
                 // Action sequences independently suppress duplicate playback.
-                if (batch.epoch == replicaEpoch && batch.dimension == dimension &&
-                    (lastEntityEpoch!=batch.epoch || batch.tick>=lastEntityTick)) {
-                    lastEntityEpoch=batch.epoch;
-                    lastEntityTick=batch.tick;
+                if (batch.dimension == dimension && replica.acceptEntities(batch.epoch, batch.tick)) {
                     entities().applyReplicaSnapshots(batch.entities, batch.deaths);
                 }
             } else throw Lan::ProtocolError("Unexpected host control message");
@@ -166,80 +208,16 @@ void GameSession::pollReplica(double now) {
         world().update(player.getPosition());
         const int cx = World::worldToChunkX(player.getPosition().x), cz = World::worldToChunkZ(player.getPosition().z);
         const int radius = std::clamp(Config::RENDER_DISTANCE, 2, 16);
-        auto inRange = [&](const Lan::ChunkAddress& address) {
-            const int64_t dx = static_cast<int64_t>(address.x) - cx, dz = static_cast<int64_t>(address.z) - cz;
-            return address.dimension == dimension && std::abs(dx) <= radius && std::abs(dz) <= radius && dx * dx + dz * dz <= radius * radius;
-        };
-        for (size_t count = 0; count < 2 && !replicaChunks.empty(); ++count) {
-            auto message = std::move(replicaChunks.front()); replicaChunks.pop_front(); replicaChunkBytes -= message.payload.size();
-            if (message.type == Lan::MessageType::LodColumns) {
-                const auto update = Lan::decodeLodUpdate(message.payload, true);
-                if (update.epoch != replicaEpoch || update.dimension != dimension) continue;
-                replicaLodSubscriptions.receive(update.key, update.revision, [&] {
-                    world().applyReplicaLod(update.key, update.revision, update.columns);
-                });
-            } else if(message.type==Lan::MessageType::BlockTransaction) {
-                Lan::Reader fragment(message.payload);if(fragment.u8()!=2 || fragment.u64()!=replicaEpoch)continue;
-                const auto assembled=replicaBlockAssembler.push(message.payload);if(!assembled)continue;
-                const auto& transaction=*assembled;
-                if(transaction.epoch!=replicaEpoch || transaction.dimension!=dimension)continue;
-                bool stale=false;
-                for(const auto& chunk:transaction.chunks) {
-                    const auto previous=replicaRevisions.find(chunk.address);
-                    if(previous!=replicaRevisions.end() && previous->second>chunk.revision)stale=true;
-                }
-                if(stale)continue;
-                // A transaction may include a companion just beyond the normal
-                // streaming radius. Reserve every target before publishing any.
-                for(const auto& chunk:transaction.chunks) {
-                    auto* target=world().getChunk(chunk.address.x,chunk.address.z);
-                    if(target->lifecycle.load()==Chunk::LifecycleState::Warm)target->lifecycle=Chunk::LifecycleState::Requested;
-                }
-                // Decode validated every chunk first. No mesh submission/render
-                // occurs between these publications on the main thread.
-                for(const auto& chunk:transaction.chunks) {
-                    if(!world().installReplicaSnapshot(chunk.address.x,chunk.address.z,chunk.blocks))throw Lan::ProtocolError("Failed atomic transaction snapshot");
-                    world().queueAtomicChunkMesh(chunk.address.x,chunk.address.z);
-                    replicaRevisions[chunk.address]=chunk.revision;replicaRecovery.erase(chunk.address);
-                }
-                world().installReplicaMotions(transaction.tick,transaction.motions);
-            } else if (message.type == Lan::MessageType::ChunkSnapshot) {
-                const auto snapshot = Lan::decodeChunkSnapshot(message.payload);
-                if (snapshot.epoch != replicaEpoch || !inRange(snapshot.address)) continue;
-                const auto previous = replicaRevisions.find(snapshot.address);
-                if (previous != replicaRevisions.end() && previous->second >= snapshot.revision) continue;
-                if (world().installReplicaSnapshot(snapshot.address.x, snapshot.address.z, snapshot.blocks)) {
-                    replicaRevisions[snapshot.address] = snapshot.revision; replicaRecovery.erase(snapshot.address);
-                }
-            } else {
-                const auto delta = Lan::decodeChunkDelta(message.payload);
-                if (delta.epoch != replicaEpoch || !inRange(delta.address)) continue;
-                const auto previous = replicaRevisions.find(delta.address);
-                if (previous != replicaRevisions.end() && previous->second == delta.base) {
-                    std::vector<std::pair<uint32_t, BlockId>> edits;
-                    for (const auto& edit : delta.edits) edits.push_back({edit.index, static_cast<BlockId>(edit.block)});
-                    if (world().installReplicaEdits(delta.address.x, delta.address.z, edits)) {
-                        previous->second = delta.revision;
-                        continue;
-                    }
-                }
-                replicaRevisions.erase(delta.address); replicaRecovery.erase(delta.address);
-            }
-        }
-        for (auto it = replicaRevisions.begin(); it != replicaRevisions.end();) {
-            if (!inRange(it->first)) it = replicaRevisions.erase(it); else ++it;
-        }
-        for (auto it = replicaRecovery.begin(); it != replicaRecovery.end();) {
-            if (!inRange(*it)) it = replicaRecovery.erase(it); else ++it;
-        }
+        const ReplicaStream::Range range{dimension, cx, cz, radius};
+        applyTerrain(world(), replica, range);
         size_t requested = 0;
         for (const auto* chunk : world().getActiveChunks()) {
             Lan::ChunkAddress address{dimension, chunk->cx, chunk->cz};
-            if (!inRange(address) || replicaRevisions.count(address) || replicaRecovery.count(address)) continue;
+            if (!range.contains(address) || !replica.needsRequest(address)) continue;
             if (requested++ >= 2) break;
-            Lan::Writer writer; writer.u8(1); Lan::writeDimension(writer,dimension); writer.u64(replicaEpoch);
+            Lan::Writer writer; writer.u8(1); Lan::writeDimension(writer,dimension); writer.u64(replica.epoch());
             writer.u32(static_cast<uint32_t>(chunk->cx)); writer.u32(static_cast<uint32_t>(chunk->cz));
-            if (lanClient.send({Lan::MessageType::ChunkRequest, 0, std::move(writer.bytes)})) replicaRecovery.insert(address);
+            if (lanClient.send({Lan::MessageType::ChunkRequest, 0, std::move(writer.bytes)})) replica.requested(address);
         }
         sendReplicaInput();
         pollReplicaLod();

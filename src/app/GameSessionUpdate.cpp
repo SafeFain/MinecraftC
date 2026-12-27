@@ -14,11 +14,9 @@
 #include <fstream>
 #include "core/InputCodes.h"
 #include "debug/Log.h"
-#include <limits>
 #include <cmath>
 
 namespace {
-constexpr float autosaveIntervalSeconds = 30.0f;
 constexpr float tickSeconds = static_cast<float>(Config::GAME_TICK_NS / 1'000'000'000.0);
 }
 
@@ -130,7 +128,7 @@ void GameSession::updatePlaying(
     const Plugins::ActorScope actorScope(pluginContext());
     const auto deadline = std::chrono::steady_clock::now() +
         feedback.simulationSlice.value_or(std::chrono::milliseconds(Config::SIMULATION_SLICE_MS));
-    size_t fluidRemaining = Config::FLUID_UPDATES_PER_FRAME;
+    DimensionStepper::Budget budget{deadline};
     const float autosaveElapsed = static_cast<float>(RuntimeClock::seconds(elapsed));
     // Streaming may progress while no logical time advances. Once the tick
     // starts, completing a worker job cannot change its active chunk list.
@@ -284,7 +282,7 @@ void GameSession::updatePlaying(
             updateLanPlayers(tickSeconds);
             tickScheduler.startTick();
         }
-        const bool complete=updateDimensions(feedback, fluidRemaining, deadline);
+        const bool complete=updateDimensions(feedback, budget);
         tickScheduler.recordSlice(HostTickScheduler::Clock::now() - sliceStart, complete);
         if (!complete) break;
         if (!commitHostTick(feedback)) return;
@@ -293,11 +291,10 @@ void GameSession::updatePlaying(
         if (!scenePublished && tickScheduler.canStart()) publishScene();
         // A catch-up frame may finish one tick and suspend the next.
         // Keep a commit boundary available for an overdue snapshot.
-        if (saveStore && terrainGenerated && !autosaveStep &&
-            autosaveSeconds + autosaveElapsed >= autosaveIntervalSeconds) break;
+        if (saveStore && terrainGenerated && checkpoints.due(autosaveElapsed)) break;
         // Give transport a commit boundary before freezing another input set.
         if (!hostEvents.empty() ||
-            simulationPaused() || std::chrono::steady_clock::now() >= deadline) break;
+            simulationPaused() || budget.expired()) break;
         // Polling skips unfinished ticks. Publish before starting a catch-up
         // tick so a long continuation cannot starve outgoing snapshots.
         if (hostingLan() && tickScheduler.canStart()) {
@@ -384,56 +381,40 @@ void GameSession::processFishingFeedback(const Feedback& feedback) {
     fishingFeedback.clear();
 }
 
-bool GameSession::updateDimensions(const Feedback& feedback, size_t& fluidUpdatesRemaining,
-                                    std::chrono::steady_clock::time_point deadline) {
-    using Phase = DimensionSimulation::Phase;
-    bool pending = false;
-    const size_t first = dimensionCursor;
-    for (size_t offset = 0; offset < simulations.size(); ++offset) {
-        const size_t index = (first + offset) % simulations.size();
-        if (!simulations[index] || !simulations[index]->initialized) continue;
-        std::vector<EntityPlayerView> views;
-        if (index == static_cast<size_t>(dimension))
-            views.push_back({0, &player, player.isSurvival() && !playerDead && (terrainGenerated || !hostingLan()), !player.isSpectator() && !playerDead && (terrainGenerated || !hostingLan()), terrainGenerated || !hostingLan()});
-        for (auto& entry : guests) {
-            auto& guest = *entry.second;
-            if (static_cast<size_t>(guest.profile.dimension) == index && !guest.loading)
-                views.push_back({entry.first, &guest.player, guest.player.isSurvival() && !guest.dead,
-                                 !guest.player.isSpectator() && !guest.dead});
-        }
-        auto& runtime = *simulations[index];
-        if (runtime.phase==Phase::Complete) continue;
-        if (views.empty() && runtime.phase == Phase::Idle) continue;
-        if (offset && std::chrono::steady_clock::now() >= deadline) {
-            dimensionCursor = index;
-            return false;
-        }
-        if (!simulateDimension(static_cast<DimensionId>(index), views,
-                index == static_cast<size_t>(dimension) ? feedback : Feedback{}, fluidUpdatesRemaining, deadline))
-            pending = true;
-
-    }
-    if (pending) {
-        dimensionCursor = (first+1) % simulations.size();
-        return false;
-    }
-    // Only snapshot transactions once all dimensions have finished writing.
+bool GameSession::updateDimensions(const Feedback& feedback, DimensionStepper::Budget& budget) {
+    std::vector<DimensionStepper::Target> targets;
     for (size_t index = 0; index < simulations.size(); ++index) {
-        auto& runtime = simulations[index];
-        if (!runtime || runtime->phase != Phase::Complete) continue;
-        publishBlockTransactions(static_cast<DimensionId>(index));
-        ++runtime->ticks;
-        runtime->phase = Phase::Idle;
+        if (!simulations[index] || !simulations[index]->initialized) continue;
+        const auto id = static_cast<DimensionId>(index);
+        std::vector<EntityPlayerView> views;
+        if (id == dimension) {
+            const bool ready = terrainGenerated || !hostingLan();
+            views.push_back({0, &player, player.isSurvival() && !playerDead && ready,
+                             !player.isSpectator() && !playerDead && ready, ready});
+        }
+        for (auto& [peer, guest] : guests) {
+            if (guest->profile.dimension == id && !guest->loading)
+                views.push_back({peer, &guest->player, guest->player.isSurvival() && !guest->dead,
+                                 !guest->player.isSpectator() && !guest->dead});
+        }
+        if (!views.empty() || dimensionStepper.participating(id))
+            targets.push_back({id, *simulations[index], std::move(views)});
     }
-    dimensionCursor = 0;
-    return true;
+    return dimensionStepper.advance(targets, budget, worldMetadata.difficulty == Difficulty::Peaceful,
+        worldMetadata.gameRules.boolean(GameRuleId::AdvanceWeather), {
+            [&](DimensionSimulation& runtime) {
+                if (&runtime == &simulation()) tickLightning(runtime, feedback);
+                else tickLightning(runtime, {});
+            },
+            [this](DimensionId id) { publishBlockTransactions(id); }
+        });
 }
 
 void GameSession::finishPendingTick() {
     if (!tickInProgress()) return;
     const Plugins::ActorScope actorScope(pluginContext());
-    size_t budget = std::numeric_limits<size_t>::max();
-    while (!updateDimensions({}, budget, std::chrono::steady_clock::time_point::max())) {}
+    auto budget = DimensionStepper::Budget::synchronous();
+    while (!updateDimensions({}, budget)) {}
     commitHostTick({});
 }
 
@@ -518,14 +499,9 @@ void GameSession::processPlayerDeath(const Feedback& feedback) {
 }
 
 void GameSession::updateAutosave(float dt, const Feedback& feedback) {
-    autosaveSeconds = std::min(autosaveIntervalSeconds, autosaveSeconds + dt);
-    // Only a previously captured immutable snapshot may advance mid-tick.
-    if (autosaveSeconds >= autosaveIntervalSeconds && !tickInProgress() &&
-        !autosaveStep && saveStore && terrainGenerated &&
-        !EntityTransferJournal::exists(saveStore->worldDirectory())) {
+    // Mid-tick work may publish an immutable snapshot, never capture a new one.
+    if (checkpoints.elapse(dt, !tickInProgress() && terrainGenerated && saveStore))
         requestAutosave(feedback.autosaveMetadataError);
-        autosaveSeconds = 0.0f;
-    }
     advanceAutosave(feedback.autosaveFlushError);
 }
 
