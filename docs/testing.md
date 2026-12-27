@@ -43,6 +43,7 @@ ctest --test-dir build-local -C Release -R '^enchantment_integration$' --output-
 | Change | Registered examples |
 |---|---|
 | Host tick budget, input order and continuation | `session_tick_scheduling_and_input`, `gamerule_integration`, `game_session_flow` |
+| Deferred host events, overflow and multiplayer ticks | `lan_host_event_queue`, `lan_multiplayer_simulation`, `lan_gameplay_authority` |
 | Command parsing and host execution | `cheat_gamemode_command_parsing`, `game_session_flow`, `gamerule_integration` |
 | Equipment and orbs | `enchantment_integration`, `experience_integration` |
 | Input profiles and UI routing | `client_settings_bindings_and_inventory_gestures`, `application_input_routing` |

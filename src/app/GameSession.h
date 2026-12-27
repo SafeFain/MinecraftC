@@ -15,6 +15,7 @@
 #include "network/ChatProtocol.h"
 #include "network/EventProtocol.h"
 #include "core/LanDiscovery.h"
+#include "app/HostEventQueue.h"
 #include "app/HostTickScheduler.h"
 #include "app/LocalTickInput.h"
 #include <chrono>
@@ -309,8 +310,7 @@ private:
     std::map<uint64_t, std::unique_ptr<LanPlayerRuntime>> guests;
     std::unique_ptr<Lan::Host> ownedLanHost;
     Lan::Host& lanHost;
-    Lan::SessionEvents deferredLan;
-    std::map<uint64_t,size_t> deferredLanBytes;
+    HostEventQueue hostEvents;
     Lan::ChunkJournal chunkJournal;
     InventoryTransaction hostWindow;
     InventoryWindowView hostWindowView, replicaWindow;

@@ -157,8 +157,7 @@ void GameSession::closeLanRoom() {
     if (hostingLan()) closeAuthorityWindow(player, simulation(), hostWindow, hostWindowView);
     lodJobs.clear();
     lanHost.close(Plugins::runtimeFault());
-    deferredLan={};
-    deferredLanBytes.clear();
+    hostEvents.clear();
     for (auto& runtime : simulations) if (runtime) runtime->world.setBlockMutationCallback({});
     chunkJournal.clear();
     while (!guests.empty()) removeLanPlayer(guests.begin()->first);
@@ -172,37 +171,12 @@ void GameSession::pollLan(double now) {
     if (lanJoining) { pollReplica(now); return; }
     if (!hostingLan()) return;
     lanNow = now;
-    auto events = lanHost.poll(now);
-    if (tickInProgress() || !deferredLan.messages.empty() ||
-        !deferredLan.joined.empty() || !deferredLan.left.empty()) {
-        // Service transport while the simulation is suspended, but never
-        // replace actors or inputs underneath a partially executed tick.
-        for (auto id:events.left) {
-            std::erase(deferredLan.joined,id);
-            if (guests.contains(id)) deferredLan.left.push_back(id);
-            std::erase_if(deferredLan.messages,[id](const auto& item){return item.peer==id;});
-            deferredLanBytes.erase(id);
-        }
-        for (auto id:events.joined)
-            if (lanHost.peers().contains(id)) deferredLan.joined.push_back(id);
-        for (auto& item:events.messages) {
-            if (!lanHost.peers().contains(item.peer)) continue;
-            auto& bytes=deferredLanBytes[item.peer];
-            const auto cost=sizeof(item)+item.message.payload.size();
-            if (cost>Lan::MAX_QUEUED_BYTES-bytes) {
-                lanHost.disconnect(item.peer);
-                continue;
-            }
-            bytes+=cost;
-            deferredLan.messages.push_back(std::move(item));
-        }
-        if (tickInProgress()) return;
-        events=std::exchange(deferredLan,Lan::SessionEvents{});
-        deferredLanBytes.clear();
-    }
-    std::stable_sort(events.messages.begin(),events.messages.end(),[](const auto& a,const auto& b) {
-        return std::tie(a.peer,a.message.sequence)<std::tie(b.peer,b.message.sequence);
-    });
+    const auto batch = hostEvents.collect(lanHost.poll(now), tickInProgress(),
+        [this](uint64_t id) { return lanHost.peers().contains(id); },
+        [this](uint64_t id) { return guests.contains(id); });
+    for (auto peer : batch.overflow) lanHost.disconnect(peer);
+    if (!batch.ready) return;
+    const auto& events = *batch.ready;
     for (uint64_t id : events.left) removeLanPlayer(id);
     for (uint64_t id : events.joined) {
         try { admitLanPlayer(id); }

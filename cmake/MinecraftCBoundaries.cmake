@@ -8,7 +8,7 @@ set(module_layers_2 minecraftc_core minecraftc_threading minecraftc_animation_gr
 set(module_layers_3 minecraftc_simulation_common minecraftc_platform_sdl minecraftc_session_ticks)
 set(module_layers_4 minecraftc_simulation minecraftc_heaven minecraftc_network
     minecraftc_text minecraftc_render_data)
-set(module_layers_5 minecraftc_plugins minecraftc_scene minecraftc_render_vulkan)
+set(module_layers_5 minecraftc_plugins minecraftc_scene minecraftc_render_vulkan minecraftc_session_lan)
 set(module_layers_6 minecraftc_ui)
 set(module_layers_7 minecraftc_app_session)
 set(module_layers_8 ${MINECRAFTC_APP_TARGET})
@@ -42,6 +42,8 @@ function(minecraftc_header_boundary header owner)
     set(header_manifest "${header_manifest}" PARENT_SCOPE)
 endfunction()
 
+minecraftc_header_boundary(src/app/HostEventQueue.h minecraftc_session_lan
+    src/app/HostEventQueue.cpp src/app/GameSession.h tests/HostEventQueueTests.cpp)
 minecraftc_header_boundary(src/app/HostTickScheduler.h minecraftc_session_ticks
     src/app/HostTickScheduler.cpp src/app/GameSession.h tests/SessionTickTests.cpp)
 minecraftc_header_boundary(src/app/LocalTickInput.h minecraftc_session_ticks

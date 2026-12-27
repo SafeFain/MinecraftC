@@ -21,10 +21,35 @@ inline int run() {
         client.poll(now);
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     };
-    require(client.join("::1", session.lanPort(), GameSession::lanCompatibility(), identity, now), "client starts room connection");
-    for (int i = 0; i < 500 && (client.state() != Lan::Client::State::Connected || session.lanGuestCount() != 1); ++i) pump();
+    const auto connectDuringTick = [&] {
+        require(client.join("::1", session.lanPort(), GameSession::lanCompatibility(), identity, now),
+                "client starts room connection");
+        for (int i = 0; i < 500 && client.state() != Lan::Client::State::Connected; ++i) pump();
+        require(client.state() == Lan::Client::State::Connected && session.tickInProgress() &&
+                session.lanGuestCount() == 0, "transport must connect without changing actors mid-tick");
+    };
+    const auto beforeJoin = session.performanceTick();
+    GameSession::Feedback sliced;
+    sliced.simulationSlice = std::chrono::nanoseconds::zero();
+    session.updatePlaying(.1f, nullptr, sliced, false, 2 * Config::GAME_TICK_NS);
+    connectDuringTick();
+    client.close();
+    const auto context = SessionScenario::context(session);
+    for (int i = 0; i < 500 && !context->host.peers().empty(); ++i) pump();
+    require(context->host.peers().empty() && context->guests.empty(),
+            "join followed by departure created a transient player");
+
+    connectDuringTick();
+    sliced.simulationSlice = std::chrono::seconds(1);
+    for (int i = 0; i < 512 && session.tickInProgress(); ++i)
+        session.updatePlaying(0, nullptr, sliced, false, 0);
+    require(!session.tickInProgress() && session.performanceTick() == beforeJoin + 1 &&
+            session.simulationStats().debt == 1 && session.lanGuestCount() == 0,
+            "catch-up must yield to the pending admission at commit");
+    pump();
     require(client.state() == Lan::Client::State::Connected && session.lanGuestCount() == 1,
             "paired socket admission creates exactly one independent player");
+    SessionScenario::commitLanTicks(session, 0);
     auto& guest = SessionScenario::guest(session, client.peerId());
     require(&guest.player.inventory() != &session.inventory(), "guest inventory cannot alias host storage");
     Lan::PlayerInput input;
@@ -33,7 +58,7 @@ inline int run() {
     for (int i = 0; i < 20; ++i) pump();
     const auto hostBefore = session.playerState().getPosition();
     const auto guestBefore = guest.player.getPosition();
-    SessionScenario::tickLanPlayers(session, .05f);
+    SessionScenario::commitLanTicks(session, .05f);
     const auto hostAfter=session.playerState().getPosition();
     require(guest.player.getPosition().x > guestBefore.x && hostAfter.x==hostBefore.x&&hostAfter.z==hostBefore.z,
             "server input moves only the identified guest using server elapsed time");

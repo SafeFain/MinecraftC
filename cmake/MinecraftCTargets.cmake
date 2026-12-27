@@ -431,6 +431,11 @@ minecraftc_add_engine_library(minecraftc_session_ticks
     src/app/LocalTickInput.h)
 target_link_libraries(minecraftc_session_ticks PUBLIC minecraftc_core glm::glm)
 
+minecraftc_add_engine_library(minecraftc_session_lan
+    src/app/HostEventQueue.cpp
+    src/app/HostEventQueue.h)
+target_link_libraries(minecraftc_session_lan PUBLIC minecraftc_network)
+
 set(MINECRAFTC_SESSION_SOURCES
     src/app/ApplicationInputRouter.cpp
     src/app/DimensionSimulation.cpp
@@ -462,7 +467,7 @@ function(minecraftc_add_session target scene)
         src/app/GameScenePresenter.cpp
         src/app/GameUiController.cpp)
     target_link_libraries(${target}
-        PUBLIC ${scene} minecraftc_network minecraftc_ui minecraftc_session_ticks
+        PUBLIC ${scene} minecraftc_network minecraftc_ui minecraftc_session_ticks minecraftc_session_lan
         PRIVATE minecraftc_assets minecraftc_content_registry minecraftc_core minecraftc_json
                 minecraftc_log minecraftc_plugin_runtime minecraftc_threading)
 endfunction()

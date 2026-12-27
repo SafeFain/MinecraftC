@@ -88,8 +88,10 @@ describes the ownership boundaries.
    input twice. The previous complete scene remains available for drawing.
 4. **Commit.** Finish all occupied dimensions, handle portals and deaths and,
    on normal completion, dispatch `MC_UPDATE_POST` and flush plugin operations.
-   Catch-up can publish LAN state between ticks. Synchronous commands finish
-   a pending tick before reading or changing authority state.
+   Catch-up can publish LAN state between ticks. Pending [host events](game-session.md#stage-2-lan-host-events)
+   stop catch-up at commit so the next network poll can apply joins, departures
+   and input before another tick starts. Synchronous commands finish a pending
+   tick before reading or changing authority state.
 
 A guest follows the [replica path](../src/app/GameSessionClient.cpp).
 The client predicts local movement, reconciles host snapshots and builds

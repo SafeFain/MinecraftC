@@ -296,7 +296,7 @@ void GameSession::updatePlaying(
         if (saveStore && terrainGenerated && !autosaveStep &&
             autosaveSeconds + autosaveElapsed >= autosaveIntervalSeconds) break;
         // Give transport a commit boundary before freezing another input set.
-        if (!deferredLan.joined.empty() || !deferredLan.left.empty() || !deferredLan.messages.empty() ||
+        if (!hostEvents.empty() ||
             simulationPaused() || std::chrono::steady_clock::now() >= deadline) break;
         // Polling skips unfinished ticks. Publish before starting a catch-up
         // tick so a long continuation cannot starve outgoing snapshots.
