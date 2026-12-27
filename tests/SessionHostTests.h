@@ -1,6 +1,12 @@
 #pragma once
 
+#include "app/DimensionManager.h"
+#include "app/HostLodScheduler.h"
+#include "app/InventoryController.h"
+#include "app/SessionPersistence.h"
 #include "app/GuestRegistry.h"
+#include "game/EntityTransferJournal.h"
+#include "game/WorldCatalog.h"
 #include "app/HostReplication.h"
 #include "app/WorldEffectProcessor.h"
 #include "world/RedstoneBlocks.h"
@@ -98,7 +104,105 @@ inline void effects(bool saving) {
     require(entities.size() == 2, "save replayed consumed world effects");
 }
 
+inline void lodScheduling() {
+    TestSupport::TemporaryDirectory root;
+    SaveStore store(root.path());
+    WorldMetadata metadata;
+    ThreadPool workers(1);
+    DimensionManager dimensions(workers);
+    auto& runtime = dimensions.at(DimensionId::Overworld);
+    GuestRegistry guests;
+    guests.open(root.path() / "players");
+    Lan::Host host;
+    HostLodScheduler scheduler;
+    const auto poll = [&] { scheduler.poll(guests, host, workers, dimensions, &store, metadata); };
+    Lan::LodUpdate update;
+    update.key = {-1, 0, 1};
+    for (uint64_t id = 1; id <= 3; ++id) {
+        const auto identity = Lan::ProfileStore::localIdentity(root.path() / std::to_string(id));
+        auto profile = guests.load(identity, GameMode::Survival, {});
+        auto actor = std::make_unique<LanPlayerRuntime>(runtime.world, runtime.entities, std::move(profile));
+        auto& guest = guests.admit(id, std::move(actor), Difficulty::Normal);
+        guest.player.setPosition({-1, 64, 0});
+        guest.lodRadius = 16;
+        auto invalid = update;
+        invalid.epoch++;
+        HostLodScheduler::request(guest, invalid);
+        invalid = update;
+        invalid.key.x = 100;
+        HostLodScheduler::request(guest, invalid);
+        require(!guest.lodSubscriptions.claimNext([](auto) { return 0.; }), "invalid LOD request accepted");
+        HostLodScheduler::request(guest, update);
+    }
+    poll();
+    require(scheduler.pending() == 2, "host exceeded or underused the global LOD budget");
+    workers.waitIdle();
+    auto cancel = update;
+    cancel.revision = Lan::CANCEL_LOD_SUBSCRIPTION;
+    HostLodScheduler::request(*guests.find(1), cancel);
+    HostReplication::beginTravel(*guests.find(2));
+    poll();
+    require(scheduler.pending() == 1, "cancelled or old epoch was scheduled again");
+    require(!guests.find(3)->lodSubscriptions.claimNext([](auto) { return 0.; }),
+            "third participant starved after the first batch");
+    scheduler.clear();
+    workers.waitIdle();
+    require(!scheduler.pending(), "room closure kept LOD jobs");
+}
+
+inline void checkpointAndWindows() {
+    TestSupport::TemporaryDirectory root;
+    WorldCatalog catalog(root.path());
+    const auto id = catalog.create("component", 92, GameMode::Survival, Difficulty::Normal);
+    SessionPersistence saves;
+    ThreadPool workers(1);
+    DimensionManager dimensions(workers);
+    require(!saves.canCheckpoint() && !dimensions.find(2), "idle world already attached");
+    saves.open(catalog.open(id));
+    const auto prepare = [&](DimensionId target) -> DimensionSimulation& {
+        return saves.prepare(dimensions, target);
+    };
+    auto& primary = prepare(DimensionId::Overworld);
+    auto& nether = prepare(DimensionId::Nether);
+    primary.ticks = 41;
+    nether.ticks = 17;
+    require(&prepare(DimensionId::Nether) == &nether && nether.ticks == 17 && nether.store &&
+            !dimensions.find(1), "lazy dimension creation replaced a live world or filled a gap");
+    Player actor(nether.world);
+    actor.setEntityManager(&nether.entities);
+    actor.configureRules(GameMode::Survival, Difficulty::Normal);
+    actor.setPosition({-8.5, 70, 3.5});
+    actor.inventory().slot(0) = {ItemId::DIAMOND, 3, 0};
+    InventoryController window;
+    require(window.open(actor, nether, InventoryWindowKind::Player), "open player window");
+    InventoryAction click;
+    click.sequence = 1;
+    click.revision = window.snapshot(actor, nether).revision;
+    require(window.apply(actor, nether, click) && window.cursor().count == 3, "pickup failed");
+    click.sequence++;
+    require(!window.apply(actor, nether, click) && actor.inventory().slot(0).empty(),
+            "obsolete inventory revision replayed");
+    GuestRegistry guests;
+    const SessionPersistence::Snapshot snapshot{DimensionId::Nether, dimensions, actor, window, {}, {1., 2.f, 3.f}};
+    saves.capture(snapshot, [](DimensionId) { return std::vector<EntityPlayerView>{}; }, workers, guests);
+    require(saves.pending(), "checkpoint was not detached");
+    window.close(actor, nether);
+    require(actor.inventory().count(ItemId::DIAMOND) == 3 && window.cursor().empty(), "close lost held items");
+    saves.finish();
+    const auto saved = catalog.open(id).loadMetadata();
+    require(saved.activeDimension == DimensionId::Nether && saved.worldTicks == 41 &&
+            saved.dimensions.at(2).worldTicks == 17 && saved.hostSimulation.portalCooldown == 2.f &&
+            saved.heldItems[0].count == 3 && saved.inventory.slot(0).empty(), "live edits leaked into checkpoint");
+    std::filesystem::create_directory(EntityTransferJournal::pending(saves.directory()));
+    require(saves.transferPending() && !saves.canCheckpoint(), "transfer journal did not block new saves");
+    saves.detach(dimensions, actor);
+    require(!saves.attached() && !dimensions.find(2) && !primary.initialized,
+            "detached dimension retained a store or live simulation");
+}
+
 inline int run() {
+    lodScheduling();
+    checkpointAndWindows();
     registryAndReplication();
     effects(false);
     effects(true);

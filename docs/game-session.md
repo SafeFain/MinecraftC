@@ -8,8 +8,8 @@ operation. None holds a session reference.
 
 Production and test sessions share two libraries. `minecraftc_session_ticks`
 depends on core input and GLM. `minecraftc_session_lan` uses the event types
-and byte limit from `minecraftc_network`. The dimension stepper, guest registry, host replication and world effects compile
-with each session target so they use the same simulation implementation as their callers.
+and byte limit from `minecraftc_network`. Components that use live simulations compile
+with each session target so they use the same implementation as their callers.
 [CMake](../cmake/MinecraftCBoundaries.cmake) limits direct includes of each
 header to its declared consumers and focused tests.
 
@@ -19,11 +19,15 @@ header to its declared consumers and focused tests.
 | [LocalTickInput](../src/app/LocalTickInput.h) | Orientation preview, ordered actions and accumulated movement | The session routes replica input separately, dispatches the detached action batch and consumes movement edges once per new tick. |
 | [HostEventQueue](../src/app/HostEventQueue.h) | Deferred joins and departures, stable message order and per-peer byte accounting | The session supplies tick, connection and admission state. It disconnects peers over budget and applies a ready batch at a tick boundary. |
 | [ReplicaStream](../src/app/ReplicaStream.h) | Terrain epochs, revisions, recovery, transaction assembly, LOD subscriptions, entity ordering and pending actions | The session owns sockets, applies accepted updates to the world and refreshes the inventory view. |
-| [CheckpointPublisher](../src/app/CheckpointPublisher.h) | Autosave interval and incremental writer | The session validates the store, finishes pending simulation work and captures an immutable checkpoint. |
+| [CheckpointPublisher](../src/app/CheckpointPublisher.h) | Autosave interval and incremental writer | SessionPersistence checks the store and captures immutable partitions after the session finishes pending simulation work. |
 | [DimensionStepper](../src/app/DimensionStepper.h) | Round-robin cursor, simulation phases, fluid budgets and commit across participating dimensions | The session supplies player views, world rules and callbacks for lightning and block transactions. |
 | [GuestRegistry](../src/app/GuestRegistry.h) | Admitted players, profile store, membership order, beds, command targets and roster | The session supplies the world, creates the runtime and dispatches plugin callbacks while the guest is registered. |
-| [HostReplication](../src/app/HostReplication.h) | Block journal, recovery, terrain interests, transactions, player and entity snapshots | The session supplies the transport, registry, read-only rules, dimension lookup and authoritative inventory view. |
+| [HostReplication](../src/app/HostReplication.h) | Block journal, recovery, terrain interests, transactions, player and entity snapshots | The session supplies the transport, registry, read-only rules, and dimension lookup. Each guest window supplies its own authoritative view. |
 | [WorldEffectProcessor](../src/app/WorldEffectProcessor.h) | Piston sweeps, support drops and TNT ignitions | The tick and save paths select participants and decide when to drain the queues. |
+| [HostLodScheduler](../src/app/HostLodScheduler.h) | Tile request validation, fair scheduling, invalidations and async results | The session polls the scheduler with the room transport and worker pool. Guest subscriptions retain their own revisions. |
+| [InventoryController](../src/app/InventoryController.h) | One player's authoritative window, held items, transaction checks, workstation previews and close handling | The session routes local and remote actions and retains the replica view. |
+| [DimensionManager](../src/app/DimensionManager.h) | Simulation ownership, ordered lookup, lazy initialization, model sharing, landing checks and teardown | The session selects the active dimension, binds the local player and registers new worlds with the host. |
+| [SessionPersistence](../src/app/SessionPersistence.h) | Primary store, metadata, save eligibility, checkpoint capture, profile saves and publication | The session supplies a committed player snapshot, dimension occupants and error callbacks. |
 | [GameSession](../src/app/GameSessionUpdate.cpp) | Terrain preparation, player and plugin calls, presentation snapshot and host commit | A continuation skips input dispatch. Normal play and synchronous saves both reach `commitHostTick` after all active dimensions finish. |
 
 ### Stage 1. Tick scheduling and input
@@ -70,8 +74,9 @@ connection. Reconnecting resets the sequence and both queues.
 ### Stage 4. Checkpoint publication
 
 The timer retains an overdue save during a suspended tick. Catch-up yields at
-the next commit. [Capture](../src/app/GameSessionPersistence.cpp) finishes an
-older publication and any pending tick, then rechecks the store, plugin status
+the next commit. The [session](../src/app/GameSessionPersistence.cpp) finishes an
+older publication and any pending tick. [Capture](../src/app/SessionPersistence.cpp)
+rechecks the store, plugin status
 and entity transfer journal. The detached writer stages one partition per step.
 A failed step remains pending for retry. A synchronous save drains the writer
 before returning. Session teardown prevents pending work from crossing worlds.
@@ -114,11 +119,32 @@ edits first and consumes both queues for each initialized dimension before
 flushing entities. A loading guest still occupies the dimension for this
 drain, even when excluded from a normal simulation slice.
 
+## Dimension, save and window lifetimes
+
+The primary store lives longer than every dimension. The manager creates
+the Overworld first and prepares other simulations on demand. A missing ID
+does not create a world during lookup. Ordered iteration skips empty slots.
+When leaving, the session closes both LAN roles. The manager drains world I/O
+before releasing each dimension store and rebinds the local player to the
+Overworld before releasing other worlds.
+
+A local or guest window borrows its player and dimension for each operation.
+Revisions cover storage, held items, equipment, experience and workstation
+state. A checkpoint copies the cursor, nine crafting slots and two workstation
+inputs. Closing a window after capture cannot change the pending publication.
+The replica displays the last server view and queues actions through ReplicaStream.
+
+The host schedules at most two tile jobs across the room and sends up to
+eight invalidations per poll. Workers use copied edits, generation settings
+and a store path. The main thread checks peer, dimension, epoch, subscription
+identity and revision before delivery. Closing the room clears pending results
+and the scheduling cursor.
+
 ## Regression coverage
 
 | Scenario | CTest names |
 |---|---|
-| Admission, rejoin, terrain recovery and one-time effects | [session_host_ownership_and_effects](../tests/SessionHostTests.h), `lan_gameplay_authority`, `redstone_lan_atomic_motion` |
+| Admission, rejoin, LOD cancellation, held items, sparse dimensions, checkpoint isolation and one-time effects | [session_host_ownership_and_effects](../tests/SessionHostTests.h), `lan_gameplay_authority`, `redstone_lan_atomic_motion` |
 | Travel with unacknowledged actions, early and stale packets, reconnect and LOD | `lan_replica_stream_lifecycle`, `lan_game_replica`, `lan_lod_subscription_replacement` |
 | Publication failure, retry, synchronous drain and reload | `session_tick_scheduling_and_input`, `game_session_flow`, `survival_progression_persistence_and_recovery` |
 | Three occupied dimensions, zero-slice replay, travel and plugin order | `lan_multiplayer_simulation`, `gamerule_integration`, `nether_native_session_portals_and_anchors`, `plugin_game_session_integration` |

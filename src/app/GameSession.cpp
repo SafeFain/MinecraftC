@@ -1,7 +1,6 @@
 #include "app/GameSession.h"
 
 #include "entity/EntityPresenter.h"
-#include "game/SaveStore.h"
 #include "renderer/GameRenderer.h"
 
 #include <algorithm>
@@ -12,10 +11,7 @@ GameSession::GameSession(const std::filesystem::path& savesDirectory,GameSession
     : services(std::move(dependencies)),
       ownedThreadPool(services.workers?nullptr:std::make_unique<ThreadPool>()),
       threadPool(services.workers?*services.workers:*ownedThreadPool),
-      simulations([this]{std::vector<std::unique_ptr<DimensionSimulation>> v(2);
-          v[0]=services.dimension?services.dimension(DimensionId::Overworld):std::make_unique<DimensionSimulation>();
-          if(!v[0])throw std::runtime_error("Dimension factory returned no simulation");
-          return v;}()),
+      dimensions(threadPool, std::move(services.dimension)),
       player(world()),
       ownedLanHost(services.host?nullptr:std::make_unique<Lan::Host>()),
       lanHost(services.host?*services.host:*ownedLanHost),
@@ -24,9 +20,6 @@ GameSession::GameSession(const std::filesystem::path& savesDirectory,GameSession
       lanClient(services.client?*services.client:*ownedLanClient),
       dataDirectory(savesDirectory.parent_path()),
       fishing(services.fishingRandom),worldCatalog(savesDirectory) {
-    world().setThreadPool(&threadPool);
-    simulations[0]->presenter = std::make_unique<EntityPresenter>();
-    simulations[0]->entities.setPresentation(simulations[0]->presenter.get());
     player.setEntityManager(&entities());
     bindLanFeedback(player, 0);
 }
@@ -40,13 +33,12 @@ GameSession::~GameSession() {
 void GameSession::updateDaylight(float dt, bool playing) {
     if (lanJoining) return;
     if (!playing) return;
-    for (size_t index = 0; index < simulations.size(); ++index) {
-        if (!simulations[index]) continue;
-        const bool occupied = index == static_cast<size_t>(dimension) || guests.firstIn(static_cast<DimensionId>(index));
-        const auto policy=worldMetadata.timePolicies.find(static_cast<uint32_t>(index));
-        const uint32_t cycle=policy==worldMetadata.timePolicies.end()||!policy->second.first?worldMetadata.dayNightDurationSeconds:policy->second.first;
-        const uint32_t advancing=policy==worldMetadata.timePolicies.end()?0:policy->second.second;
-        if (occupied) simulations[index]->daylight.update(dt,cycle,advancing==2||(advancing==0&&worldMetadata.gameRules.boolean(GameRuleId::AdvanceTime)));
+    for (auto [id, runtime] : dimensions.ordered()) {
+        if (id != dimension && !guests.firstIn(id)) continue;
+        const auto policy=metadata().timePolicies.find(static_cast<uint32_t>(id));
+        const uint32_t cycle=policy==metadata().timePolicies.end()||!policy->second.first?metadata().dayNightDurationSeconds:policy->second.first;
+        const uint32_t advancing=policy==metadata().timePolicies.end()?0:policy->second.second;
+        runtime.daylight.update(dt,cycle,advancing==2||(advancing==0&&metadata().gameRules.boolean(GameRuleId::AdvanceTime)));
     }
 }
 
@@ -56,20 +48,14 @@ void GameSession::configureVisuals(
 }
 
 void GameSession::configureLod(const LodSettings& settings) {
-    lodSettings = settings;
-    for (auto& runtime : simulations)
-        if (runtime) runtime->world.configureLod(settings);
+    dimensions.configureLod(settings);
 }
 
 void GameSession::setToggleSneak(bool enabled) { player.setToggleSneak(enabled); }
 
 void GameSession::initializeEntityModels(
     const std::filesystem::path& assetRoot, IGameRenderer& renderer) {
-    auto& primary = *simulations[0]->presenter;
-    primary.initializeModels(assetRoot, renderer);
-    for(size_t id=1;id<simulations.size();++id)
-        if(simulations[id] && simulations[id]->presenter)
-            simulations[id]->presenter->shareAssetsFrom(primary);
+    dimensions.initializeModels(assetRoot, renderer);
 }
 
 const EntityPresenter* GameSession::entityPresenter() const {
@@ -79,8 +65,7 @@ const EntityPresenter* GameSession::entityPresenter() const {
 void GameSession::invalidateGpuMeshes() {
     // Atlas reload updates the base texture definitions used by CPU mesh workers.
     threadPool.waitIdle();
-    for (auto& runtime : simulations)
-        if (runtime) runtime->world.invalidateGpuMeshes();
+    for (auto [id, runtime] : dimensions.ordered()) runtime.world.invalidateGpuMeshes();
 }
 void GameSession::restoreGpuMeshes(IGameRenderer* renderer) {
     world().restoreGpuMeshes(renderer);

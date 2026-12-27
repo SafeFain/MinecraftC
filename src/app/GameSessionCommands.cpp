@@ -37,7 +37,7 @@ GameSession::CommandResult GameSession::executeCommand(
     // Synchronous callers expect a result before changing the active UI.
     // Fence a suspended tick before reading or mutating its authority state.
     finishPendingTick();
-    const bool feedbackEnabled = worldMetadata.gameRules.boolean(GameRuleId::SendCommandFeedback);
+    const bool feedbackEnabled = metadata().gameRules.boolean(GameRuleId::SendCommandFeedback);
     CommandResult result = executeCommandImpl(command, localization, now);
     const bool query = (command.type == CommandType::GameRule && !command.gameRuleValue) ||
         (command.type==CommandType::Experience && command.experienceOperation==ParsedCommand::ExperienceOperation::Query);
@@ -45,10 +45,10 @@ GameSession::CommandResult GameSession::executeCommand(
         command.gameRule.id == GameRuleId::SendCommandFeedback;
     const bool supportWarning = command.type == CommandType::GameRule &&
         gameRuleDefinition(command.gameRule.id).support != GameRuleSupport::Implemented;
-    if (worldMetadata.cheatsEnabled && command.type != CommandType::Help && !query &&
-        worldMetadata.gameRules.boolean(GameRuleId::LogAdminCommands))
+    if (metadata().cheatsEnabled && command.type != CommandType::Help && !query &&
+        metadata().gameRules.boolean(GameRuleId::LogAdminCommands))
         LOG_INFO("Executed local command " << commandLogName(command.type));
-    if (worldMetadata.cheatsEnabled && !feedbackEnabled && !query &&
+    if (metadata().cheatsEnabled && !feedbackEnabled && !query &&
         command.type != CommandType::Help && !feedbackToggle) {
         if (supportWarning && result.messages.size() > 1) result.messages.erase(result.messages.begin());
         else result.messages.clear();
@@ -100,7 +100,7 @@ GameSession::CommandResult GameSession::executeCommandImpl(
         message(localization.text("message.help_structures"));
         return result;
     }
-    if (!worldMetadata.cheatsEnabled) {
+    if (!metadata().cheatsEnabled) {
         message(localization.text("message.cheats_disabled"));
         return result;
     }
@@ -151,8 +151,8 @@ GameSession::CommandResult GameSession::executeCommandImpl(
         return result;
     }
     if (command.type == CommandType::Gamemode) {
-        player.configureRules(command.gameMode, worldMetadata.difficulty);
-        worldMetadata.gameMode = command.gameMode;
+        player.configureRules(command.gameMode, metadata().difficulty);
+        persistence.setMode(command.gameMode);
         result.gameModeChanged = command.gameMode;
         const std::string name = localization.text(
             command.gameMode == GameMode::Survival ? "common.survival" :
@@ -189,17 +189,13 @@ GameSession::CommandResult GameSession::executeCommandImpl(
                 message(localization.text("message.gamerule_invalid"));
                 return result;
             }
-            if (ref.id == GameRuleId::DayNightDuration)
-                worldMetadata.dayNightDurationSeconds = static_cast<uint32_t>(command.gameRuleValue->number);
-            else {
-                worldMetadata.gameRules.set(ref.id, *command.gameRuleValue);
-                for (auto& runtime : simulations)
-                    if (runtime) runtime->world.setGameRules(worldMetadata.gameRules);
-            }
+            persistence.setRule(ref.id, *command.gameRuleValue);
+            if (ref.id != GameRuleId::DayNightDuration)
+                for (auto [id, runtime] : dimensions.ordered()) runtime.world.setGameRules(metadata().gameRules);
         }
         const auto value = ref.id == GameRuleId::DayNightDuration
-            ? GameRuleValue::integer(worldMetadata.dayNightDurationSeconds)
-            : worldMetadata.gameRules.get(ref.id);
+            ? GameRuleValue::integer(metadata().dayNightDurationSeconds)
+            : metadata().gameRules.get(ref.id);
         message(localization.format(command.gameRuleValue ? "message.gamerule_set" : "message.gamerule_query", {
             std::string(ref.adapter == GameRuleAdapter::FireEnabled ? "doFireTick" :
                 ref.adapter == GameRuleAdapter::FireAway ? "allowFireTicksAwayFromPlayer" :

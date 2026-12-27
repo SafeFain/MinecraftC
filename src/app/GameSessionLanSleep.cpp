@@ -17,7 +17,7 @@ bool GameSession::beginLanSleep(uint64_t id, glm::ivec3 bed) {
     if (guest.sleep || !runtime.daylight.isNight() || runtime.entities.hasHostileNear(glm::vec3(*foot), 8)) return false;
     if (dimension == guest.profile.dimension && isSleeping() && sleepBed == *foot) return false;
     if (guests.bedOccupied(guest.profile.dimension, *foot)) return false;
-    closeAuthorityWindow(guest.player, runtime, guest.window, guest.windowView);
+    guest.window.close(guest.player, runtime);
     guest.fishing.cancel(); guest.player.cancelBowCharge(); guest.wantsMorning = false;
     BedPart part = BedPart::Foot; BedDirection direction = BedDirection::North;
     decodeBed(runtime.world.getBlock(foot->x, foot->y, foot->z), part, direction);
@@ -46,7 +46,7 @@ void GameSession::updateLanSleep(float dt) {
         auto& runtime = simulation(guest.profile.dimension);
         if ((guest.sleep == 1 || guest.sleep == 2) && (!runtime.world.validBedFoot(guest.bed) || guest.dead)) finishLanSleep(guest);
     }
-    forEachDimension([this](DimensionId id, DimensionSimulation&) { (void)trySkipLanNight(id); });
+    dimensions.forEach([this](DimensionId id, DimensionSimulation&) { (void)trySkipLanNight(id); });
 }
 bool GameSession::trySkipLanNight(DimensionId target) {
     if (!hostingLan()) return false;
@@ -92,7 +92,7 @@ bool GameSession::travelLanPlayer(LanPlayerRuntime& guest, DimensionId target, b
         guest.profile.beds.erase(targetId);
         if(target==DimensionId::Overworld)guest.profile.bedSpawn.reset();
     }
-    auto& old=simulation(guest.profile.dimension);old.entities.dismount(guest.player.roomPlayerId());closeAuthorityWindow(guest.player,old,guest.window,guest.windowView);
+    auto& old=simulation(guest.profile.dimension);old.entities.dismount(guest.player.roomPlayerId());guest.window.close(guest.player, old);
     auto position=guest.player.getPosition();
     if(guest.player.onGround())guest.profile.safePositions[sourceId]=position;
     if(position.y<Config::WORLD_MIN_Y){auto safe=guest.profile.safePositions.find(sourceId);if(safe!=guest.profile.safePositions.end())position=safe->second;}

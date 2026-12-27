@@ -2,7 +2,6 @@
 
 #include "Config.h"
 #include "game/DimensionRules.h"
-#include "game/SaveStore.h"
 #include "game/SurvivalSession.h"
 #include "plugins/ContentQueries.h"
 #include "world/WorldGenContext.h"
@@ -10,9 +9,7 @@
 #include <optional>
 
 void GameSession::setDimensionBedSpawn(const glm::ivec3& bed) {
-    if(dimension==DimensionId::Overworld)worldMetadata.dimensions[static_cast<uint32_t>(DimensionId::Nether)].anchorSpawn.reset();
-    worldMetadata.dimensions[static_cast<uint32_t>(dimension)].bedSpawn=bed;
-    if (dimension == DimensionId::Overworld) worldMetadata.bedSpawn = bed;
+    persistence.setBed(dimension, bed);
 }
 
 GameSession::RestInteraction GameSession::interactRestBlock(const glm::ivec3& position) {
@@ -85,12 +82,12 @@ void GameSession::chooseSleepAction(
     if(action==SleepAction::BedTravel)return;
     if (action == SleepAction::SleepUntilMorning) {
         if (hostingLan()) { hostWantsMorning = true; (void)trySkipLanNight(dimension); return; }
-        if (worldMetadata.gameRules.integer(GameRuleId::PlayersSleepingPercentage) > 100) {
+        if (metadata().gameRules.integer(GameRuleId::PlayersSleepingPercentage) > 100) {
             finishSleep(feedback);
             return;
         }
-        if (worldMetadata.gameRules.boolean(GameRuleId::AdvanceTime)) dayNightCycle().resetMorning();
-        if (Plugins::dimensionContent(dimension).weather==MC_WEATHER_NORMAL && worldMetadata.gameRules.boolean(GameRuleId::AdvanceWeather))
+        if (metadata().gameRules.boolean(GameRuleId::AdvanceTime)) dayNightCycle().resetMorning();
+        if (Plugins::dimensionContent(dimension).weather==MC_WEATHER_NORMAL && metadata().gameRules.boolean(GameRuleId::AdvanceWeather))
             weather().setWeather(WeatherType::Clear);
     }
     finishSleep(feedback);
@@ -119,35 +116,33 @@ bool GameSession::handleVoidFall(
     const auto source=dimension;const auto& definition=Plugins::dimensionContent(source);
     if(definition.voidTarget.empty()||player.getPosition().y>=Config::WORLD_MIN_Y-2)return false;
     const auto target=static_cast<DimensionId>(Plugins::resolveDimension(definition.voidTarget));
-    auto& sourceState=worldMetadata.dimensions[static_cast<uint32_t>(source)];
-    if(source==DimensionId::Heaven&&worldMetadata.heaven.hasSafePosition&&sourceState.safePosition!=worldMetadata.heaven.safePosition){sourceState.safePosition=worldMetadata.heaven.safePosition;sourceState.safePlayerPosition=glm::dvec3(sourceState.safePosition)+glm::dvec3(.5,.01,.5);sourceState.hasSafePosition=true;}
-    auto& targetState=worldMetadata.dimensions[static_cast<uint32_t>(target)];
+    auto& sourceState=persistence.state(source);
+    if(source==DimensionId::Heaven&&metadata().heaven.hasSafePosition&&sourceState.safePosition!=metadata().heaven.safePosition){sourceState.safePosition=metadata().heaven.safePosition;sourceState.safePlayerPosition=glm::dvec3(sourceState.safePosition)+glm::dvec3(.5,.01,.5);sourceState.hasSafePosition=true;}
+    auto& targetState=persistence.state(target);
     std::optional<glm::dvec3> preferred;
     if(targetState.hasSafePosition)preferred=targetState.safePlayerPosition;
     const auto landing=dimensionLanding(target,preferred);if(!landing)return false;
     if(target!=source&&!enterDimension(target,loadingStarted,*landing))return false;
     player.setPosition(*landing);
-    if(sourceState.hasSafePosition)sourceState.playerPosition=sourceState.safePlayerPosition;
-    if(source==DimensionId::Heaven)worldMetadata.heaven.playerPosition=sourceState.playerPosition;
+    persistence.restoreSafePosition(source);
     if(target==source)resetTransientState(false,survivalTicks(),loadingStarted);
-    world().update(player.getPosition());world().enqueueGeneration();updateSaveMetadata();
-    if(saveStore)saveStore->saveMetadata(worldMetadata);
+    world().update(player.getPosition());world().enqueueGeneration();saveMetadata();
     if(feedback.dimensionLoading)feedback.dimensionLoading();
     if(feedback.sleepEnded)feedback.sleepEnded();
     return true;
 }
 
 void GameSession::beginPlayerDeath() {
-    if (usesInventoryCommands()) closeAuthorityWindow(player, simulation(), hostWindow, hostWindowView);
+    if (usesInventoryCommands()) hostWindow.close(player, simulation());
     fishing.cancel();
     playerDead = true;
     const glm::vec3 deathPosition = glm::vec3(
         player.getPosition() + glm::dvec3(0.0, 0.5, 0.0));
-    if (!worldMetadata.gameRules.boolean(GameRuleId::KeepInventory)) {
+    if (!metadata().gameRules.boolean(GameRuleId::KeepInventory)) {
         entities().spawnExperience(player.getPosition(),player.experience().deathDrop());
         player.experience().clear();
     }
-    if (!worldMetadata.gameRules.boolean(GameRuleId::KeepInventory))
+    if (!metadata().gameRules.boolean(GameRuleId::KeepInventory))
         for (const auto& stack : takeDeathDrops(player.inventory()))
             entities().spawnItem(deathPosition, stack);
 }
@@ -155,7 +150,7 @@ void GameSession::beginPlayerDeath() {
 void GameSession::respawn(RuntimeClock::Tick loadingStarted) {
     if (lanJoining) { Lan::GameAction action; action.kind = Lan::ActionKind::Respawn; queueReplicaAction(action); return; }
     const auto source=dimension;
-    auto& anchor=worldMetadata.dimensions[static_cast<uint32_t>(DimensionId::Nether)].anchorSpawn;
+    auto& anchor=persistence.state(DimensionId::Nether).anchorSpawn;
     if(anchor&&(source==DimensionId::Overworld||source==DimensionId::Nether)) {
         pendingRespawn=true;
         const auto landing=consumeAnchorRespawn(*anchor);
@@ -164,7 +159,7 @@ void GameSession::respawn(RuntimeClock::Tick loadingStarted) {
         if(landing.status==AnchorRespawnStatus::Ready) {
             if(dimension!=DimensionId::Nether&&!enterDimension(DimensionId::Nether,loadingStarted,landing.position))return;
             player.setPosition(landing.position);player.survivalStats().resetAfterRespawn();player.statusEffects().clear();player.extinguish();player.resetDamageImmunity();
-            resetTransientState(false,survivalTicks(),loadingStarted);updateLanInterests();world().update(landing.position);world().enqueueGeneration();updateSaveMetadata();if(saveStore)saveStore->saveMetadata(worldMetadata);return;
+            resetTransientState(false,survivalTicks(),loadingStarted);updateLanInterests();world().update(landing.position);world().enqueueGeneration();saveMetadata();return;
         }
         anchor.reset();
     }
@@ -172,26 +167,26 @@ void GameSession::respawn(RuntimeClock::Tick loadingStarted) {
     updateLanInterests();
     const auto target=deathDimension(source);
     if(target!=DimensionId::Overworld) {
-        const auto bed=worldMetadata.dimensions[static_cast<uint32_t>(target)].bedSpawn;
+        const auto bed=persistence.state(target).bedSpawn;
         const auto landing=dimensionLanding(target,{},bed);if(!landing)return;
         if(target!=dimension&&!enterDimension(target,loadingStarted,*landing))return;
         player.setPosition(*landing);player.survivalStats().resetAfterRespawn();player.statusEffects().clear();player.extinguish();player.resetDamageImmunity();
-        resetTransientState(false,survivalTicks(),loadingStarted);world().update(*landing);world().enqueueGeneration();updateSaveMetadata();if(saveStore)saveStore->saveMetadata(worldMetadata);return;
+        resetTransientState(false,survivalTicks(),loadingStarted);world().update(*landing);world().enqueueGeneration();saveMetadata();return;
     }
     const bool returning = source!=DimensionId::Overworld;
     if (returning&&!switchDimension(target, loadingStarted))return;
     const std::optional<glm::ivec3> validBed = returning
         ? loadValidOverworldBed()
-        : (worldMetadata.bedSpawn
-            ? world().validBedFoot(*worldMetadata.bedSpawn) : std::nullopt);
+        : (metadata().bedSpawn
+            ? world().validBedFoot(*metadata().bedSpawn) : std::nullopt);
     const bool bedValid = validBed.has_value();
-    glm::ivec3 spawn = chooseRespawnPosition(worldMetadata.worldSpawn, validBed, bedValid);
+    glm::ivec3 spawn = chooseRespawnPosition(metadata().worldSpawn, validBed, bedValid);
     if (!bedValid) {
-        const int64_t radius = worldMetadata.gameRules.integer(GameRuleId::RespawnRadius);
+        const int64_t radius = metadata().gameRules.integer(GameRuleId::RespawnRadius);
         const uint64_t width = static_cast<uint64_t>(radius * 2 + 1);
         for (int attempt = 0; radius > 0 && attempt < 16; ++attempt) {
-            const uint64_t hash = WorldGenContext::hashPosition(worldMetadata.seed ^ survivalTicks(),
-                worldMetadata.worldSpawn.x, attempt, worldMetadata.worldSpawn.z);
+            const uint64_t hash = WorldGenContext::hashPosition(metadata().seed ^ survivalTicks(),
+                metadata().worldSpawn.x, attempt, metadata().worldSpawn.z);
             const int64_t x = static_cast<int64_t>(spawn.x) + static_cast<int64_t>(hash % width) - radius;
             const int64_t z = static_cast<int64_t>(spawn.z) + static_cast<int64_t>((hash >> 32) % width) - radius;
             if (x < INT32_MIN || x > INT32_MAX || z < INT32_MIN || z > INT32_MAX) continue;
@@ -222,9 +217,9 @@ void GameSession::respawn(RuntimeClock::Tick loadingStarted) {
 }
 
 std::optional<glm::ivec3> GameSession::loadValidOverworldBed() {
-    if (dimension != DimensionId::Overworld || !worldMetadata.bedSpawn)
+    if (dimension != DimensionId::Overworld || !metadata().bedSpawn)
         return std::nullopt;
-    const glm::ivec3 requested = *worldMetadata.bedSpawn;
+    const glm::ivec3 requested = *metadata().bedSpawn;
     // A dimension switch starts the normal target stream around the saved
     // position, not necessarily around the bed. Ensure the bed's chunk and
     // its persisted two-block state are available before validating it.

@@ -1,9 +1,7 @@
 #include "app/GameSession.h"
 
 #include "Config.h"
-#include "game/EntityTransferJournal.h"
 #include "game/Item.h"
-#include "game/SaveStore.h"
 #include "player/PluginLanding.h"
 #include "plugins/ContentQueries.h"
 #include "plugins/Runtime.h"
@@ -13,7 +11,7 @@
 #include <utility>
 
 bool GameSession::pluginUse(bool after) {
-    if(saveStore && EntityTransferJournal::exists(saveStore->worldDirectory()))return false;
+    if(persistence.transferPending())return false;
     if(lanJoining)return true;
     const Plugins::ActorScope actor(pluginContext());
     if(!terrainGenerated)return !Plugins::dispatcher();
@@ -51,22 +49,22 @@ bool GameSession::pluginPlayer(MC_PlayerSnapshot& out) const {
 bool GameSession::pluginGetBlock(int32_t x,int32_t y,int32_t z,uint16_t& id) {
     if((!terrainGenerated&&!hostingLan())||y<Config::WORLD_MIN_Y||y>=Config::WORLD_MAX_Y||std::abs(int64_t(x))>100000000||std::abs(int64_t(z))>100000000)return false;
     const auto actor=Plugins::scopedContext()?Plugins::context():pluginContext();
-    if(actor.dimension>=simulations.size()||!simulations[actor.dimension])return false;
+    if(!dimensions.find(actor.dimension))return false;
     if(!lanJoining&&actor.player&&!guests.contains(actor.player))return false;
-    const auto value=simulations[actor.dimension]->world.getLoadedBlock(x,y,z);if(!value)return false;
+    const auto value=dimensions.find(actor.dimension)->world.getLoadedBlock(x,y,z);if(!value)return false;
     id=static_cast<uint16_t>(*value);return true;
 }
 bool GameSession::pluginBlockInteraction(uint32_t dim,int32_t x,int32_t y,int32_t z,bool button,bool open) {
-    if(lanJoining||dim>=simulations.size()||!simulations[dim]||!Config::isValidWorldY(y))return false;
+    if(lanJoining||!dimensions.find(dim)||!Config::isValidWorldY(y))return false;
     const auto actor=Plugins::scopedContext()?Plugins::context():pluginContext();
     if(actor.player&&(actor.dimension!=dim||!guests.contains(actor.player)))return false;
-    auto& terrain=simulations[dim]->world;if(!terrain.getLoadedBlock(x,y,z))return false;
+    auto& terrain=dimensions.find(dim)->world;if(!terrain.getLoadedBlock(x,y,z))return false;
     return button?terrain.activateButton({x,y,z}):terrain.setDoorOpen({x,y,z},open);
 }
 bool GameSession::pluginSetBlock(int32_t x,int32_t y,int32_t z,uint16_t id) {
     uint16_t old=0;if(lanJoining||!isValidBlockId(static_cast<BlockId>(id))||!pluginGetBlock(x,y,z,old))return false;
     const auto actor=Plugins::scopedContext()?Plugins::context():pluginContext();
-    simulations[actor.dimension]->world.setBlock(x,y,z,static_cast<BlockId>(id));return true;
+    dimensions.find(actor.dimension)->world.setBlock(x,y,z,static_cast<BlockId>(id));return true;
 }
 bool GameSession::pluginGiveItem(uint16_t raw,uint32_t count) {
     const auto id=static_cast<ItemId>(raw);if(lanJoining||(!terrainGenerated&&!hostingLan())||!isValidItemId(id)||!raw||!count||count>4096)return false;
@@ -77,21 +75,21 @@ bool GameSession::pluginGiveItem(uint16_t raw,uint32_t count) {
     while(count){const auto amount=static_cast<uint8_t>(std::min(count,uint32_t(stackSize)));if(candidate.add({id,amount,0}))return false;count-=amount;}
     selected->inventory()=std::move(candidate);return true;
 }
-std::filesystem::path GameSession::pluginWorldDirectory() const {return saveStore?saveStore->worldDirectory():std::filesystem::path{};}
+std::filesystem::path GameSession::pluginWorldDirectory() const {return persistence.directory();}
 
 bool GameSession::pluginSpawnEntity(uint32_t dim,uint16_t type,const double* p) {
-    if(lanJoining||!terrainGenerated||dim>=simulations.size()||!simulations[dim]||(Plugins::context().player&&!guests.contains(Plugins::context().player)))return false;
-    return simulations[dim]->entities.spawnMob(static_cast<EntityType>(type),{p[0],p[1],p[2]});
+    if(lanJoining||!terrainGenerated||!dimensions.find(dim)||(Plugins::context().player&&!guests.contains(Plugins::context().player)))return false;
+    return dimensions.find(dim)->entities.spawnMob(static_cast<EntityType>(type),{p[0],p[1],p[2]});
 }
 bool GameSession::pluginEntitySnapshot(uint32_t dim,uint64_t id,MC_EntitySnapshot& out,std::string& state) {
-    if(!terrainGenerated||dim>=simulations.size()||!simulations[dim])return false;
-    return simulations[dim]->entities.pluginSnapshot(id,out,state);
+    if(!terrainGenerated||!dimensions.find(dim))return false;
+    return dimensions.find(dim)->entities.pluginSnapshot(id,out,state);
 }
 bool GameSession::pluginRemoveEntity(uint32_t dim,uint64_t id) {
-    return !lanJoining&&terrainGenerated&&(!Plugins::context().player||guests.contains(Plugins::context().player))&&dim<simulations.size()&&simulations[dim]&&simulations[dim]->entities.pluginRemove(id);
+    return !lanJoining&&terrainGenerated&&(!Plugins::context().player||guests.contains(Plugins::context().player))&&dimensions.find(dim)&&dimensions.find(dim)->entities.pluginRemove(id);
 }
 bool GameSession::pluginEntityIntent(uint32_t dim,uint64_t id,const MC_EntityIntent& intent) {
-    return !lanJoining&&terrainGenerated&&(!Plugins::context().player||guests.contains(Plugins::context().player))&&dim<simulations.size()&&simulations[dim]&&simulations[dim]->entities.pluginIntent(id,intent);
+    return !lanJoining&&terrainGenerated&&(!Plugins::context().player||guests.contains(Plugins::context().player))&&dimensions.find(dim)&&dimensions.find(dim)->entities.pluginIntent(id,intent);
 }
 
 bool GameSession::pluginTravel(uint64_t id,uint32_t target) {
@@ -112,12 +110,12 @@ bool GameSession::pluginActionCooldown(uint64_t id,const std::string& key,float&
 bool GameSession::pluginActionTarget(uint64_t id,const std::string& key,bool preview,MC_ActionTarget& out,bool* handled){
     if(handled)*handled=false;
     uint32_t dim=0;auto* p=pluginActor(id,dim);const auto found=Plugins::content().extensions.actions.find(key);
-    if(!p||found==Plugins::content().extensions.actions.end()||dim>=simulations.size()||!simulations[dim]||p->isSpectator()||(p->gameMode()==GameMode::Survival&&p->survivalStats().health()<=0)||(!preview&&lanJoining))return false;
+    if(!p||found==Plugins::content().extensions.actions.end()||!dimensions.find(dim)||p->isSpectator()||(p->gameMode()==GameMode::Survival&&p->survivalStats().health()<=0)||(!preview&&lanJoining))return false;
     const auto& action=found->second;out={};out.size=sizeof(out);out.dimension=dim;
     const auto* item=Plugins::itemBehavior(p->activeItem().id);
     if(item&&!item->dimension.empty()&&Plugins::resolveDimension(item->dimension)!=dim)return true;
     const bool itemBound=item&&item->action==key;
-    auto& terrain=simulations[dim]->world;
+    auto& terrain=dimensions.find(dim)->world;
     const auto hit=terrain.raycast(p->getEyePosition(),p->getForward(),itemBound?action.range:Config::REACH_DISTANCE);
     if(!itemBound){if(!hit)return true;const auto* b=Plugins::blockBehavior(terrain.getBlock(hit->blockPos.x,hit->blockPos.y,hit->blockPos.z));if(!b||b->action!=key)return true;}
     if(p->gameMode()==GameMode::Survival&&action.durability&&!getItemProps(p->activeItem().id).maxDurability)return true;
@@ -133,7 +131,7 @@ bool GameSession::pluginActionTarget(uint64_t id,const std::string& key,bool pre
         view.sneaking=p->sneakInput();view.source=itemBound?0:1;view.phase=preview?0:1;
         if(hit){view.hit_valid=1;for(int i=0;i<3;++i){view.hit[i]=hit->blockPos[i];view.face[i]=hit->faceNormal[i];}view.hit_block=static_cast<uint16_t>(terrain.getBlock(hit->blockPos.x,hit->blockPos.y,hit->blockPos.z));}
         const auto& generator=terrain.generator();view.generation={sizeof(MC_GenerationContext),dim,generator.getSeed(),generator.generationConfig().parameters.c_str()};view.builtin_generation=!generator.customGenerator();
-        auto spawn=worldMetadata.worldSpawn;
+        auto spawn=metadata().worldSpawn;
         if(const auto sampled=generator.sampleDimensionSpawn())spawn=glm::ivec3(static_cast<int>(std::floor(sampled->x)),static_cast<int>(std::floor(sampled->y))-1,static_cast<int>(std::floor(sampled->z)));
         for(int i=0;i<3;++i)view.spawn[i]=spawn[i];
         view.layers=[](void* data,int32_t x,int32_t z,MC_ActionLayer* layers,uint32_t capacity,uint32_t* count)->int32_t{
@@ -176,19 +174,20 @@ bool GameSession::pluginExecuteAction(uint64_t id,const std::string& key){
     return done;
 }
 bool GameSession::pluginTeleport(uint64_t id,uint32_t dim,const double* position){
-    uint32_t current=0;auto* p=pluginActor(id,current);if(lanJoining||!p||current!=dim||!position||!pluginSafeLanding(simulations[dim]->world,{position[0],position[1],position[2]}))return false;p->teleport({position[0],position[1],position[2]});return true;
+    uint32_t current=0;auto* p=pluginActor(id,current);if(lanJoining||!p||current!=dim||!position||!pluginSafeLanding(dimensions.find(dim)->world,{position[0],position[1],position[2]}))return false;p->teleport({position[0],position[1],position[2]});return true;
 }
 bool GameSession::pluginDimensionTime(uint32_t dim,MC_DimensionTime& out){
-    if((!terrainGenerated&&!hostingLan()&&!(lanJoining&&lanWorldReady()))||dim>=simulations.size()||!simulations[dim])return false;
-    out={sizeof(out),dim,0,0,simulations[dim]->daylight.phase()};const auto found=worldMetadata.timePolicies.find(dim);if(found!=worldMetadata.timePolicies.end()){out.cycle_seconds=found->second.first;out.advancing=found->second.second;}return true;
+    if((!terrainGenerated&&!hostingLan()&&!(lanJoining&&lanWorldReady()))||!dimensions.find(dim))return false;
+    out={sizeof(out),dim,0,0,dimensions.find(dim)->daylight.phase()};const auto found=metadata().timePolicies.find(dim);if(found!=metadata().timePolicies.end()){out.cycle_seconds=found->second.first;out.advancing=found->second.second;}return true;
 }
 bool GameSession::pluginSetDimensionTime(const MC_DimensionTime& time){
-    if(lanJoining||!terrainGenerated||time.dimension>=simulations.size()||!simulations[time.dimension])return false;
-    worldMetadata.timePolicies[time.dimension]={time.cycle_seconds,time.advancing};simulations[time.dimension]->daylight.setPhase(time.phase);return true;
+    if(lanJoining||!terrainGenerated||!dimensions.find(time.dimension))return false;
+    persistence.setTimePolicy(time.dimension, time.cycle_seconds, time.advancing);
+    dimensions.find(time.dimension)->daylight.setPhase(time.phase);return true;
 }
 bool GameSession::pluginLocateStructure(uint32_t dim,const std::string& key,int32_t x,int32_t z,uint32_t range,MC_LocatedStructure& out){
-    if((!terrainGenerated&&!hostingLan()&&!(lanJoining&&lanWorldReady()))||dim>=simulations.size()||!simulations[dim])return false;
-    const auto found=simulations[dim]->world.generator().locatePluginStructure(key,x,z,range);if(!found)return false;out=*found;return true;
+    if((!terrainGenerated&&!hostingLan()&&!(lanJoining&&lanWorldReady()))||!dimensions.find(dim))return false;
+    const auto found=dimensions.find(dim)->world.generator().locatePluginStructure(key,x,z,range);if(!found)return false;out=*found;return true;
 }
 
 bool GameSession::pluginEmitParticle(const MC_ParticleEmission& e){

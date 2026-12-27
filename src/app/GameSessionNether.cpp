@@ -1,7 +1,6 @@
 #include "app/GameSession.h"
 #include "game/DimensionRules.h"
 #include "world/NetherPortal.h"
-#include "game/EntityTransferJournal.h"
 #include "debug/Log.h"
 #include <algorithm>
 #include <cmath>
@@ -40,8 +39,8 @@ bool GameSession::useRespawnAnchor(uint64_t id,const glm::ivec3& p) {
     if(!dimensionRules(source).respawnAnchorsWork){explodeRestBlock(source,p);return true;}
     if(!charge)return false;
     if(!id) {
-        worldMetadata.dimensions[2].anchorSpawn=p;
-        updateSaveMetadata();if(saveStore)saveStore->saveMetadata(worldMetadata);
+        persistence.state(DimensionId::Nether).anchorSpawn=p;
+        saveMetadata();
     } else {
         found->profile.netherAnchor=p;
         saveLanPlayer(*found);
@@ -210,7 +209,7 @@ bool GameSession::updatePortals(float dt,const Feedback& feedback) {
         const bool cooling=state.cooldown>0;
         state.cooldown=std::max(0.f,state.cooldown-dt);state.retry=std::max(0.f,state.retry-dt);
         if(!ready||(source!=DimensionId::Overworld&&source!=DimensionId::Nether)||
-           !worldMetadata.gameRules.boolean(GameRuleId::AllowEnteringNetherUsingPortals)) {state.inside=0;return;}
+           !metadata().gameRules.boolean(GameRuleId::AllowEnteringNetherUsingPortals)) {state.inside=0;return;}
         const auto p=actor.getPosition();
         auto& sourceRuntime=ensureDimension(source);
         if(sourceRuntime.entities.riding(id)){state.inside=0;return;}
@@ -225,7 +224,7 @@ bool GameSession::updatePortals(float dt,const Feedback& feedback) {
         const auto frame=NetherPortal::find([&](glm::ivec3 q){return terrain.getBlock(q.x,q.y,q.z);},cell,block==BlockId::NETHER_PORTAL_Z,true);
         if(!frame){state.inside=0;return;}
         state.inside+=static_cast<double>(std::max(0.f,dt))*20;
-        const auto delay=worldMetadata.gameRules.integer(actor.isSurvival()?GameRuleId::PlayersNetherPortalDefaultDelay:GameRuleId::PlayersNetherPortalCreativeDelay);
+        const auto delay=metadata().gameRules.integer(actor.isSurvival()?GameRuleId::PlayersNetherPortalDefaultDelay:GameRuleId::PlayersNetherPortalCreativeDelay);
         if(state.inside<delay)return;
         const auto target=source==DimensionId::Nether?DimensionId::Overworld:DimensionId::Nether;
         const auto landing=preparePortalLanding(target,NetherPortal::scaledDestination(p,source));
@@ -243,12 +242,12 @@ bool GameSession::updatePortals(float dt,const Feedback& feedback) {
     update(0,player,dimension,!playerDead);
     for(auto [peer, guest] : guests.ordered())update(peer,guest.player,guest.profile.dimension,!guest.loading&&!guest.dead);
     if(hostMoved)return true;
-    if(!worldMetadata.gameRules.boolean(GameRuleId::AllowEnteringNetherUsingPortals))return false;
+    if(!metadata().gameRules.boolean(GameRuleId::AllowEnteringNetherUsingPortals))return false;
     // One prepared transfer per frame bounds generation and disk publication.
     for(const auto source:{DimensionId::Overworld,DimensionId::Nether}) {
         const auto index=static_cast<size_t>(source);
-        if(index>=simulations.size()||!simulations[index]||!simulations[index]->initialized)continue;
-        auto& origin=*simulations[index];
+        if (!dimensions.find(index) || !dimensions.find(index)->initialized) continue;
+        auto& origin = simulation(source);
         for(const auto id:origin.entities.portalCandidates(dt)) {
             const auto* entity=origin.entities.entityById(id);if(!entity)continue;
             const auto position=entity->position;
@@ -261,11 +260,11 @@ bool GameSession::updatePortals(float dt,const Feedback& feedback) {
                 // their chunk partitions before metadata drops the old copies.
                 origin.entities.flushChunkEntities(std::numeric_limits<size_t>::max(),true);
                 destination.entities.flushChunkEntities(std::numeric_limits<size_t>::max(),true);
-                updateSaveMetadata();saveStore->saveMetadata(worldMetadata);
-                if(!origin.entities.transferTo(id,destination.entities,*landing,saveStore->worldDirectory()))origin.entities.deferPortal(id);
+                saveMetadata();
+                if(!origin.entities.transferTo(id,destination.entities,*landing,persistence.directory()))origin.entities.deferPortal(id);
             } catch(const std::exception& error) {
                 LOG_ERROR("Native entity transfer: "<<error.what());origin.entities.deferPortal(id);
-                if(EntityTransferJournal::exists(saveStore->worldDirectory())){setLocalControl(false);return true;}
+                if(persistence.transferPending()){setLocalControl(false);return true;}
             }
             updateLanInterests();return false;
         }

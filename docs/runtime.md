@@ -95,7 +95,9 @@ describes the ownership boundaries.
 
 [Host ownership and world effects](game-session.md#host-ownership-and-world-effects)
 describes guest admission, snapshot publication and the shared tick and save
-rules for piston sweeps, drops and TNT.
+rules for piston sweeps, drops and TNT. See
+[dimension, save and window lifetimes](game-session.md#dimension-save-and-window-lifetimes)
+for travel, inventory ownership and LOD worker cleanup.
 
 A guest follows the [replica path](../src/app/GameSessionClient.cpp).
 [ReplicaStream](../src/app/ReplicaStream.cpp) tracks the active terrain epoch,
@@ -113,7 +115,9 @@ and block writes. See [LAN replication](lan-multiplayer.md#what-the-host-replica
   [read-only work](block-updates.md#read-only-work). Results retain their
   ordering and revision information. The owner rejects stale results and
   handles GPU uploads and retirement.
-- [CheckpointPublisher](../src/app/CheckpointPublisher.cpp) schedules an
+- [SessionPersistence](../src/app/SessionPersistence.cpp) owns the main store
+  and captures metadata and per-dimension partitions. Its
+  [CheckpointPublisher](../src/app/CheckpointPublisher.cpp) schedules an
   autosave after 30 seconds of accumulated play time. Capture waits for a
   completed tick. Immutable partition data can continue publishing while
   later ticks run. A synchronous save finishes outstanding publication.

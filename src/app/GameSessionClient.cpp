@@ -12,7 +12,7 @@
 
 bool GameSession::joinLanRoom(const std::string& address, uint16_t port, double now) {
     lanFailure.clear();
-    if (saveStore || hostingLan()) { lanFailure = "Leave the current world before joining"; return false; }
+    if (hasWorldStore() || hostingLan()) { lanFailure = "Leave the current world before joining"; return false; }
     closeReplica();
     try {
         const auto identity = Lan::ProfileStore::localIdentity(dataDirectory);
@@ -30,7 +30,7 @@ bool GameSession::joinLanRoom(const std::string& address, uint16_t port, double 
 void GameSession::closeReplica() {
     if (!replicaLodRoot.empty()) {
         threadPool.waitIdle();
-        for (auto& runtime : simulations) if (runtime) runtime->world.setReplicaLodCache({});
+        for (auto [id, runtime] : dimensions.ordered()) runtime.world.setReplicaLodCache({});
         std::error_code error;
         std::filesystem::remove_all(replicaLodRoot, error);
         if (error) LOG_WARN("Could not remove transient LAN LOD cache: " << error.message());
@@ -39,7 +39,7 @@ void GameSession::closeReplica() {
     player.setRoomPlayerId(0);player.clearPluginCooldowns();
     lanClient.close(); lanJoining = false; replicaWorldInfo = replicaOwnerState = false;
     replica.reset();
-    for (auto& runtime : simulations) if (runtime) runtime->world.clearReplicaLod();
+    for (auto [id, runtime] : dimensions.ordered()) runtime.world.clearReplicaLod();
     replicaInput = {}; replicaLastInputSent = -1;
     lanEvents.clear();replicaExperiencePickup=replicaExperienceLevel=false;
     replicaRoster.clear(); replicaOthers.clear(); replicaFishing = {}; lanChat.clear(); hostChatTokens = 5; hostChatLast = lanNow;
@@ -52,7 +52,7 @@ void GameSession::sendReplicaInput(bool force) {
     replicaInput.dimension = dimension;
     replicaInput.yaw = std::remainder(player.getYaw(), 360.0f); replicaInput.pitch = player.getPitch();
     replicaInput.selected = static_cast<uint8_t>(player.selectedSlot());
-    replicaInput.lodRadius = static_cast<uint16_t>(lodSettings.enabled ? lodSettings.distanceChunks : 0);
+    replicaInput.lodRadius = static_cast<uint16_t>(dimensions.lod().enabled ? dimensions.lod().distanceChunks : 0);
     replicaInput.radius = static_cast<uint8_t>(std::clamp(Config::RENDER_DISTANCE, 2, 16));
     if (!player.isMouseLocked() || playerDead || isSleeping()) {
         replicaInput.forward = replicaInput.strafe = 0; replicaInput.buttons = 0;
@@ -79,12 +79,12 @@ void GameSession::applyReplicaState(const Lan::AuthorityState& state) {
     }
     if (state.tick < simulation().ticks) throw Lan::ProtocolError("Authority clock moved backwards");
     simulation().ticks = state.tick; simulation().daylight.setPhase(state.phase);
-    simulation().weather.reset(worldMetadata.seed, state.weather);
-    worldMetadata.dayNightDurationSeconds = state.dayDuration; worldMetadata.activeDimension = dimension;
-    worldMetadata.timePolicies[static_cast<uint32_t>(dimension)]={state.cycleOverride,state.advancing};player.setPluginCooldowns(state.actionCooldowns);
-    worldMetadata.gameRules = state.rules; worldMetadata.difficulty = state.difficulty;
-    for (auto& runtime : simulations) if (runtime) runtime->world.setGameRules(state.rules);
-    if (player.gameMode() != state.self.mode || player.difficulty() != state.difficulty || initial) player.configureRules(state.self.mode, worldMetadata.difficulty);
+    simulation().weather.reset(metadata().seed, state.weather);
+    persistence.updateReplica(dimension, state.dayDuration, state.rules, state.difficulty);
+    persistence.setTimePolicy(static_cast<uint32_t>(dimension), state.cycleOverride, state.advancing);
+    player.setPluginCooldowns(state.actionCooldowns);
+    for (auto [id, runtime] : dimensions.ordered()) runtime.world.setGameRules(state.rules);
+    if (player.gameMode() != state.self.mode || player.difficulty() != state.difficulty || initial) player.configureRules(state.self.mode, state.difficulty);
     player.reconcileReplica(state.self.position, state.self.visual.velocity, state.self.visual.grounded,
                             state.self.flying, state.self.visual.pose, initial);
     player.inventory() = state.inventory;
@@ -175,9 +175,15 @@ void GameSession::pollReplica(double now) {
                 if (replicaWorldInfo) throw Lan::ProtocolError("Duplicate world description");
                 const auto info = Lan::decodeWorldInfo(message.payload);
                 if (info.generationVersion != WorldGenContext::GENERATION_VERSION) throw Lan::ProtocolError("Incompatible world generation");
-                worldMetadata = WorldMetadata{}; worldMetadata.displayName = info.name; worldMetadata.seed = info.seed;
-                worldMetadata.generationVersion = info.generationVersion; worldMetadata.worldType = info.type;worldMetadata.generation=info.generation;
-                worldMetadata.difficulty = info.difficulty; worldMetadata.gameRules = info.rules;
+                WorldMetadata description;
+                description.displayName = info.name;
+                description.seed = info.seed;
+                description.generationVersion = info.generationVersion;
+                description.worldType = info.type;
+                description.generation = info.generation;
+                description.difficulty = info.difficulty;
+                description.gameRules = info.rules;
+                persistence.beginReplica(std::move(description));
                 replicaWorldInfo = true;
             } else if (message.type == Lan::MessageType::PlayerState) applyReplicaState(Lan::decodeAuthorityState(message.payload));
             else if (message.type == Lan::MessageType::Chat) enqueueLanChat(Lan::decodeChat(message.payload));
@@ -249,6 +255,6 @@ void GameSession::updateReplica(float dt, IGameRenderer* renderer, const Feedbac
     world().processCompletedMeshes(renderer, Config::MESH_UPLOADS_PER_FRAME);
     world().updateLod(player.getPosition()); world().processCompletedLod(renderer);
     entities().advanceReplicaPresentation(dt);
-    particles.update(world(), player.getPosition(), dt, weather().rainGradient(), worldMetadata.seed ^ survivalTicks(),
+    particles.update(world(), player.getPosition(), dt, weather().rainGradient(), metadata().seed ^ survivalTicks(),
                      dimension, dayNightCycle().evaluate().daylight);
 }

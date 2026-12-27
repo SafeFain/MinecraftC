@@ -69,7 +69,11 @@ inline int run() {
     guest.player.inventory().slot(0) = {ItemId::DIAMOND, 3, 0};
     InventoryAction cursor;
     cursor.sequence = 1;
-    require(guest.window.apply(guest.player.inventory(), cursor, {}).accepted, "authoritative window owns picked-up stack");
+    auto& runtime = SessionScenario::runtime(session, guest.profile.dimension);
+    require(guest.window.open(guest.player, runtime, InventoryWindowKind::Player), "open authoritative window");
+    cursor.revision = guest.window.snapshot(guest.player, runtime).revision;
+    require(guest.window.apply(guest.player, runtime, cursor) && guest.window.cursor().count == 3,
+            "authoritative window owns picked-up stack");
     SessionScenario::world(session).setBlock(1,100,1,BlockId::DIAMOND_ORE);
     SessionScenario::setTerrainReady(session, false);
     bool saveError = false; session.saveNow([&] { saveError = true; });

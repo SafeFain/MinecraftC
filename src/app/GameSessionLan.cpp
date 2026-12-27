@@ -1,7 +1,6 @@
 #include "plugins/Runtime.h"
 #include "app/GameSession.h"
 #include <utility>
-#include "game/SaveStore.h"
 #include "debug/Log.h"
 #include "game/SurvivalSession.h"
 #include "plugins/ContentQueries.h"
@@ -17,13 +16,13 @@ Lan::Compatibility GameSession::lanCompatibility() {
 bool GameSession::openLanRoom(uint16_t port, size_t capacity, bool loopbackOnly) {
     if (hostingLan()) return true;
     lanFailure.clear();
-    if (!saveStore || !terrainGenerated) {
+    if (!hasWorldStore() || !terrainGenerated) {
         lanFailure = "World is not ready";
         return false;
     }
     try {
         hostIdentity = Lan::ProfileStore::localIdentity(dataDirectory);
-        guests.open(saveStore->worldDirectory() / "players");
+        guests.open(persistence.directory() / "players");
         lanHost.admit = [this](const Lan::Identity& identity) {
             return identity.id != hostIdentity.id && guests.accepts(identity);
         };
@@ -32,7 +31,7 @@ bool GameSession::openLanRoom(uint16_t port, size_t capacity, bool loopbackOnly)
             guests.clear();
             return false;
         }
-        forEachDimension([this](DimensionId id, DimensionSimulation& runtime) {
+        dimensions.forEach([this](DimensionId id, DimensionSimulation& runtime) {
             replication.observe(runtime.world, id);
         });
         return true;
@@ -77,11 +76,6 @@ void GameSession::saveLanPlayer(LanPlayerRuntime& guest) {
     guests.save(guest, ensureDimension(guest.profile.dimension), metadata().worldSpawn);
 }
 
-void GameSession::saveLanPlayers() {
-    if (!Plugins::runtimeFault().empty()) return;
-    for (auto [peer, guest] : guests.ordered()) saveLanPlayer(guest);
-}
-
 std::vector<std::pair<std::string, Player*>> GameSession::commandTargets(const std::string& selector) {
     std::vector<std::pair<std::string, Player*>> targets;
     const auto hostName = hostIdentity.nickname.empty() ? "Player" : hostIdentity.nickname;
@@ -106,8 +100,7 @@ void GameSession::removeLanPlayer(uint64_t id) {
     {auto e=guest.player.pluginEvent(MC_PLAYER_LEAVE);e.role=MC_HOST;Plugins::dispatch(e);}
     guest.fishing.cancel();
     auto& runtime = simulation(guest.profile.dimension);
-    for (const auto& stack : guest.window.close(guest.player.inventory()))
-        runtime.entities.spawnItem(guest.player.getPosition() + glm::dvec3(0, .5, 0), stack);
+    guest.window.disconnect(guest.player, runtime);
     try { saveLanPlayer(guest); }
     catch (const std::exception& error) {
         lanFailure = error.what();
@@ -120,15 +113,15 @@ void GameSession::removeLanPlayer(uint64_t id) {
 }
 
 void GameSession::closeLanRoom() {
-    if (hostingLan() && canCheckpoint()) {
+    if (hostingLan() && persistence.canCheckpoint()) {
         captureSave();
-        checkpoints.finish();
+        persistence.finish();
     }
-    if (hostingLan()) closeAuthorityWindow(player, simulation(), hostWindow, hostWindowView);
-    lodJobs.clear();
+    if (hostingLan()) hostWindow.close(player, simulation());
+    hostLod.clear();
     lanHost.close(Plugins::runtimeFault());
     hostEvents.clear();
-    forEachDimension([](DimensionId, DimensionSimulation& runtime) {
+    dimensions.forEach([](DimensionId, DimensionSimulation& runtime) {
         runtime.world.setBlockMutationCallback({});
     });
     replication.clear();
@@ -174,7 +167,7 @@ void GameSession::pollLan(double now) {
                 continue;
             }
             if (received.message.type == Lan::MessageType::LodRequest) {
-                requestLanLod(guest, Lan::decodeLodUpdate(received.message.payload, false)); continue;
+                HostLodScheduler::request(guest, Lan::decodeLodUpdate(received.message.payload, false)); continue;
             }
             if (received.message.type == Lan::MessageType::Chat) {
                 auto message = Lan::decodeChat(received.message.payload);
@@ -212,7 +205,7 @@ void GameSession::pollLan(double now) {
     }
     updateLanInterests();
     sendLanSnapshots();
-    sendLanLod();
+    hostLod.poll(guests, lanHost, threadPool, dimensions, persistence.store(), metadata());
 }
 
 void GameSession::sendLanSnapshots() {
@@ -220,10 +213,7 @@ void GameSession::sendLanSnapshots() {
     replication.sendSnapshots({lanNow, dimension, hostIdentity.nickname, player, fishing.view(),
         sleepFacingDirection, metadata().gameRules, metadata().difficulty,
         metadata().dayNightDurationSeconds, metadata().timePolicies,
-        [this](DimensionId id) -> DimensionSimulation& { return simulation(id); },
-        [this](LanPlayerRuntime& guest, DimensionSimulation& runtime) {
-            return authorityWindow(guest.player, runtime, guest.window, guest.windowView);
-        }});
+        [this](DimensionId id) -> DimensionSimulation& { return simulation(id); }});
 }
 
 void GameSession::updateLanInterests() {
@@ -233,7 +223,7 @@ void GameSession::updateLanInterests() {
         const auto found = metadata().dimensions.find(static_cast<uint32_t>(DimensionId::Nether));
         if (found != metadata().dimensions.end()) anchor = found->second.anchorSpawn;
     }
-    forEachDimension([&](DimensionId id, DimensionSimulation& runtime) {
+    dimensions.forEach([&](DimensionId id, DimensionSimulation& runtime) {
         runtime.entities.setPvpPlayers(hostingLan() && lanPvp, occupants(id));
         runtime.world.setLocalRenderEnabled(id == dimension);
         replication.updateInterests(id, runtime.world, anchor);
@@ -265,7 +255,7 @@ void GameSession::updateLanPlayers(float dt) {
         if (!inputs.empty()) guest.idleInputTicks=0;
         else if (guest.idleInputTicks<21) ++guest.idleInputTicks;
         const bool blocked=guest.dead || guest.loading ||
-            guest.windowView.kind!=InventoryWindowKind::Closed || guest.sleep!=0 ||
+            guest.window.kind()!=InventoryWindowKind::Closed || guest.sleep!=0 ||
             guest.idleInputTicks>20;
         if(blocked) {
             guest.input.clearVirtual();
@@ -294,7 +284,7 @@ void GameSession::updateLanPlayers(float dt) {
             guest.player.setOrientation(last.yaw,last.pitch);
             guest.buttons=last.buttons;
         }
-        guest.player.setMouseLocked(!guest.dead && !guest.loading && guest.sleep == 0 && guest.windowView.kind == InventoryWindowKind::Closed);
+        guest.player.setMouseLocked(!guest.dead && !guest.loading && guest.sleep == 0 && guest.window.kind() == InventoryWindowKind::Closed);
         if (!guest.dead && !guest.loading) {
             guest.player.handleMovement(guest.input, dt);
             FishingEnvironment environment{

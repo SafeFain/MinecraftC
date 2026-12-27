@@ -7,7 +7,7 @@
 #include "network/LodProtocol.h"
 #include "network/LodSubscriptions.h"
 #include "player/Player.h"
-#include "game/InventoryCommands.h"
+#include "app/InventoryController.h"
 #include "game/FishingSystem.h"
 
 // A remote player's inventory, transient actions and dimension positions do not
@@ -16,13 +16,11 @@ struct LanPlayerRuntime {
     uint64_t nextBlockTransaction=0;
     LanPlayerRuntime(World& world, EntityManager& entities, Lan::PlayerProfile saved)
         : profile(std::move(saved)), player(world) {
-        if (!profile.cursor.empty() || std::any_of(profile.crafting.begin(), profile.crafting.end(), [](ItemStack item) { return !item.empty(); }))
-            window.restoreHeld(profile.cursor, profile.crafting);
+        window.restore(profile.cursor, profile.crafting, profile.workstationInputs);
         player.setEntityManager(&entities);
         player.setPersistentIdentity(profile.identity.id.empty()?"local":profile.identity.id);
         player.configureRules(profile.mode, Difficulty::Normal);
         player.inventory() = profile.inventory;
-        window.recoveredWorkstationInputs = profile.workstationInputs;
         player.survivalStats().set(profile.health, profile.hunger, profile.saturation,
                                   profile.exhaustion, profile.foodTickTimer);
         player.statusEffects().restore(profile.effects);
@@ -32,8 +30,7 @@ struct LanPlayerRuntime {
     Lan::PlayerProfile profile;
     Player player;
     InputState input;
-    InventoryTransaction window;
-    InventoryWindowView windowView;
+    InventoryController window;
     uint64_t actionAcknowledged = 0;
     FishingSystem fishing;
     uint8_t sleep = 0;

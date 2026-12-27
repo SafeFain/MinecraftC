@@ -3,8 +3,6 @@
 #include "entity/EntityPresenter.h"
 
 #include "Config.h"
-#include "game/EntityTransferJournal.h"
-#include "game/SaveStore.h"
 #include "game/SurvivalSession.h"
 #include "plugins/Runtime.h"
 #include "renderer/GameRenderer.h"
@@ -22,7 +20,7 @@ constexpr float tickSeconds = static_cast<float>(Config::GAME_TICK_NS / 1'000'00
 
 void GameSession::simulationDebugKey(int key,int modifiers) {
     if (hostingLan() || lanJoining || !showSimulationStats ||
-        worldMetadata.gameRules.boolean(GameRuleId::ReducedDebugInfo)) return;
+        metadata().gameRules.boolean(GameRuleId::ReducedDebugInfo)) return;
     auto& trace=world().simulationTrace();
     if (key==Key::F6) {
         tickScheduler.setPaused(!tickScheduler.paused());
@@ -57,10 +55,10 @@ void GameSession::simulationDebugKey(int key,int modifiers) {
         std::ofstream pressure(dataDirectory/"simulation-pressure.csv");
         pressure<<"dimension,tick,in_progress,chunk_x,chunk_z,kind,queued,waiting_boundary,overdue,max_late_ticks\n";
         struct Pressure { size_t queued=0,waiting=0,overdue=0; uint64_t late=0; };
-        for(size_t id=0;id<simulations.size();++id) {
-            const auto& runtime=simulations[id];
-            if(!runtime || !runtime->initialized)continue;
-            const auto snapshot=runtime->world.scheduledSnapshot();
+        for (auto [dimensionId, runtime] : dimensions.ordered()) {
+            if (!runtime.initialized) continue;
+            const auto id = static_cast<size_t>(dimensionId);
+            const auto snapshot=runtime.world.scheduledSnapshot();
             std::map<std::tuple<int,int,Redstone::EventKind>,Pressure> groups;
             for(const auto& event:snapshot.events) {
                 const auto [cx,cz]=BlockUpdateScheduler::chunk(event.position);
@@ -70,7 +68,7 @@ void GameSession::simulationDebugKey(int key,int modifiers) {
                     ++row.waiting;
                     continue;
                 }
-                const auto now=event.phase()==2?runtime->ticks:snapshot.tick;
+                const auto now=event.phase()==2?runtime.ticks:snapshot.tick;
                 if(event.due<now) {
                     ++row.overdue;
                     row.late=std::max(row.late,now-event.due);
@@ -78,7 +76,7 @@ void GameSession::simulationDebugKey(int key,int modifiers) {
             }
             for(const auto& [group,row]:groups) {
                 const auto [cx,cz,kind]=group;
-                pressure<<id<<','<<runtime->ticks<<','<<tickInProgress()<<','<<cx<<','<<cz<<','
+                pressure<<id<<','<<runtime.ticks<<','<<tickInProgress()<<','<<cx<<','<<cz<<','
                         <<unsigned(kind)<<','<<row.queued<<','<<row.waiting<<','<<row.overdue<<','<<row.late<<'\n';
             }
         }
@@ -102,7 +100,7 @@ glm::dvec3 GameSession::cameraOffset() const {
 void GameSession::updatePlaying(
     float dt, IGameRenderer* renderer, const Feedback& feedback, bool localControl,
     std::optional<RuntimeClock::Tick> elapsedNs) {
-    if (saveStore && EntityTransferJournal::exists(saveStore->worldDirectory())) {
+    if (persistence.transferPending()) {
         setLocalControl(false);
         return;
     }
@@ -113,7 +111,7 @@ void GameSession::updatePlaying(
     }
 
     if (tickScheduler.paused() && (!showSimulationStats || hostingLan() ||
-        worldMetadata.gameRules.boolean(GameRuleId::ReducedDebugInfo))) {
+        metadata().gameRules.boolean(GameRuleId::ReducedDebugInfo))) {
         tickScheduler.setPaused(false);
     }
     const bool paused = simulationPaused();
@@ -138,26 +136,25 @@ void GameSession::updatePlaying(
         updateLanInterests();
         bool ready=true;
         std::vector<DimensionSimulation*> occupied;
-        for(size_t index=0;index<simulations.size();++index) {
-            if(!simulations[index] || !simulations[index]->initialized) continue;
+        for (auto [id, runtime] : dimensions.ordered()) {
+            if (!runtime.initialized) continue;
             // Loading guests still need terrain supplied around their spawn.
-            auto& runtime = *simulations[index];
             glm::dvec3 center = player.getPosition();
-            const auto* firstGuest = guests.firstIn(static_cast<DimensionId>(index));
-            if (index != static_cast<size_t>(dimension)) {
+            const auto* firstGuest = guests.firstIn(id);
+            if (id != dimension) {
                 if (!firstGuest) continue;
                 center = firstGuest->player.getPosition();
             }
             occupied.push_back(&runtime);
-            const bool mayGenerate = index != static_cast<size_t>(dimension) || !player.isSpectator() ||
-                worldMetadata.gameRules.boolean(GameRuleId::SpectatorsGenerateChunks) || firstGuest;
+            const bool mayGenerate = id != dimension || !player.isSpectator() ||
+                metadata().gameRules.boolean(GameRuleId::SpectatorsGenerateChunks) || firstGuest;
             // A manually supplied scene has no generation pipeline. In a
             // streamed world, activate the full simulation footprint together.
             const int radius=terrainGenerated && runtime.world.hasGenerationWorkers()
                 ?services.simulationDistance:-1;
             if (mayGenerate) {
                 Perf::Scope traceUpdate{"stream.request"};
-                runtime.world.update(center, 0, index == static_cast<size_t>(dimension) ?
+                runtime.world.update(center, 0, id == dimension ?
                     glm::dvec3(player.velocity()) : glm::dvec3(0),radius);
                 runtime.world.enqueueGeneration();
             }
@@ -176,10 +173,10 @@ void GameSession::updatePlaying(
                 }
                 return true;
             };
-            if(index==static_cast<size_t>(dimension) && !player.isSpectator())
+            if(id==dimension && !player.isSpectator())
                 ready &= required(player.getPosition(),Config::RENDER_DISTANCE,radius);
             for (auto [peer, guest] : guests.ordered()) {
-                if (static_cast<size_t>(guest.profile.dimension)!=index) continue;
+                if (guest.profile.dimension != id) continue;
                 const bool available=required(guest.player.getPosition(),guest.radius,radius);
                 // Bootstrap readiness belongs to streaming. A newly admitted
                 // guest can receive state before the first movement tick.
@@ -284,7 +281,7 @@ void GameSession::updatePlaying(
         if (!scenePublished && tickScheduler.canStart()) publishScene();
         // A catch-up frame may finish one tick and suspend the next.
         // Keep a commit boundary available for an overdue snapshot.
-        if (saveStore && terrainGenerated && checkpoints.due(autosaveElapsed)) break;
+        if (terrainGenerated && persistence.due(autosaveElapsed)) break;
         // Give transport a commit boundary before freezing another input set.
         if (!hostEvents.empty() ||
             simulationPaused() || budget.expired()) break;
@@ -302,7 +299,7 @@ void GameSession::updatePlaying(
     }
     dt = std::min(dt, .1f);
     particles.update(world(), player.getPosition(), dt, weather().rainGradient(),
-                     worldMetadata.seed ^ survivalTicks(), dimension,
+                     metadata().seed ^ survivalTicks(), dimension,
                      dayNightCycle().evaluate().daylight);
     for (auto& lightning : lightningEvents) lightning.seconds -= dt;
     lightningEvents.erase(std::remove_if(
@@ -318,7 +315,7 @@ void GameSession::updatePlaying(
             presenter->setInterpolation(interpolate?tickScheduler.elapsedTicks():1.);
         }
         if(!scenePublished)publishScene();
-        saveActiveDimensionState();
+        persistence.recordPosition(dimension, player, simulation());
     }
     updateAutosave(autosaveElapsed, feedback);
 }
@@ -374,9 +371,8 @@ void GameSession::processFishingFeedback(const Feedback& feedback) {
 
 bool GameSession::updateDimensions(const Feedback& feedback, DimensionStepper::Budget& budget) {
     std::vector<DimensionStepper::Target> targets;
-    for (size_t index = 0; index < simulations.size(); ++index) {
-        if (!simulations[index] || !simulations[index]->initialized) continue;
-        const auto id = static_cast<DimensionId>(index);
+    for (auto [id, runtime] : dimensions.ordered()) {
+        if (!runtime.initialized) continue;
         std::vector<EntityPlayerView> views;
         if (id == dimension) {
             const bool ready = terrainGenerated || !hostingLan();
@@ -389,10 +385,10 @@ bool GameSession::updateDimensions(const Feedback& feedback, DimensionStepper::B
                                  !guest.player.isSpectator() && !guest.dead});
         }
         if (!views.empty() || dimensionStepper.participating(id))
-            targets.push_back({id, *simulations[index], std::move(views)});
+            targets.push_back({id, runtime, std::move(views)});
     }
-    return dimensionStepper.advance(targets, budget, worldMetadata.difficulty == Difficulty::Peaceful,
-        worldMetadata.gameRules.boolean(GameRuleId::AdvanceWeather), {
+    return dimensionStepper.advance(targets, budget, metadata().difficulty == Difficulty::Peaceful,
+        metadata().gameRules.boolean(GameRuleId::AdvanceWeather), {
             [&](DimensionSimulation& runtime) {
                 if (&runtime == &simulation()) tickLightning(runtime, feedback);
                 else tickLightning(runtime, {});
@@ -440,34 +436,33 @@ void GameSession::processGuestDeaths() {
             guest.sleep = 0; guest.wantsMorning = false; guest.player.setSleepingVisual(false, 0);
             guest.fishing.cancel();
             auto& runtime = simulation(guest.profile.dimension);
-            closeAuthorityWindow(guest.player, runtime, guest.window, guest.windowView);
-            if (!worldMetadata.gameRules.boolean(GameRuleId::KeepInventory)) {
+            guest.window.close(guest.player, runtime);
+            if (!metadata().gameRules.boolean(GameRuleId::KeepInventory)) {
                 runtime.entities.spawnExperience(guest.player.getPosition(),guest.player.experience().deathDrop());
                 guest.player.experience().clear();
             }
-            if (!worldMetadata.gameRules.boolean(GameRuleId::KeepInventory))
+            if (!metadata().gameRules.boolean(GameRuleId::KeepInventory))
                 for (const auto& stack : takeDeathDrops(guest.player.inventory()))
                     runtime.entities.spawnItem(guest.player.getPosition() + glm::dvec3(0, .5, 0), stack);
-            if (worldMetadata.gameRules.boolean(GameRuleId::ImmediateRespawn))
+            if (metadata().gameRules.boolean(GameRuleId::ImmediateRespawn))
                 travelLanPlayer(guest, deathDimension(guest.profile.dimension), true);
         }
     }
 }
 
 void GameSession::processWorldEvents(const Feedback& feedback) {
-    for (size_t index = 0; index < simulations.size(); ++index) if (simulations[index]) {
-        auto& runtime = *simulations[index];
+    for (auto [id, runtime] : dimensions.ordered()) {
         for (const auto& position : runtime.entities.takeExplosionEvents()) {
-            Lan::GameEvent event; event.kind = Lan::EventKind::Explosion; event.dimension = static_cast<DimensionId>(index); event.position = position;
+            Lan::GameEvent event; event.kind = Lan::EventKind::Explosion; event.dimension = id; event.position = position;
             if (hostingLan()) broadcastGameEvent(event, false, true);
-            else if (index == static_cast<size_t>(dimension) && lanEvents.size() < 256) lanEvents.push_back(event);
+            else if (id == dimension && lanEvents.size() < 256) lanEvents.push_back(event);
         }
         for (const auto& sound : runtime.world.takeInteractionSounds()) {
-            Lan::GameEvent event; event.kind = Lan::EventKind::Interaction; event.dimension = static_cast<DimensionId>(index); event.position = sound.position;
+            Lan::GameEvent event; event.kind = Lan::EventKind::Interaction; event.dimension = id; event.position = sound.position;
             event.flags = (sound.metal ? 1 : 0) | (sound.opening ? 2 : 0) | (sound.button ? 4 : 0);
             if (sound.workstation != 255) { event.kind = Lan::EventKind::Workstation; event.flags = sound.workstation; }
             if (hostingLan()) broadcastGameEvent(event, false, true);
-            else if (index == static_cast<size_t>(dimension) && lanEvents.size() < 256) lanEvents.push_back(event);
+            else if (id == dimension && lanEvents.size() < 256) lanEvents.push_back(event);
         }
     }
     presentLanEvents(feedback); lanEventsSent = 0;
@@ -479,9 +474,9 @@ void GameSession::processWorldEvents(const Feedback& feedback) {
 void GameSession::processPlayerDeath(const Feedback& feedback) {
     if (player.isSurvival() && !playerDead && player.survivalStats().dead()) {
         beginPlayerDeath();
-        if (worldMetadata.gameRules.boolean(GameRuleId::ShowDeathMessages) && feedback.playerDeathMessage)
+        if (metadata().gameRules.boolean(GameRuleId::ShowDeathMessages) && feedback.playerDeathMessage)
             feedback.playerDeathMessage();
-        if (worldMetadata.gameRules.boolean(GameRuleId::ImmediateRespawn)) {
+        if (metadata().gameRules.boolean(GameRuleId::ImmediateRespawn)) {
             respawn(RuntimeClock{}.now());
             if(worldLoadingPending()&&feedback.dimensionLoading)feedback.dimensionLoading();
         } else if (feedback.playerDied) feedback.playerDied();
@@ -490,7 +485,7 @@ void GameSession::processPlayerDeath(const Feedback& feedback) {
 
 void GameSession::updateAutosave(float dt, const Feedback& feedback) {
     // Mid-tick work may publish an immutable snapshot, never capture a new one.
-    if (checkpoints.elapse(dt, !tickInProgress() && terrainGenerated && saveStore))
+    if (persistence.elapse(dt, !tickInProgress() && terrainGenerated))
         requestAutosave(feedback.autosaveMetadataError);
     advanceAutosave(feedback.autosaveFlushError);
 }
@@ -509,7 +504,7 @@ void GameSession::tickLightning(DimensionSimulation& runtime, const Feedback& fe
     };
     for (const Chunk* chunk : world.getSimulationChunks()) {
         if (!chunk->generated.load()) continue;
-        uint64_t random = worldMetadata.seed ^ survivalTicks * 131ULL;
+        uint64_t random = metadata().seed ^ survivalTicks * 131ULL;
         random ^= static_cast<uint64_t>(static_cast<uint32_t>(chunk->cx));
         random ^= static_cast<uint64_t>(static_cast<uint32_t>(chunk->cz)) << 32;
         random = hash(random);

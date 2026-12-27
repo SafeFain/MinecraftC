@@ -56,8 +56,7 @@ void GuestRegistry::save(LanPlayerRuntime& guest, DimensionSimulation& runtime, 
     profile.mode = guest.player.gameMode();
     profile.inventory = guest.player.inventory();
     profile.cursor = guest.window.cursor(); profile.crafting = guest.window.crafting();
-    profile.workstationInputs = guest.window.recoveredWorkstationInputs;
-    if (guest.window.workstation) for (size_t i = 0; i < 2; ++i) profile.workstationInputs[i] = guest.window.workstation->chest[i];
+    profile.workstationInputs = guest.window.inputs();
     const auto& stats = guest.player.survivalStats();
     profile.health = stats.health(); profile.hunger = stats.hunger();
     profile.saturation = stats.saturation(); profile.exhaustion = stats.exhaustion();

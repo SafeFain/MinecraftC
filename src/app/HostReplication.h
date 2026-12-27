@@ -40,7 +40,6 @@ public:
         uint32_t dayDuration;
         const std::map<uint32_t, std::pair<uint32_t, uint32_t>>& timePolicies;
         std::function<DimensionSimulation&(DimensionId)> runtimeFor;
-        std::function<InventoryWindowView(LanPlayerRuntime&, DimensionSimulation&)> window;
     };
     void sendSnapshots(const Frame& frame);
 

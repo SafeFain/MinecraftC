@@ -161,8 +161,7 @@ std::optional<uint64_t> GameSession::useVillagerRay(float reach) {
 }
 BlockEntity* GameSession::blockEntityAt(const glm::ivec3& position) {
     if (lanJoining) return replicaWindow.container && replicaWindow.position == position ? &*replicaWindow.container : nullptr;
-    if (hostWindow.workstation && hostWindowView.kind == InventoryWindowKind::Container && hostWindowView.position == position) return &*hostWindow.workstation;
-    return world().getBlockEntity(position);
+    return hostWindow.containerAt(world(), position);
 }
 const Entity* GameSession::tradeEntity(uint64_t entityId) const {
     return entities().entityById(entityId);

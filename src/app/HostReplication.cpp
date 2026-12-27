@@ -262,7 +262,7 @@ void HostReplication::sendStates(const Frame& frame) {
         state.miningProgress = guest.player.getMiningProgress();
         if (state.miningProgress > 0) state.miningTarget = guest.player.getHighlightedBlock();
         state.roster = guests.roster(frame.nickname, frame.dimension);
-        state.window = frame.window(guest, runtime);
+        state.window = guest.window.snapshot(guest.player, runtime);
         state.inventory = guest.player.inventory();
         state.experience=guest.player.experience();
         state.experiencePickups=guest.player.experiencePickups();state.experienceLevelSounds=guest.player.experienceLevelSounds();

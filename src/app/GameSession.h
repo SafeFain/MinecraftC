@@ -1,38 +1,37 @@
 #pragma once
-#include "app/ReplicaStream.h"
 
-#include "plugins/Runtime.h"
-
-#include "core/RuntimeClock.h"
-#include "app/DimensionSimulation.h"
+#include "app/DimensionManager.h"
 #include "app/DimensionStepper.h"
-#include "app/GuestRegistry.h"
 #include "app/GameSessionServices.h"
-#include "app/HostReplication.h"
-#include "network/StateProtocol.h"
-#include "network/ChatProtocol.h"
-#include "network/EventProtocol.h"
-#include "core/LanDiscovery.h"
+#include "app/GuestRegistry.h"
 #include "app/HostEventQueue.h"
-#include "app/CheckpointPublisher.h"
+#include "app/HostLodScheduler.h"
+#include "app/HostReplication.h"
 #include "app/HostTickScheduler.h"
+#include "app/InventoryController.h"
 #include "app/LocalTickInput.h"
-#include <chrono>
+#include "app/ReplicaStream.h"
+#include "app/SessionPersistence.h"
+#include "core/LanDiscovery.h"
+#include "core/RuntimeClock.h"
 #include "entity/EntityManager.h"
-#include "game/WorldMetadata.h"
 #include "game/FishingSystem.h"
 #include "game/SessionAccess.h"
 #include "game/Weather.h"
 #include "game/WorldCatalog.h"
+#include "network/ChatProtocol.h"
+#include "network/EventProtocol.h"
+#include "network/StateProtocol.h"
 #include "player/Player.h"
+#include "plugins/Runtime.h"
 #include "renderer/ParticleSystem.h"
 #include "renderer/RenderEnvironment.h"
 #include "threading/ThreadPool.h"
 #include "world/World.h"
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
-#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -41,7 +40,6 @@
 class IGameRenderer;
 class EntityPresenter;
 class Localization;
-class SaveStore;
 class WorldRecovery;
 struct ParsedCommand;
 
@@ -174,7 +172,7 @@ public:
     bool handleVoidFall(RuntimeClock::Tick loadingStarted, const Feedback& feedback);
     bool switchDimension(DimensionId target, RuntimeClock::Tick loadingStarted);
     DimensionId activeDimension() const { return dimension; }
-    bool worldLoadingPending() const { return pendingRespawn || (!terrainGenerated && (saveStore || lanJoining)); }
+    bool worldLoadingPending() const { return pendingRespawn || (!terrainGenerated && (hasWorldStore() || lanJoining)); }
     void respawn(RuntimeClock::Tick loadingStarted = 0);
     CommandResult executeCommand(const ParsedCommand& command,
                                  const Localization& localization,
@@ -193,7 +191,7 @@ public:
     const WeatherSystem& weatherState() const { return tickInProgress() ? presentation.scene->sky : weather(); }
     const ParticleSystem& particleState() const { return particles; }
     const std::vector<LightningEvent>& lightningState() const { return lightningEvents; }
-    const WorldMetadata& metadata() const { return worldMetadata; }
+    const WorldMetadata& metadata() const { return persistence.metadata(); }
     bool isPlayerDead() const { return playerDead; }
     using SimulationStats = HostTickScheduler::Stats;
     SimulationStats simulationStats() const { return tickScheduler.stats(); }
@@ -211,8 +209,8 @@ public:
     glm::vec2 cameraAngles() const;
     void queueGameplayAction(bool use,ButtonAction action);
     void queueSlot(int slot);
-    int64_t randomTickSpeed() const {return worldMetadata.gameRules.integer(GameRuleId::RandomTickSpeed);}
-    bool hasWorldStore() const { return saveStore != nullptr; }
+    int64_t randomTickSpeed() const {return metadata().gameRules.integer(GameRuleId::RandomTickSpeed);}
+    bool hasWorldStore() const { return persistence.attached(); }
     LoadingSnapshot loadingSnapshot() const;
     std::vector<WorldSummary> listWorlds() const;
     std::unique_ptr<WorldRecovery> beginWorldRecovery(const std::string& id,const std::string& token,bool keepBackup=true) const;
@@ -298,12 +296,12 @@ private:
     void resetTransientState(bool newWorld, uint64_t worldTicks,
                              RuntimeClock::Tick loadingStarted);
     // Stores outlive world I/O, and both dimensions outlive their players.
-    std::unique_ptr<SaveStore> saveStore;
+    SessionPersistence persistence;
     GameSessionServices services;
     std::unique_ptr<ThreadPool> ownedThreadPool;
     ThreadPool& threadPool;
     DimensionId dimension = DimensionId::Overworld;
-    std::vector<std::unique_ptr<DimensionSimulation>> simulations;
+    DimensionManager dimensions;
     Player player;
     // Declared after dimensions: all remote Players are destroyed before Worlds.
     GuestRegistry guests;
@@ -311,24 +309,13 @@ private:
     Lan::Host& lanHost;
     HostEventQueue hostEvents;
     HostReplication replication;
-    InventoryTransaction hostWindow;
-    InventoryWindowView hostWindowView, replicaWindow;
-    uint64_t hostActionSequence = 0;
+    InventoryController hostWindow;
+    InventoryWindowView replicaWindow;
     ReplicaStream replica;
     bool queueReplicaAction(Lan::GameAction action);
     void sendReplicaAction();
     void applyLanAction(LanPlayerRuntime& guest, const Lan::GameAction& action);
-    bool openAuthorityWindow(Player& owner, DimensionSimulation& runtime, InventoryTransaction& transaction,
-                             InventoryWindowView& view, InventoryWindowKind kind, glm::ivec3 position);
-    InventoryWindowView authorityWindow(Player& owner, DimensionSimulation& runtime, InventoryTransaction& transaction, InventoryWindowView& view);
-    void closeAuthorityWindow(Player& owner, DimensionSimulation& runtime, InventoryTransaction& transaction, InventoryWindowView& view);
-    void applyAuthorityInventory(Player& owner, DimensionSimulation& runtime, InventoryTransaction& transaction,
-                                 InventoryWindowView& view, InventoryAction action);
-    struct LodJob { uint64_t peer, epoch, revision, subscription; DimensionId dimension; LodTileKey key; std::future<Lan::Bytes> result; };
-    std::vector<LodJob> lodJobs;
-    uint64_t lodLastPeer = 0;
-    void requestLanLod(LanPlayerRuntime& guest, const Lan::LodUpdate& request);
-    void sendLanLod();
+    HostLodScheduler hostLod;
     void pollReplicaLod();
     std::deque<Lan::GameEvent> lanEvents;
     size_t lanEventsSent = 0;
@@ -369,7 +356,6 @@ private:
     void admitLanPlayer(uint64_t id);
     void removeLanPlayer(uint64_t id);
     void saveLanPlayer(LanPlayerRuntime& guest);
-    void saveLanPlayers();
     std::vector<std::pair<std::string, Player*>> commandTargets(const std::string& selector);
     std::vector<EntityPlayerView> occupants(DimensionId id);
     void updateLanInterests();
@@ -389,8 +375,7 @@ private:
     };
     AnchorRespawnResult consumeAnchorRespawn(const glm::ivec3&);
     bool pendingRespawn = false;
-    struct PortalState {double inside=0;float cooldown=0,retry=0;};
-    std::map<uint64_t,PortalState> portalStates;
+    std::map<uint64_t, SessionPersistence::PortalState> portalStates;
 
     void updateSleepState(float dt, const Feedback& feedback);
     void updateRainExposure(const Feedback& feedback);
@@ -401,13 +386,9 @@ private:
     void processPlayerDeath(const Feedback& feedback);
     void updateAutosave(float dt, const Feedback& feedback);
 
-    void forEachDimension(auto&& visit) {
-        for (size_t index = 0; index < simulations.size(); ++index)
-            if (simulations[index]) visit(static_cast<DimensionId>(index), *simulations[index]);
-    }
-    DimensionSimulation& simulation(DimensionId id) { return *simulations.at(static_cast<size_t>(id)); }
-    DimensionSimulation& simulation() { return simulation(dimension); }
-    const DimensionSimulation& simulation() const { return *simulations[static_cast<size_t>(dimension)]; }
+    DimensionSimulation& simulation(DimensionId id) { return dimensions.at(id); }
+    DimensionSimulation& simulation() { return dimensions.at(dimension); }
+    const DimensionSimulation& simulation() const { return dimensions.at(dimension); }
     World& world() { return simulation().world; }
     const World& world() const { return simulation().world; }
     EntityManager& entities() { return simulation().entities; }
@@ -440,8 +421,6 @@ private:
     std::optional<glm::dvec3> dimensionLanding(DimensionId, std::optional<glm::dvec3> preferred = {}, std::optional<glm::ivec3> bed = {});
     DimensionId deathDimension(DimensionId) const;
     bool enterDimension(DimensionId, RuntimeClock::Tick, const glm::dvec3& validatedLanding);
-    void flushDimensions();
-    LodSettings lodSettings;
     ParticleSystem particles;
     FishingSystem fishing;
     int fishingSlot = -1;
@@ -458,9 +437,8 @@ private:
     bool loadingGenerationComplete = false;
     RuntimeClock::Tick worldLoadingStarted = 0;
     WorldCatalog worldCatalog;
-    WorldMetadata worldMetadata;
-    CheckpointPublisher checkpoints;
-    bool canCheckpoint() const;
+    SessionPersistence::Snapshot saveSnapshot();
+    void saveMetadata();
     void captureSave();
     bool playerDead = false;
     LoadingReason loadingReason = LoadingReason::World;
@@ -471,13 +449,9 @@ private:
 
 private:
     CommandResult executeCommandImpl(const ParsedCommand& command, const Localization& localization, RuntimeClock::Tick now);
-    SaveStore* activeDataStore() const;
-    void saveActiveDimensionState();
-    void loadActiveDimensionState();
     std::optional<glm::ivec3> loadValidOverworldBed();
     void ensureDimensionSafePosition();
     void finishSleep(const Feedback& feedback);
-    void updateSaveMetadata();
     void tickLightning(DimensionSimulation& runtime, const Feedback& feedback);
     void beginPlayerDeath();
 };

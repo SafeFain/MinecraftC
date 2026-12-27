@@ -2,7 +2,6 @@
 
 #include "Config.h"
 #include "debug/Log.h"
-#include "game/EntityTransferJournal.h"
 #include "game/SaveStore.h"
 #include "player/PluginLanding.h"
 #include "plugins/Runtime.h"
@@ -16,7 +15,7 @@
 #include <utility>
 
 void GameSession::useBenchmarkCatalog(const std::filesystem::path& root) {
-    if (saveStore || hostingLan() || joiningLan()) throw std::logic_error("Active session");
+    if (hasWorldStore() || hostingLan() || joiningLan()) throw std::logic_error("Active session");
     worldCatalog=WorldCatalog(root);
 }
 
@@ -55,11 +54,11 @@ void GameSession::benchmarkStep(int scenario,int scale,uint64_t step,glm::dvec3 
 }
 
 GameSession::LoadingSnapshot GameSession::loadingSnapshot() const {
-    if (pendingRespawn && simulations.size() > 2 && simulations[2]) {
-        const auto progress = simulations[2]->world.generationProgress();
+    if (const auto* nether = dimensions.find(static_cast<size_t>(DimensionId::Nether)); pendingRespawn && nether) {
+        const auto progress = nether->world.generationProgress();
         const float fraction = progress.total == 0 ? 0.f :
             static_cast<float>(progress.completed) / static_cast<float>(progress.total);
-        const bool lod = simulations[2]->world.lodEnabled();
+        const bool lod = nether->world.lodEnabled();
         return {progress, fraction / (lod ? 3.f : 2.f), LoadingPhase::Chunks,
                 fraction, false, LoadingReason::Dimension, lod, 0.f};
     }
@@ -83,7 +82,7 @@ GameSession::LoadingSnapshot GameSession::loadingSnapshot() const {
 }
 
 std::unique_ptr<WorldRecovery> GameSession::beginWorldRecovery(const std::string& id,const std::string& token,bool keepBackup) const {
-    if(saveStore || terrainGenerated || lanJoining || hostingLan())throw std::runtime_error("Cannot recover an active world");
+    if(hasWorldStore() || terrainGenerated || lanJoining || hostingLan())throw std::runtime_error("Cannot recover an active world");
     return std::make_unique<WorldRecovery>(worldCatalog.open(id).worldDirectory(),token,keepBackup);
 }
 
@@ -107,12 +106,11 @@ void GameSession::leaveWorld() {
     closeLanRoom();
     if (terrainGenerated) { const Plugins::ActorScope scope(pluginContext());auto e=Plugins::event(MC_WORLD_CLOSE);Plugins::dispatch(e); }
     if (!Plugins::runtimeFault().empty()) { abortPluginWorld(); return; }
-    if (terrainGenerated || saveStore) {
-        saveActiveDimensionState();
-        updateSaveMetadata();
-        if (canCheckpoint()) {
+    if (terrainGenerated || hasWorldStore()) {
+        persistence.collect(saveSnapshot());
+        if (persistence.canCheckpoint()) {
             captureSave();
-            checkpoints.finish();
+            persistence.finish();
         }
     }
     fishing.cancel(); fishingFeedback.clear();
@@ -128,48 +126,32 @@ GameMode GameSession::startWorld(
     const std::string& worldId, bool newWorld,
     RuntimeClock::Tick loadingStarted) {
     if(!Plugins::runtimeFault().empty())throw std::runtime_error(Plugins::runtimeFault());
-    if (saveStore) detachSaveStore();
+    if (hasWorldStore()) detachSaveStore();
     portalStates.clear();
     player.clearPluginCooldowns();
-    auto selectedStore = std::make_unique<SaveStore>(worldCatalog.open(worldId));
-    auto selectedMetadata = selectedStore->loadMetadata();
-    selectedStore->validatePluginFiles();
-    if (!WorldGenContext::canLoadGeneration(selectedMetadata.generationVersion))
-        throw std::runtime_error("World generation version is incompatible");
-    EntityTransferJournal::recover(selectedStore->worldDirectory());
-    saveStore = std::move(selectedStore);
-    worldMetadata = std::move(selectedMetadata);
-    dimension = newWorld ? DimensionId::Overworld : worldMetadata.activeDimension;
+    persistence.open(worldCatalog.open(worldId));
+    dimension = newWorld ? DimensionId::Overworld : metadata().activeDimension;
     ensureDimension(dimension);
     player.bindWorld(world(), &entities());
     loadingReason = dimension != DimensionId::Overworld
         ? LoadingReason::Dimension : LoadingReason::World;
-    const GameMode mode = worldMetadata.gameMode;
-    player.configureRules(mode, worldMetadata.difficulty);
-    player.inventory() = worldMetadata.inventory;
-    std::array<ItemStack,9> craftingHeld{}; for (size_t i = 0; i < 9; ++i) craftingHeld[i] = worldMetadata.heldItems[i+1];
-    hostWindow.restoreHeld(worldMetadata.heldItems[0],craftingHeld);
-    for (size_t i = 0; i < 2; ++i) hostWindow.recoveredWorkstationInputs[i] = worldMetadata.heldItems[i+10];
-    player.survivalStats().set(
-        worldMetadata.health, worldMetadata.hunger,
-        worldMetadata.saturation, worldMetadata.exhaustion,
-        worldMetadata.foodTickTimer);
-    player.experience()=worldMetadata.experience; player.enchantmentSeed=worldMetadata.enchantmentSeed;
-    observedExperiencePickups=player.experiencePickups();observedExperienceLevelSounds=player.experienceLevelSounds();
-    player.statusEffects().restore(worldMetadata.effects);
-    LOG_INFO("Loading world with seed " << worldMetadata.seed);
-    loadActiveDimensionState();
+    const GameMode mode = metadata().gameMode;
+    persistence.restorePlayer(player, hostWindow);
+    observedExperiencePickups = player.experiencePickups();
+    observedExperienceLevelSounds = player.experienceLevelSounds();
+    LOG_INFO("Loading world with seed " << metadata().seed);
+    persistence.loadPosition(dimension, player, simulation());
     if(static_cast<uint32_t>(dimension)>=2){const auto landing=dimensionLanding(dimension,player.getPosition());if(!landing)throw std::runtime_error("Dimension has no safe landing");player.setPosition(*landing);}
-    if (dimension != DimensionId::Overworld && !worldMetadata.dimensions[static_cast<uint32_t>(dimension)].hasSafePosition) {
+    if (dimension != DimensionId::Overworld && !persistence.state(dimension).hasSafePosition) {
         const glm::dvec3 spawn = world().findSafeSpawn();
         player.setPosition(spawn);
-        worldMetadata.dimensions[static_cast<uint32_t>(dimension)].playerPosition = spawn;
+        persistence.state(dimension).playerPosition = spawn;
     }
     resetTransientState(
         newWorld, survivalTicks(), loadingStarted);
-    loadingRecoverySpawn=!newWorld&&dimension==DimensionId::Overworld&&std::filesystem::exists(saveStore->worldDirectory()/SaveStore::RECOVERY_SPAWN_MARKER);
+    loadingRecoverySpawn=!newWorld&&dimension==DimensionId::Overworld&&std::filesystem::exists(persistence.directory()/SaveStore::RECOVERY_SPAWN_MARKER);
     if (!newWorld && !loadingRecoverySpawn) {
-        const auto& state=worldMetadata.hostSimulation;
+        const auto& state=metadata().hostSimulation;
         player.restoreSimulation(state);
         fishing.restore(state.fishing);
         fishingSlot=state.fishing.slot;
@@ -178,14 +160,9 @@ GameMode GameSession::startWorld(
         portalStates[0]={state.portalInside,state.portalCooldown,state.portalRetry};
     }
     if (newWorld) {
-        worldMetadata.activeDimension = dimension;
         const glm::dvec3 spawn = world().findSafeSpawn();
         player.setPosition(spawn);
-        worldMetadata.playerPosition = spawn;
-        worldMetadata.worldSpawn = glm::ivec3(
-            static_cast<int>(std::floor(spawn.x)),
-            static_cast<int>(std::floor(spawn.y)),
-            static_cast<int>(std::floor(spawn.z)));
+        persistence.setSpawn(spawn);
     }
     updateLanInterests();
     world().update(player.getPosition());
@@ -257,15 +234,7 @@ bool GameSession::advanceLoading(
             if (loadingNewWorld) {
                 world().persistGeneratedChunks();
                 recoverPlayerSpawn();
-                const auto position = player.getPosition();
-                worldMetadata.playerPosition = position;
-                worldMetadata.worldSpawn = glm::ivec3(
-                    static_cast<int>(std::floor(position.x)),
-                    static_cast<int>(std::floor(position.y)),
-                    static_cast<int>(std::floor(position.z)));
-                worldMetadata.worldTicks = survivalTicks();
-                worldMetadata.weather = weather().saveState();
-                saveStore->saveMetadata(worldMetadata);
+                persistence.publishSpawn(player.getPosition(), simulation());
             }
             if(loadingRecoverySpawn && !lanJoining) {
                 auto candidate=player.getPosition();
@@ -277,7 +246,7 @@ bool GameSession::advanceLoading(
                         if(pluginSafeLanding(world(),candidate)){found=true;break;}
                     }
                     if(!found) {
-                        const int y=std::clamp(worldMetadata.worldSpawn.y,Config::WORLD_MIN_Y+1,Config::WORLD_MAX_Y-3);
+                        const int y=std::clamp(metadata().worldSpawn.y,Config::WORLD_MIN_Y+1,Config::WORLD_MAX_Y-3);
                         auto landing=world().beginBlockEditBatch();
                         landing.setBlock({x,y-1,z},BlockId::STONE);
                         landing.setBlock({x,y,z},BlockId::AIR);
@@ -287,15 +256,14 @@ bool GameSession::advanceLoading(
                     }
                     player.setPosition(candidate);
                 }
-                updateSaveMetadata();world().beginModifiedChunkAutosave();world().flushModifiedChunks();
-                saveStore->saveMetadata(worldMetadata);
-                std::filesystem::remove(saveStore->worldDirectory()/SaveStore::RECOVERY_SPAWN_MARKER);
+                persistence.collect(saveSnapshot());world().beginModifiedChunkAutosave();world().flushModifiedChunks();
+                persistence.writeMetadata();
+                std::filesystem::remove(persistence.directory()/SaveStore::RECOVERY_SPAWN_MARKER);
                 loadingRecoverySpawn=false;
             }
             if (dimension != DimensionId::Overworld && !lanJoining) {
                 ensureDimensionSafePosition();
-                updateSaveMetadata();
-                if (saveStore) saveStore->saveMetadata(worldMetadata);
+                saveMetadata();
             }
             loadingGenerationComplete = true;
         }
@@ -350,7 +318,7 @@ void GameSession::resetTransientState(
     loadingRecoverySpawn = false;
     loadingGenerationComplete = false;
     worldLoadingStarted = loadingStarted;
-    checkpoints.reset();
+    persistence.resetTimer();
     playerDead = false;
     pendingRespawn = false;
     survivalTicks() = worldTicks;
@@ -362,7 +330,7 @@ void GameSession::resetTransientState(
     presentation = {};
     lightningEvents.clear();
     particles.clear();
-    fishing.reset(worldMetadata.seed ^ worldTicks ^ 0xf1571a9ULL);
+    fishing.reset(metadata().seed ^ worldTicks ^ 0xf1571a9ULL);
     fishingFeedback.clear();
     fishingSlot = -1;
 }
@@ -374,6 +342,8 @@ void GameSession::abortPluginWorld() {
     if(terrainGenerated){auto e=Plugins::event(MC_WORLD_CLOSE);Plugins::dispatch(e);}
     // Discard the live session, draining worker/cache work while its stores are
     // alive. No player state, edited chunks or entities are flushed here.
-    world().resetForNewSeed(worldMetadata.seed,worldMetadata.worldType,dimension,worldMetadata.generation[static_cast<size_t>(dimension)]);
+    const auto config = metadata().generation.find(static_cast<uint32_t>(dimension));
+    world().resetForNewSeed(metadata().seed, metadata().worldType, dimension,
+        config == metadata().generation.end() ? Plugins::GenerationConfig{} : config->second);
     entities().clear();fishing.cancel();detachSaveStore();terrainGenerated=false;
 }
