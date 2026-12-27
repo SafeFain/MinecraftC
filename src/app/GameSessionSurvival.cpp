@@ -44,8 +44,7 @@ bool GameSession::beginSleepAtBed(const glm::ivec3& bed) {
     if (entities().hasHostileNear(glm::vec3(*foot), 8.0f))
         return false;
 
-    if (hostingLan()) for (const auto& entry : guests)
-        if (entry.second->profile.dimension == dimension && entry.second->sleep != 0 && entry.second->bed == *foot) return false;
+    if (hostingLan() && guests.bedOccupied(dimension, *foot)) return false;
     hostWantsMorning = false;
     fishing.cancel();
     sleepBed = *foot;

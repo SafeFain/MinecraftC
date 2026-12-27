@@ -98,6 +98,7 @@ std::string Localization::format(
 #include "RedstoneEntityIntegration.h"
 
 #include "RedstoneLanIntegration.h"
+#include "SessionHostTests.h"
 
 int main(int argc, char** argv) try {
     if(argc==3 && std::string(argv[1])=="--redstone-mob-tests") {
@@ -169,6 +170,7 @@ int main(int argc, char** argv) try {
         try{return PluginLanIntegration::run(argv[2],argv[3],argv[4]);}
         catch(const std::exception& error){std::cerr<<"Plugin LAN regression failed: "<<error.what()<<'\n';return 1;}
     }
+    if (argc == 2 && std::string(argv[1]) == "--session-host-tests") return SessionHostTests::run();
     if(argc==2 && std::string(argv[1])=="--redstone-lan-tests")return RedstoneLanIntegration::run();
     if (argc > 2 && std::string(argv[1]) == "--lan-replica-tests")
         return LanReplicaIntegration::run(argv[2]);

@@ -105,13 +105,9 @@ GameSession::CommandResult GameSession::executeCommandImpl(
         return result;
     }
     if (command.type == CommandType::Enchant) {
-        std::vector<Player*> targets;
-        const auto& target = command.experienceTarget;
-        const auto hostName = hostIdentity.nickname.empty() ? "Player" : hostIdentity.nickname;
-        if (target == "@s" || target == "@a" || target == hostName) targets.push_back(&player);
-        if (target != "@s") for (auto& entry : guests) if (target == "@a" || target == entry.second->profile.identity.nickname) targets.push_back(&entry.second->player);
+        const auto targets = commandTargets(command.experienceTarget);
         unsigned applied = 0;
-        for (auto* actor : targets) {
+        for (const auto& [name, actor] : targets) {
             auto& stack = actor->inventory().slot(static_cast<size_t>(actor->selectedSlot()));
             if (stack.empty() || stack.id == ItemId::BOOK || stack.id == ItemId::ENCHANTED_BOOK || !EnchantingRules::supports(stack.id,command.enchantment)) continue;
             bool compatible = true;
@@ -123,11 +119,8 @@ GameSession::CommandResult GameSession::executeCommandImpl(
     }
     if(command.type==CommandType::Experience) {
         using Op=ParsedCommand::ExperienceOperation;
-        std::vector<std::pair<std::string,Player*>> targets;
-        const std::string hostName=hostIdentity.nickname.empty()?"Player":hostIdentity.nickname;
-        const auto& name=command.experienceTarget;
-        if(name=="@s"||name=="@a"||name==hostName)targets.emplace_back(hostName,&player);
-        if(name!="@s")for(auto& entry:guests)if(name=="@a"||name==entry.second->profile.identity.nickname)targets.emplace_back(entry.second->profile.identity.nickname,&entry.second->player);
+        const auto& name = command.experienceTarget;
+        const auto targets = commandTargets(name);
         if(targets.empty()||(name!="@a"&&targets.size()>1)||(command.experienceOperation==Op::Query&&targets.size()!=1)){message(localization.text("message.experience_target"));return result;}
         if(command.experienceOperation==Op::Set&&!command.experienceLevels) {
             for(const auto& target:targets){auto trial=target.second->experience();if(!trial.setPoints(command.experienceAmount)){message(localization.text("message.experience_points"));return result;}}

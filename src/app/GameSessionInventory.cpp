@@ -227,7 +227,7 @@ void GameSession::applyLanAction(LanPlayerRuntime& guest, const Lan::GameAction&
     if (action.sequence <= guest.actionAcknowledged) return;
     guest.actionAcknowledged = action.sequence; guest.lastStateSent = -1;
     if (action.epoch != guest.chunkEpoch) return;
-    auto& runtime = *simulations[static_cast<size_t>(guest.profile.dimension)];
+    auto& runtime = simulation(guest.profile.dimension);
     const auto actorEvent=guest.player.pluginEvent(MC_USE_PRE);
     const Plugins::ActorScope actor({actorEvent.player_id,actorEvent.dimension,MC_HOST});
     if (action.kind == Lan::ActionKind::PluginCommand) {

@@ -811,6 +811,7 @@ if(BUILD_TESTING)
         # The combined integration scenarios exceed the COFF section limit on ARM64.
         target_compile_options(session_flow_tests PRIVATE /W4 /permissive- /utf-8 /bigobj)
     endif()
+    minecraftc_add_test(NAME session_host_ownership_and_effects COMMAND session_flow_tests --session-host-tests)
     minecraftc_add_test(NAME redstone_lan_atomic_motion COMMAND session_flow_tests --redstone-lan-tests)
     set_tests_properties(redstone_lan_atomic_motion PROPERTIES LABELS "fast;integration" TIMEOUT 180)
     minecraftc_add_test(NAME lan_game_replica COMMAND session_flow_tests --lan-replica-tests ${CMAKE_CURRENT_SOURCE_DIR}/assets)

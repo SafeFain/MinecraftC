@@ -445,6 +445,12 @@ set(MINECRAFTC_SESSION_SOURCES
     src/app/DimensionSimulation.cpp
     src/app/DimensionStepper.cpp
     src/app/DimensionStepper.h
+    src/app/GuestRegistry.cpp
+    src/app/GuestRegistry.h
+    src/app/HostReplication.cpp
+    src/app/HostReplication.h
+    src/app/WorldEffectProcessor.cpp
+    src/app/WorldEffectProcessor.h
     src/app/GameFlowController.cpp
     src/app/GameScenePresenter.cpp
     src/app/GameSession.cpp

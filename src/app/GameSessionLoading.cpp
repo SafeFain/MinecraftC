@@ -369,7 +369,7 @@ void GameSession::resetTransientState(
 
 void GameSession::abortPluginWorld() {
     const Plugins::ActorScope actor(pluginContext());
-    lanHost.close(Plugins::runtimeFault()); guests.clear(); guestProfiles.reset();
+    lanHost.close(Plugins::runtimeFault()); guests.clear();
     if(lanJoining)closeReplica();
     if(terrainGenerated){auto e=Plugins::event(MC_WORLD_CLOSE);Plugins::dispatch(e);}
     // Discard the live session, draining worker/cache work while its stores are

@@ -1,4 +1,5 @@
 #include "app/GameSession.h"
+#include "app/WorldEffectProcessor.h"
 
 #include "Config.h"
 #include "debug/Log.h"
@@ -17,22 +18,16 @@ SaveStore* GameSession::activeDataStore() const {
 }
 
 void GameSession::flushDimensions() {
-    for (auto& runtime : simulations) {
-        if (!runtime || !runtime->initialized) continue;
-        runtime->entities.beginChunkEntityAutosave();
-        runtime->world.beginModifiedChunkAutosave();
-        runtime->world.flushDeferredBlockEdits();
-        for(const auto& sweep:runtime->world.takePistonSweeps()) {
-            runtime->entities.pushPiston(sweep);
-            if(&runtime->world==&world())player.pushPiston(sweep);
-            for(auto& guest:guests)if(simulations[static_cast<size_t>(guest.second->profile.dimension)].get()==runtime.get())guest.second->player.pushPiston(sweep);
-        }
-        for(const auto& drop:runtime->world.takeSupportDrops())runtime->entities.spawnItem(glm::dvec3(drop.first)+glm::dvec3(.5),drop.second);
-        for(const auto& p:runtime->world.takeTntIgnitions())runtime->entities.primeTnt(p,4,false);
-        runtime->entities.flushChunkEntities(std::numeric_limits<size_t>::max(), true);
-        runtime->world.beginModifiedChunkAutosave();
-        while(!runtime->world.flushModifiedChunks()){}
-    }
+    forEachDimension([this](DimensionId id, DimensionSimulation& runtime) {
+        if (!runtime.initialized) return;
+        runtime.entities.beginChunkEntityAutosave();
+        runtime.world.beginModifiedChunkAutosave();
+        // Loading players still occupy their world when a save drains deferred edits.
+        WorldEffectProcessor::drainForSave(runtime, occupants(id));
+        runtime.entities.flushChunkEntities(std::numeric_limits<size_t>::max(), true);
+        runtime.world.beginModifiedChunkAutosave();
+        while (!runtime.world.flushModifiedChunks()) {}
+    });
 }
 
 void GameSession::detachSaveStore() {
@@ -167,7 +162,7 @@ void GameSession::captureSave() {
     }, [this](size_t count, const auto& encode) {
         ParallelRead::run(&threadPool, count, 2, encode);
     }));
-    for (auto& entry : guests) saveLanPlayer(*entry.second);
+    saveLanPlayers();
 }
 
 void GameSession::requestAutosave(const std::function<void()>& onError) {

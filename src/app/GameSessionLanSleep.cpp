@@ -4,9 +4,9 @@
 #include <cmath>
 
 bool GameSession::beginLanSleep(uint64_t id, glm::ivec3 bed) {
-    const auto found = guests.find(id); if (found == guests.end()) return false;
-    auto& guest = *found->second;
-    auto& runtime = *simulations[static_cast<size_t>(guest.profile.dimension)];
+    const auto found = guests.find(id); if (!found) return false;
+    auto& guest = *found;
+    auto& runtime = simulation(guest.profile.dimension);
     if(guest.dead||guest.loading||guest.player.isSpectator())return false;
     if(respawnAnchorCharge(runtime.world.getBlock(bed.x,bed.y,bed.z))>=0){useRespawnAnchor(id,bed);return false;}
     if(dimensionRules(guest.profile.dimension).bedsExplode&&isBed(runtime.world.getBlock(bed.x,bed.y,bed.z))){explodeRestBlock(guest.profile.dimension,bed);return false;}
@@ -16,8 +16,7 @@ bool GameSession::beginLanSleep(uint64_t id, glm::ivec3 bed) {
     if (guest.profile.dimension == DimensionId::Overworld) {guest.profile.bedSpawn = *foot;guest.profile.netherAnchor.reset();}
     if (guest.sleep || !runtime.daylight.isNight() || runtime.entities.hasHostileNear(glm::vec3(*foot), 8)) return false;
     if (dimension == guest.profile.dimension && isSleeping() && sleepBed == *foot) return false;
-    for (const auto& other : guests) if (other.first != id && other.second->profile.dimension == guest.profile.dimension &&
-        other.second->sleep && other.second->bed == *foot) return false;
+    if (guests.bedOccupied(guest.profile.dimension, *foot)) return false;
     closeAuthorityWindow(guest.player, runtime, guest.window, guest.windowView);
     guest.fishing.cancel(); guest.player.cancelBowCharge(); guest.wantsMorning = false;
     BedPart part = BedPart::Foot; BedDirection direction = BedDirection::North;
@@ -34,8 +33,7 @@ void GameSession::finishLanSleep(LanPlayerRuntime& guest) {
     guest.player.setSleepingVisual(true, 1); guest.player.cancelBowCharge(); guest.lastStateSent = -1;
 }
 void GameSession::updateLanSleep(float dt) {
-    for (auto& entry : guests) {
-        auto& guest = *entry.second;
+    for (auto [peer, guest] : guests.ordered()) {
         if (guest.sleep == 1) {
             guest.sleepProgress = std::min(1.0f, guest.sleepProgress + dt / .6f);
             guest.player.setSleepingVisual(true, guest.sleepProgress);
@@ -45,10 +43,10 @@ void GameSession::updateLanSleep(float dt) {
             guest.player.setSleepingVisual(true, 1 - guest.sleepProgress);
             if (guest.sleepProgress >= 1) { guest.sleep = 0; guest.player.setSleepingVisual(false, 0); }
         }
-        auto& runtime = *simulations[static_cast<size_t>(guest.profile.dimension)];
+        auto& runtime = simulation(guest.profile.dimension);
         if ((guest.sleep == 1 || guest.sleep == 2) && (!runtime.world.validBedFoot(guest.bed) || guest.dead)) finishLanSleep(guest);
     }
-    for (size_t index = 0; index < simulations.size(); ++index) if (simulations[index]) (void)trySkipLanNight(static_cast<DimensionId>(index));
+    forEachDimension([this](DimensionId id, DimensionSimulation&) { (void)trySkipLanNight(id); });
 }
 bool GameSession::trySkipLanNight(DimensionId target) {
     if (!hostingLan()) return false;
@@ -57,20 +55,20 @@ bool GameSession::trySkipLanNight(DimensionId target) {
         ++eligible;
         if (sleepState == SleepVisualState::Entering || sleepState == SleepVisualState::Choosing) { ++asleep; requested = hostWantsMorning; }
     }
-    for (const auto& entry : guests) {
-        const auto& guest = *entry.second;
+    for (auto [peer, guest] : guests.ordered()) {
         if (guest.profile.dimension != target || guest.dead || guest.player.isSpectator()) continue;
         ++eligible;
         if (guest.sleep == 1 || guest.sleep == 2) { ++asleep; requested = requested || guest.wantsMorning; }
     }
-    const auto percent = worldMetadata.gameRules.integer(GameRuleId::PlayersSleepingPercentage);
+    auto& runtime = simulation(target);
+    const auto& rules = runtime.world.gameRules();
+    const auto percent = rules.integer(GameRuleId::PlayersSleepingPercentage);
     const size_t required = static_cast<size_t>(std::max<int64_t>(1, (static_cast<int64_t>(eligible) * percent + 99) / 100));
     if (!requested || asleep < required) return false;
-    auto& runtime = *simulations[static_cast<size_t>(target)];
-    if (worldMetadata.gameRules.boolean(GameRuleId::AdvanceTime)) runtime.daylight.resetMorning();
-    if (Plugins::dimensionContent(target).weather==MC_WEATHER_NORMAL && worldMetadata.gameRules.boolean(GameRuleId::AdvanceWeather)) runtime.weather.setWeather(WeatherType::Clear);
+    if (rules.boolean(GameRuleId::AdvanceTime)) runtime.daylight.resetMorning();
+    if (Plugins::dimensionContent(target).weather==MC_WEATHER_NORMAL && rules.boolean(GameRuleId::AdvanceWeather)) runtime.weather.setWeather(WeatherType::Clear);
     if (dimension == target) finishSleep({});
-    for (auto& entry : guests) if (entry.second->profile.dimension == target) finishLanSleep(*entry.second);
+    for (auto [peer, guest] : guests.ordered()) if (guest.profile.dimension == target) finishLanSleep(guest);
     return true;
 }
 bool GameSession::travelLanPlayer(LanPlayerRuntime& guest, DimensionId target, bool respawn, std::optional<glm::dvec3> destination) {
@@ -94,7 +92,7 @@ bool GameSession::travelLanPlayer(LanPlayerRuntime& guest, DimensionId target, b
         guest.profile.beds.erase(targetId);
         if(target==DimensionId::Overworld)guest.profile.bedSpawn.reset();
     }
-    auto& old=*simulations[sourceId];old.entities.dismount(guest.player.roomPlayerId());closeAuthorityWindow(guest.player,old,guest.window,guest.windowView);
+    auto& old=simulation(guest.profile.dimension);old.entities.dismount(guest.player.roomPlayerId());closeAuthorityWindow(guest.player,old,guest.window,guest.windowView);
     auto position=guest.player.getPosition();
     if(guest.player.onGround())guest.profile.safePositions[sourceId]=position;
     if(position.y<Config::WORLD_MIN_Y){auto safe=guest.profile.safePositions.find(sourceId);if(safe!=guest.profile.safePositions.end())position=safe->second;}
@@ -105,6 +103,7 @@ bool GameSession::travelLanPlayer(LanPlayerRuntime& guest, DimensionId target, b
     if(respawn){guest.player.survivalStats().resetAfterRespawn();guest.player.statusEffects().clear();guest.player.resetDamageImmunity();guest.player.extinguish();guest.dead=false;}
     guest.pendingRespawn=false;guest.sleep=0;guest.wantsMorning=false;guest.player.setSleepingVisual(false,0);
     guest.fishing.cancel();guest.input.clearVirtual();guest.pendingInputs.clear();guest.buttons=guest.appliedButtons=0;
-    guest.loading=true;++guest.chunkEpoch;guest.sentChunkRevisions.clear();guest.lodSubscriptions.clear();guest.lastStateSent=-1;
+    guest.loading = true;
+    HostReplication::beginTravel(guest);
     saveLanPlayer(guest);updateLanInterests();return true;
 }

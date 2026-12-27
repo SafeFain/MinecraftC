@@ -19,6 +19,7 @@ GameSession::GameSession(const std::filesystem::path& savesDirectory,GameSession
       player(world()),
       ownedLanHost(services.host?nullptr:std::make_unique<Lan::Host>()),
       lanHost(services.host?*services.host:*ownedLanHost),
+      replication(lanHost, guests),
       ownedLanClient(services.client?nullptr:std::make_unique<Lan::Client>()),
       lanClient(services.client?*services.client:*ownedLanClient),
       dataDirectory(savesDirectory.parent_path()),
@@ -41,10 +42,7 @@ void GameSession::updateDaylight(float dt, bool playing) {
     if (!playing) return;
     for (size_t index = 0; index < simulations.size(); ++index) {
         if (!simulations[index]) continue;
-        const bool occupied = index == static_cast<size_t>(dimension) || std::any_of(
-            guests.begin(), guests.end(), [index](const auto& entry) {
-                return static_cast<size_t>(entry.second->profile.dimension) == index;
-            });
+        const bool occupied = index == static_cast<size_t>(dimension) || guests.firstIn(static_cast<DimensionId>(index));
         const auto policy=worldMetadata.timePolicies.find(static_cast<uint32_t>(index));
         const uint32_t cycle=policy==worldMetadata.timePolicies.end()||!policy->second.first?worldMetadata.dayNightDurationSeconds:policy->second.first;
         const uint32_t advancing=policy==worldMetadata.timePolicies.end()?0:policy->second.second;

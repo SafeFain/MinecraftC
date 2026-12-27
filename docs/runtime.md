@@ -93,6 +93,10 @@ describes the ownership boundaries.
    and input before another tick starts. Synchronous commands finish a pending
    tick before reading or changing authority state.
 
+[Host ownership and world effects](game-session.md#host-ownership-and-world-effects)
+describes guest admission, snapshot publication and the shared tick and save
+rules for piston sweeps, drops and TNT.
+
 A guest follows the [replica path](../src/app/GameSessionClient.cpp).
 [ReplicaStream](../src/app/ReplicaStream.cpp) tracks the active terrain epoch,
 pending recovery requests and acknowledged actions.

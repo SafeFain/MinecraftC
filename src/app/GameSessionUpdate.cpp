@@ -143,19 +143,14 @@ void GameSession::updatePlaying(
             // Loading guests still need terrain supplied around their spawn.
             auto& runtime = *simulations[index];
             glm::dvec3 center = player.getPosition();
+            const auto* firstGuest = guests.firstIn(static_cast<DimensionId>(index));
             if (index != static_cast<size_t>(dimension)) {
-                const auto found = std::find_if(guests.begin(), guests.end(), [index](const auto& entry) {
-                    return static_cast<size_t>(entry.second->profile.dimension) == index;
-                });
-                if (found == guests.end()) continue;
-                center = found->second->player.getPosition();
+                if (!firstGuest) continue;
+                center = firstGuest->player.getPosition();
             }
             occupied.push_back(&runtime);
             const bool mayGenerate = index != static_cast<size_t>(dimension) || !player.isSpectator() ||
-                worldMetadata.gameRules.boolean(GameRuleId::SpectatorsGenerateChunks) ||
-                std::any_of(guests.begin(), guests.end(), [index](const auto& entry) {
-                    return static_cast<size_t>(entry.second->profile.dimension) == index;
-                });
+                worldMetadata.gameRules.boolean(GameRuleId::SpectatorsGenerateChunks) || firstGuest;
             // A manually supplied scene has no generation pipeline. In a
             // streamed world, activate the full simulation footprint together.
             const int radius=terrainGenerated && runtime.world.hasGenerationWorkers()
@@ -183,8 +178,7 @@ void GameSession::updatePlaying(
             };
             if(index==static_cast<size_t>(dimension) && !player.isSpectator())
                 ready &= required(player.getPosition(),Config::RENDER_DISTANCE,radius);
-            for(const auto& entry:guests) {
-                auto& guest=*entry.second;
+            for (auto [peer, guest] : guests.ordered()) {
                 if (static_cast<size_t>(guest.profile.dimension)!=index) continue;
                 const bool available=required(guest.player.getPosition(),guest.radius,radius);
                 // Bootstrap readiness belongs to streaming. A newly admitted
@@ -202,8 +196,7 @@ void GameSession::updatePlaying(
         }
         // Finish pending landing requests when their chunks arrive even if
         // this frame has no movement tick to run.
-        for (auto& entry:guests) {
-            auto& guest=*entry.second;
+        for (auto [peer, guest] : guests.ordered()) {
             if (guest.pendingRespawn) travelLanPlayer(guest,deathDimension(guest.profile.dimension),true);
         }
         waitingForTerrain=!ready;
@@ -245,18 +238,18 @@ void GameSession::updatePlaying(
             if(const auto* presenter=entityPresenter())presenter->beginTick(entities());
             // Peers are ordered by ID. Each queue retains the strictly increasing
             // action sequence accepted by applyLanAction.
-            for(auto& [peer,guest]:guests) {
-                if(guest->pendingPluginCommands.empty())continue;
-                const Plugins::ActorScope guestScope({peer,static_cast<uint32_t>(guest->profile.dimension),MC_HOST});
-                for(const auto& command:guest->pendingPluginCommands) {
-                    if(command.epoch!=guest->chunkEpoch || guest->loading || guest->dead || guest->sleep)continue;
+            for (auto [peer, guest] : guests.ordered()) {
+                if(guest.pendingPluginCommands.empty())continue;
+                const Plugins::ActorScope guestScope({peer,static_cast<uint32_t>(guest.profile.dimension),MC_HOST});
+                for(const auto& command:guest.pendingPluginCommands) {
+                    if(command.epoch!=guest.chunkEpoch || guest.loading || guest.dead || guest.sleep)continue;
                     if(!Plugins::commandDispatcher() || !Plugins::commandDispatcher()(command.command)) {
                         const Lan::ChatMessage message{Lan::ChatKind::Message,"","Plugin command unavailable or restricted to the host"};
                         (void)lanHost.send(peer,{Lan::MessageType::Chat,0,Lan::encodeChat(message)});
                     }
                     if(!Plugins::runtimeFault().empty())return;
                 }
-                guest->pendingPluginCommands.clear();
+                guest.pendingPluginCommands.clear();
             }
             auto pluginUpdate=Plugins::event(MC_UPDATE_PRE);
             pluginUpdate.dt=tickSeconds;
@@ -298,9 +291,7 @@ void GameSession::updatePlaying(
         // Polling skips unfinished ticks. Publish before starting a catch-up
         // tick so a long continuation cannot starve outgoing snapshots.
         if (hostingLan() && tickScheduler.canStart()) {
-            sendLanStates();
-            sendLanEntities();
-            sendLanChunks();
+            sendLanSnapshots();
         }
     }
     if (!tickInProgress()) {
@@ -392,10 +383,10 @@ bool GameSession::updateDimensions(const Feedback& feedback, DimensionStepper::B
             views.push_back({0, &player, player.isSurvival() && !playerDead && ready,
                              !player.isSpectator() && !playerDead && ready, ready});
         }
-        for (auto& [peer, guest] : guests) {
-            if (guest->profile.dimension == id && !guest->loading)
-                views.push_back({peer, &guest->player, guest->player.isSurvival() && !guest->dead,
-                                 !guest->player.isSpectator() && !guest->dead});
+        for (auto [peer, guest] : guests.ordered()) {
+            if (guest.profile.dimension == id && !guest.loading)
+                views.push_back({peer, &guest.player, guest.player.isSurvival() && !guest.dead,
+                                 !guest.player.isSpectator() && !guest.dead});
         }
         if (!views.empty() || dimensionStepper.participating(id))
             targets.push_back({id, *simulations[index], std::move(views)});
@@ -406,7 +397,7 @@ bool GameSession::updateDimensions(const Feedback& feedback, DimensionStepper::B
                 if (&runtime == &simulation()) tickLightning(runtime, feedback);
                 else tickLightning(runtime, {});
             },
-            [this](DimensionId id) { publishBlockTransactions(id); }
+            [this](DimensionId id) { replication.publishTransactions(id, simulation(id)); }
         });
 }
 
@@ -443,13 +434,12 @@ bool GameSession::commitHostTick(const Feedback& feedback) {
 }
 
 void GameSession::processGuestDeaths() {
-    for (auto& entry : guests) {
-        auto& guest = *entry.second;
+    for (auto [peer, guest] : guests.ordered()) {
         if (!guest.dead && guest.player.isSurvival() && guest.player.survivalStats().dead()) {
             guest.dead = true;
             guest.sleep = 0; guest.wantsMorning = false; guest.player.setSleepingVisual(false, 0);
             guest.fishing.cancel();
-            auto& runtime = *simulations[static_cast<size_t>(guest.profile.dimension)];
+            auto& runtime = simulation(guest.profile.dimension);
             closeAuthorityWindow(guest.player, runtime, guest.window, guest.windowView);
             if (!worldMetadata.gameRules.boolean(GameRuleId::KeepInventory)) {
                 runtime.entities.spawnExperience(guest.player.getPosition(),guest.player.experience().deathDrop());
@@ -528,10 +518,7 @@ void GameSession::tickLightning(DimensionSimulation& runtime, const Feedback& fe
         const int z = chunk->worldZ() + static_cast<int>((random >> 25) % 16);
         const int strikeY = world.getSurfaceY(x, z) + 1;
         const glm::ivec3 strike(x, strikeY, z);
-        std::vector<EntityPlayerView> affected;
-        if (&runtime == &simulation()) affected.push_back({0, &player, !playerDead, !playerDead, terrainGenerated});
-        for (auto& entry : guests) if (entry.second->profile.dimension == runtime.world.dimension())
-            affected.push_back({entry.first, &entry.second->player, !entry.second->dead, !entry.second->dead, !entry.second->loading});
+        const auto affected = occupants(runtime.world.dimension());
         runtime.entities.strikeLightning(affected, strike);
         const glm::dvec3 delta = glm::dvec3(strike) - player.getPosition();
         const float distance = static_cast<float>(glm::length(delta));

@@ -6,13 +6,10 @@
 #include "core/RuntimeClock.h"
 #include "app/DimensionSimulation.h"
 #include "app/DimensionStepper.h"
-#include "app/LanPlayerRuntime.h"
+#include "app/GuestRegistry.h"
 #include "app/GameSessionServices.h"
-#include "network/GameplayProtocol.h"
-#include "network/LodSubscriptions.h"
-#include "network/ChunkProtocol.h"
+#include "app/HostReplication.h"
 #include "network/StateProtocol.h"
-#include "network/EntityProtocol.h"
 #include "network/ChatProtocol.h"
 #include "network/EventProtocol.h"
 #include "core/LanDiscovery.h"
@@ -309,11 +306,11 @@ private:
     std::vector<std::unique_ptr<DimensionSimulation>> simulations;
     Player player;
     // Declared after dimensions: all remote Players are destroyed before Worlds.
-    std::map<uint64_t, std::unique_ptr<LanPlayerRuntime>> guests;
+    GuestRegistry guests;
     std::unique_ptr<Lan::Host> ownedLanHost;
     Lan::Host& lanHost;
     HostEventQueue hostEvents;
-    Lan::ChunkJournal chunkJournal;
+    HostReplication replication;
     InventoryTransaction hostWindow;
     InventoryWindowView hostWindowView, replicaWindow;
     uint64_t hostActionSequence = 0;
@@ -333,7 +330,6 @@ private:
     void requestLanLod(LanPlayerRuntime& guest, const Lan::LodUpdate& request);
     void sendLanLod();
     void pollReplicaLod();
-    void invalidateLanLod(DimensionId target, int x, int z);
     std::deque<Lan::GameEvent> lanEvents;
     size_t lanEventsSent = 0;
     std::function<void(const glm::ivec3&, BlockId)> blockBreakFeedback;
@@ -361,7 +357,6 @@ private:
     void updateReplica(float dt, IGameRenderer* renderer, const Feedback& feedback);
     void applyReplicaState(const Lan::AuthorityState& state);
     void closeReplica();
-    std::unique_ptr<Lan::ProfileStore> guestProfiles;
     Lan::Identity hostIdentity;
     std::filesystem::path dataDirectory, replicaLodRoot;
     std::string lanFailure;
@@ -374,11 +369,11 @@ private:
     void admitLanPlayer(uint64_t id);
     void removeLanPlayer(uint64_t id);
     void saveLanPlayer(LanPlayerRuntime& guest);
+    void saveLanPlayers();
+    std::vector<std::pair<std::string, Player*>> commandTargets(const std::string& selector);
+    std::vector<EntityPlayerView> occupants(DimensionId id);
     void updateLanInterests();
-    void publishBlockTransactions(DimensionId id);
-    void sendLanChunks();
-    void sendLanStates();
-    void sendLanEntities();
+    void sendLanSnapshots();
     void updateLanPlayers(float dt);
     bool beginLanSleep(uint64_t id, glm::ivec3 bed);
     void finishLanSleep(LanPlayerRuntime& guest);
@@ -406,7 +401,12 @@ private:
     void processPlayerDeath(const Feedback& feedback);
     void updateAutosave(float dt, const Feedback& feedback);
 
-    DimensionSimulation& simulation() { return *simulations[static_cast<size_t>(dimension)]; }
+    void forEachDimension(auto&& visit) {
+        for (size_t index = 0; index < simulations.size(); ++index)
+            if (simulations[index]) visit(static_cast<DimensionId>(index), *simulations[index]);
+    }
+    DimensionSimulation& simulation(DimensionId id) { return *simulations.at(static_cast<size_t>(id)); }
+    DimensionSimulation& simulation() { return simulation(dimension); }
     const DimensionSimulation& simulation() const { return *simulations[static_cast<size_t>(dimension)]; }
     World& world() { return simulation().world; }
     const World& world() const { return simulation().world; }

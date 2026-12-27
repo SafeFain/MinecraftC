@@ -1,18 +1,17 @@
 # GameSession responsibilities
 
 [GameSession](../src/app/GameSession.h) coordinates world lifetime, local play,
-host authority and LAN replicas. Its public API is unchanged across the five
-refactoring stages. The components below take the data they need for each
+host authority and LAN replicas. Its public API remains unchanged. The components below take the data they need for each
 operation. None holds a session reference.
 
 ## Implemented boundaries
 
 Production and test sessions share two libraries. `minecraftc_session_ticks`
 depends on core input and GLM. `minecraftc_session_lan` uses the event types
-and byte limit from `minecraftc_network`. The dimension stepper compiles with
-each session target so it uses the same simulation implementation as its caller.
+and byte limit from `minecraftc_network`. The dimension stepper, guest registry, host replication and world effects compile
+with each session target so they use the same simulation implementation as their callers.
 [CMake](../cmake/MinecraftCBoundaries.cmake) limits direct includes of each
-header to its implementation, the session header and the focused tests.
+header to its declared consumers and focused tests.
 
 | Owner | Responsibilities | Boundary with the session |
 |---|---|---|
@@ -22,6 +21,9 @@ header to its implementation, the session header and the focused tests.
 | [ReplicaStream](../src/app/ReplicaStream.h) | Terrain epochs, revisions, recovery, transaction assembly, LOD subscriptions, entity ordering and pending actions | The session owns sockets, applies accepted updates to the world and refreshes the inventory view. |
 | [CheckpointPublisher](../src/app/CheckpointPublisher.h) | Autosave interval and incremental writer | The session validates the store, finishes pending simulation work and captures an immutable checkpoint. |
 | [DimensionStepper](../src/app/DimensionStepper.h) | Round-robin cursor, simulation phases, fluid budgets and commit across participating dimensions | The session supplies player views, world rules and callbacks for lightning and block transactions. |
+| [GuestRegistry](../src/app/GuestRegistry.h) | Admitted players, profile store, membership order, beds, command targets and roster | The session supplies the world, creates the runtime and dispatches plugin callbacks while the guest is registered. |
+| [HostReplication](../src/app/HostReplication.h) | Block journal, recovery, terrain interests, transactions, player and entity snapshots | The session supplies the transport, registry, read-only rules, dimension lookup and authoritative inventory view. |
+| [WorldEffectProcessor](../src/app/WorldEffectProcessor.h) | Piston sweeps, support drops and TNT ignitions | The tick and save paths select participants and decide when to drain the queues. |
 | [GameSession](../src/app/GameSessionUpdate.cpp) | Terrain preparation, player and plugin calls, presentation snapshot and host commit | A continuation skips input dispatch. Normal play and synchronous saves both reach `commitHostTick` after all active dimensions finish. |
 
 ### Stage 1. Tick scheduling and input
@@ -88,10 +90,35 @@ and increments each participating clock exactly once. The session then
 [commits the host tick](runtime.md#host-tick-and-continuation), including
 portal handling, deaths and plugin callbacks.
 
+## Host ownership and world effects
+
+Transport membership and admission are separate. The registry saves an initial
+profile before exposing a guest to join callbacks. Leave callbacks, window
+cleanup, profile capture and dismount run before removal. A failed plugin
+session can discard membership without writing profiles. Borrowed player
+references never outlive membership. Iteration follows ascending peer ID and
+the LOD cursor wraps at the last admitted peer.
+
+The host observes worlds already open when the room starts and dimensions
+created later. Persistent edits also invalidate matching LOD subscriptions.
+Routine publication sends player state, entities and chunks in that order
+at a completed tick boundary. Recovery requests must match the current
+dimension, stream epoch and circular interest area. Travel clears revisions
+and subscriptions. The room journal stays available to other peers.
+
+The stepper publishes overlapping piston edits as one transaction group
+before advancing the participating clocks. The host records revisions only
+after sending all parts. Normal ticks consume piston sweeps and support drops
+before fluids, then prime TNT after weather. Save capture flushes deferred
+edits first and consumes both queues for each initialized dimension before
+flushing entities. A loading guest still occupies the dimension for this
+drain, even when excluded from a normal simulation slice.
+
 ## Regression coverage
 
 | Scenario | CTest names |
 |---|---|
+| Admission, rejoin, terrain recovery and one-time effects | [session_host_ownership_and_effects](../tests/SessionHostTests.h), `lan_gameplay_authority`, `redstone_lan_atomic_motion` |
 | Travel with unacknowledged actions, early and stale packets, reconnect and LOD | `lan_replica_stream_lifecycle`, `lan_game_replica`, `lan_lod_subscription_replacement` |
 | Publication failure, retry, synchronous drain and reload | `session_tick_scheduling_and_input`, `game_session_flow`, `survival_progression_persistence_and_recovery` |
 | Three occupied dimensions, zero-slice replay, travel and plugin order | `lan_multiplayer_simulation`, `gamerule_integration`, `nether_native_session_portals_and_anchors`, `plugin_game_session_integration` |

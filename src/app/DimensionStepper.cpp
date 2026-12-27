@@ -1,4 +1,5 @@
 #include "app/DimensionStepper.h"
+#include "app/WorldEffectProcessor.h"
 
 #include "debug/PerformanceStages.h"
 #include "player/Player.h"
@@ -92,12 +93,7 @@ bool DimensionStepper::step(const Target& target, Progress& work, Budget& budget
     }
     if (work.phase == Phase::Reactions) {
         Perf::Phase timer{Perf::Reactions, {"Reactions"}};
-        for (const auto& sweep : world.takePistonSweeps()) {
-            runtime.entities.pushPiston(sweep);
-            for (const auto& view : views) view.player->pushPiston(sweep);
-        }
-        for (const auto& drop : world.takeSupportDrops())
-            runtime.entities.spawnItem(glm::dvec3(drop.first) + glm::dvec3(.5), drop.second);
+        WorldEffectProcessor::reactions(runtime, views);
         work.phase = Phase::Fluid;
         if (budget.expired()) return false;
     }
@@ -124,7 +120,7 @@ bool DimensionStepper::step(const Target& target, Progress& work, Budget& budget
     if (work.phase == Phase::Environment) {
         Perf::Phase timer{Perf::Environment, {"Environment"}};
         if (tick % 20 == 0) world.tickWeather(runtime.weather, runtime.daylight.isDay(), tick);
-        for (const auto& position : world.takeTntIgnitions()) runtime.entities.primeTnt(position, 4, false);
+        WorldEffectProcessor::ignitions(runtime);
         work.phase = Phase::Complete;
     }
     return true;

@@ -42,6 +42,13 @@ function(minecraftc_header_boundary header owner)
     set(header_manifest "${header_manifest}" PARENT_SCOPE)
 endfunction()
 
+minecraftc_header_boundary(src/app/GuestRegistry.h minecraftc_app_session
+    src/app/GuestRegistry.cpp src/app/GameSession.h src/app/HostReplication.cpp tests/SessionHostTests.h)
+minecraftc_header_boundary(src/app/HostReplication.h minecraftc_app_session
+    src/app/HostReplication.cpp src/app/GameSession.h tests/SessionHostTests.h)
+minecraftc_header_boundary(src/app/WorldEffectProcessor.h minecraftc_app_session
+    src/app/WorldEffectProcessor.cpp src/app/DimensionStepper.cpp src/app/GameSessionPersistence.cpp
+    tests/SessionHostTests.h)
 minecraftc_header_boundary(src/app/DimensionStepper.h minecraftc_app_session
     src/app/DimensionStepper.cpp src/app/GameSession.h)
 minecraftc_header_boundary(src/app/ReplicaStream.h minecraftc_session_lan

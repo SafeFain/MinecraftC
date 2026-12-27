@@ -86,17 +86,13 @@ void GameSession::requestLanLod(LanPlayerRuntime& guest, const Lan::LodUpdate& r
     if (request.revision == Lan::CANCEL_LOD_SUBSCRIPTION) { guest.lodSubscriptions.cancel(request.key); return; }
     if (inLodRange(guest, request.key)) guest.lodSubscriptions.request(request.key);
 }
-void GameSession::invalidateLanLod(DimensionId target, int x, int z) {
-    for (auto& guest : guests) if (guest.second->profile.dimension == target)
-        guest.second->lodSubscriptions.invalidateChunk(x,z);
-}
 void GameSession::sendLanLod() {
     for (auto it = lodJobs.begin(); it != lodJobs.end();) {
         if (it->result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++it; continue; }
         const auto peer = guests.find(it->peer);
-        if (peer != guests.end() && peer->second->chunkEpoch == it->epoch && peer->second->profile.dimension == it->dimension) {
+        if (peer && peer->chunkEpoch == it->epoch && peer->profile.dimension == it->dimension) {
             try {
-                peer->second->lodSubscriptions.finish({it->key,it->revision,it->subscription},[&](bool current) {
+                peer->lodSubscriptions.finish({it->key,it->revision,it->subscription},[&](bool current) {
                     auto bytes=it->result.get();
                     return current&&lanHost.send(it->peer,{Lan::MessageType::LodColumns,0,std::move(bytes)},true);
                 });
@@ -107,24 +103,22 @@ void GameSession::sendLanLod() {
         it = lodJobs.erase(it);
     }
     size_t notices = 0;
-    for (auto& guest : guests) {
-        guest.second->lodSubscriptions.notifyInvalidations(
-            [&](const LodTileKey& key){return inLodRange(*guest.second,key);},
+    for (auto [id, guest] : guests.ordered()) {
+        guest.lodSubscriptions.notifyInvalidations(
+            [&](const LodTileKey& key){return inLodRange(guest,key);},
             [&](const LodTileKey& key,uint64_t revision) {
                 if(notices>=8)return false;
-                Lan::LodUpdate update;update.dimension=guest.second->profile.dimension;
-                update.epoch=guest.second->chunkEpoch;update.key=key;update.revision=revision;
-                if(!lanHost.send(guest.first,{Lan::MessageType::LodInvalidate,0,Lan::encodeLodUpdate(update,false)}))return false;
+                Lan::LodUpdate update;update.dimension=guest.profile.dimension;
+                update.epoch=guest.chunkEpoch;update.key=key;update.revision=revision;
+                if(!lanHost.send(id,{Lan::MessageType::LodInvalidate,0,Lan::encodeLodUpdate(update,false)}))return false;
                 ++notices;return true;
             });
     }
     // Rotate participants while keeping only two global jobs in flight.
-    if (guests.empty()) return;
-    auto peer = guests.upper_bound(lodLastPeer);
     for (size_t count = 0; count < guests.size() && lodJobs.size() < 2; ++count) {
-        if (peer == guests.end()) peer = guests.begin();
-        auto& guest = *peer->second; lodLastPeer = peer->first;
-        auto& runtime = *simulations[static_cast<size_t>(guest.profile.dimension)];
+        lodLastPeer = guests.nextAfter(lodLastPeer);
+        auto& guest = *guests.find(lodLastPeer);
+        auto& runtime = simulation(guest.profile.dimension);
         const auto* store = guest.profile.dimension == DimensionId::Overworld ? saveStore.get() : runtime.store.get();
         if(store) {
             const auto work=guest.lodSubscriptions.claimNext([&](const LodTileKey& key) {
@@ -136,12 +130,15 @@ void GameSession::sendLanLod() {
                 Lan::LodUpdate update;update.dimension=guest.profile.dimension;update.epoch=guest.chunkEpoch;
                 update.key=work->key;update.revision=work->revision;
                 auto sources = captureSources(runtime.world, update.key);
-                const auto root = store->worldDirectory(); const auto seed = worldMetadata.seed; const auto type = worldMetadata.worldType; const auto config=worldMetadata.generation[static_cast<size_t>(update.dimension)];
+                // The worker constructs a generator and applies the dimension seed itself.
+                const auto root = store->worldDirectory();
+                const auto seed = metadata().seed;
+                const auto type = metadata().worldType;
+                const auto config = metadata().generation.at(static_cast<uint32_t>(update.dimension));
                 auto future = threadPool.enqueue([update, sources = std::move(sources), root, seed, type,config]() mutable { return buildColumns(update, std::move(sources), root, seed, type,config); });
-                lodJobs.push_back({peer->first,update.epoch,update.revision,work->subscription,update.dimension,update.key,std::move(future)});
+                lodJobs.push_back({lodLastPeer,update.epoch,update.revision,work->subscription,update.dimension,update.key,std::move(future)});
             }
         }
-        ++peer;
     }
 }
 void GameSession::pollReplicaLod() {

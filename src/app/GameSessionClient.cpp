@@ -1,3 +1,4 @@
+#include "network/EntityProtocol.h"
 #include "app/GameSession.h"
 #include "network/LodProtocol.h"
 #include "network/PistonProtocol.h"

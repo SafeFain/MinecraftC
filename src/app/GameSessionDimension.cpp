@@ -53,10 +53,7 @@ DimensionSimulation& GameSession::ensureDimension(DimensionId target) {
         runtime->world.initializeScheduler(runtime->ticks,saved.schedulerSequence);
         runtime->world.restoreFluidClock(runtime->ticks);
         runtime->initialized = true;
-        if (hostingLan()) runtime->world.setBlockMutationCallback([this, target](int x, int z, uint64_t revision, uint32_t slot, BlockId block, bool persistent) {
-            chunkJournal.record({target, x, z}, revision, {slot, static_cast<uint16_t>(block)});
-            if (persistent) invalidateLanLod(target, x, z);
-        });
+        if (hostingLan()) replication.observe(runtime->world, target);
     }
     return *runtime;
 }

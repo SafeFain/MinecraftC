@@ -8,27 +8,28 @@ void GameSession::broadcastGameEvent(Lan::GameEvent event, bool ownerOnly, bool 
     }
     if (lanEventsSent >= 128) return;
     ++lanEventsSent;
-    for (const auto& entry : guests) {
-        const auto& guest = *entry.second;
-        if (guest.profile.dimension != event.dimension || (ownerOnly && event.owner != entry.first)) continue;
+    for (auto [id, guest] : guests.ordered()) {
+        if (guest.profile.dimension != event.dimension || (ownerOnly && event.owner != id)) continue;
         if (!ownerOnly && glm::distance(event.position, guest.player.getPosition()) > std::max(160, guest.radius * 16)) continue;
         event.epoch = guest.chunkEpoch;
-        (void)lanHost.send(entry.first, {Lan::MessageType::Event, 0, Lan::encodeGameEvent(event)});
+        (void)lanHost.send(id, {Lan::MessageType::Event, 0, Lan::encodeGameEvent(event)});
     }
 }
 void GameSession::bindLanFeedback(Player& owner, uint64_t id) {
-    auto makeEvent = [this, id](Lan::EventKind kind, glm::dvec3 position) {
+    // Each guest owns its player and the callbacks installed on that player.
+    auto* guest = guests.find(id);
+    auto makeEvent = [this, id, guest](Lan::EventKind kind, glm::dvec3 position) {
         Lan::GameEvent e; e.kind = kind; e.owner = id; e.position = position;
-        e.dimension = id ? guests.at(id)->profile.dimension : dimension; return e;
+        e.dimension = guest ? guest->profile.dimension : dimension; return e;
     };
     owner.setBlockBreakCallback([this, id, makeEvent](glm::ivec3 position, BlockId block) {
         if (!id && blockBreakFeedback) blockBreakFeedback(position, block);
         auto event = makeEvent(Lan::EventKind::BlockBreak, position); event.block = block;
         broadcastGameEvent(event, false, id != 0);
     });
-    owner.setDamageCallback([this, id, &owner, makeEvent](float amount) {
+    owner.setDamageCallback([this, id, guest, &owner, makeEvent](float amount) {
         if (!id && damageFeedback) damageFeedback(amount);
-        if (id) finishLanSleep(*guests.at(id));
+        if (guest) finishLanSleep(*guest);
         auto event = makeEvent(Lan::EventKind::Damage, owner.getPosition()); event.amount = amount;
         broadcastGameEvent(event, true, false);
     });

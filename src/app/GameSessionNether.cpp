@@ -13,17 +13,17 @@ void GameSession::explodeRestBlock(DimensionId source,const glm::ivec3& p) {
     runtime.world.setBlock(p.x,p.y,p.z,BlockId::AIR);
     std::vector<EntityPlayerView> views;
     if(dimension==source)views.push_back({0,&player,!playerDead,!playerDead,!playerDead});
-    for(auto& entry:guests)if(entry.second->profile.dimension==source&&!entry.second->loading&&!entry.second->dead)
-        views.push_back({entry.first,&entry.second->player,true,true,true});
+    for(auto [peer, guest] : guests.ordered())if(guest.profile.dimension==source&&!guest.loading&&!guest.dead)
+        views.push_back({peer,&guest.player,true,true,true});
     runtime.entities.explodeAt(glm::dvec3(p)+glm::dvec3(.5),5.f,views);
 }
 
 bool GameSession::useRespawnAnchor(uint64_t id,const glm::ivec3& p) {
     Player* actor=&player;DimensionId source=dimension;
+    auto* found = guests.find(id);
     if(id) {
-        const auto found=guests.find(id);
-        if(found==guests.end()||found->second->dead||found->second->loading)return false;
-        actor=&found->second->player;source=found->second->profile.dimension;
+        if(!found||found->dead||found->loading)return false;
+        actor=&found->player;source=found->profile.dimension;
     } else if(playerDead)return false;
     if(actor->isSpectator()||(actor->isSurvival()&&actor->survivalStats().dead()))return false;
     auto& runtime=ensureDimension(source);
@@ -43,8 +43,8 @@ bool GameSession::useRespawnAnchor(uint64_t id,const glm::ivec3& p) {
         worldMetadata.dimensions[2].anchorSpawn=p;
         updateSaveMetadata();if(saveStore)saveStore->saveMetadata(worldMetadata);
     } else {
-        guests.at(id)->profile.netherAnchor=p;
-        saveLanPlayer(*guests.at(id));
+        found->profile.netherAnchor=p;
+        saveLanPlayer(*found);
     }
     return true;
 }
@@ -91,8 +91,8 @@ std::optional<glm::dvec3> GameSession::preparePortalLanding(
         if(dimension==target) {
             const auto p=player.getPosition();interests.push_back({World::worldToChunkX(p.x),World::worldToChunkZ(p.z),std::clamp(Config::RENDER_DISTANCE,2,16)});
         }
-        for(const auto& guest:guests)if(guest.second->profile.dimension==target) {
-            const auto p=guest.second->player.getPosition();interests.push_back({World::worldToChunkX(p.x),World::worldToChunkZ(p.z),guest.second->radius});
+        for(auto [peer, guest] : guests.ordered())if(guest.profile.dimension==target) {
+            const auto p=guest.player.getPosition();interests.push_back({World::worldToChunkX(p.x),World::worldToChunkZ(p.z),guest.radius});
         }
         terrain.setAdditionalStreamingInterests(std::move(interests));
         terrain.update(point);terrain.enqueueGeneration(true);terrain.waitForInitialGeneration(1500);terrain.processCompletedGenerations(false);
@@ -236,12 +236,12 @@ bool GameSession::updatePortals(float dt,const Feedback& feedback) {
             if(moved){hostMoved=true;if(feedback.dimensionLoading)feedback.dimensionLoading();}
         } else {
             const auto guest=guests.find(id);
-            if(guest!=guests.end())moved=travelLanPlayer(*guest->second,target,false,*landing);
+            if(guest)moved=travelLanPlayer(*guest,target,false,*landing);
         }
         if(moved){state.inside=0;state.cooldown=1;}
     };
     update(0,player,dimension,!playerDead);
-    for(auto& entry:guests)update(entry.first,entry.second->player,entry.second->profile.dimension,!entry.second->loading&&!entry.second->dead);
+    for(auto [peer, guest] : guests.ordered())update(peer,guest.player,guest.profile.dimension,!guest.loading&&!guest.dead);
     if(hostMoved)return true;
     if(!worldMetadata.gameRules.boolean(GameRuleId::AllowEnteringNetherUsingPortals))return false;
     // One prepared transfer per frame bounds generation and disk publication.

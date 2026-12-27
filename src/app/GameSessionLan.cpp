@@ -6,22 +6,8 @@
 #include "game/SurvivalSession.h"
 #include "plugins/ContentQueries.h"
 #include "world/WorldGenContext.h"
-#include "network/PistonProtocol.h"
 #include <algorithm>
 #include <cmath>
-
-namespace {
-Lan::PlayerView playerView(uint64_t id, const std::string& nickname, const Player& player, const FishingView& fishing, glm::vec3 sleepFacing = {}) {
-        Lan::PlayerView result;
-        result.id = id; result.nickname = nickname; result.position = player.getPosition();
-        result.yaw = std::remainder(player.getYaw(), 360.0f); result.pitch = player.getPitch();
-        result.selected = static_cast<uint8_t>(player.selectedSlot());
-        result.mode = player.gameMode(); result.flying = player.isFlying(); result.visual = player.visualState();
-        result.mainhand = player.activeItem(); result.offhand = player.inventory().offhand(); result.fishing = fishing;
-        result.sleepFacing = sleepFacing;
-        return result;
-}
-}
 
 Lan::Compatibility GameSession::lanCompatibility() {
     const auto& description=Plugins::content().networkDescription;
@@ -37,44 +23,31 @@ bool GameSession::openLanRoom(uint16_t port, size_t capacity, bool loopbackOnly)
     }
     try {
         hostIdentity = Lan::ProfileStore::localIdentity(dataDirectory);
-        guestProfiles = std::make_unique<Lan::ProfileStore>(saveStore->worldDirectory() / "players");
+        guests.open(saveStore->worldDirectory() / "players");
         lanHost.admit = [this](const Lan::Identity& identity) {
-            return identity.id != hostIdentity.id && guestProfiles && guestProfiles->accepts(identity);
+            return identity.id != hostIdentity.id && guests.accepts(identity);
         };
         if (!lanHost.open(port, lanCompatibility(), capacity, loopbackOnly)) {
             lanFailure = lanHost.error();
-            guestProfiles.reset();
+            guests.clear();
             return false;
         }
-        for (size_t index = 0; index < simulations.size(); ++index) {
-            if (!simulations[index]) continue;
-            simulations[index]->world.setBlockMutationCallback([this, index](int x, int z, uint64_t revision, uint32_t slot, BlockId block, bool persistent) {
-                chunkJournal.record({static_cast<DimensionId>(index), x, z}, revision, {slot, static_cast<uint16_t>(block)});
-            if (persistent) invalidateLanLod(static_cast<DimensionId>(index), x, z);
-            });
-        }
+        forEachDimension([this](DimensionId id, DimensionSimulation& runtime) {
+            replication.observe(runtime.world, id);
+        });
         return true;
     } catch (const std::exception& error) {
         lanFailure = error.what();
         lanHost.close();
-        guestProfiles.reset();
+        guests.clear();
         return false;
     }
 }
 
 void GameSession::admitLanPlayer(uint64_t id) {
     const auto peer = lanHost.peers().find(id);
-    if (peer == lanHost.peers().end() || !guestProfiles) return;
-    auto saved = guestProfiles->load(peer->second.identity);
-    Lan::PlayerProfile profile;
-    if (saved) profile = std::move(*saved);
-    else {
-        profile.identity = peer->second.identity;
-        profile.mode = worldMetadata.gameMode;
-        profile.positions[0] = glm::dvec3(worldMetadata.worldSpawn) + glm::dvec3(.5, 1.01, .5);
-        profile.positioned[0] = true;
-    }
-    profile.identity.nickname = peer->second.identity.nickname;
+    if (peer == lanHost.peers().end()) return;
+    auto profile = guests.load(peer->second.identity, metadata().gameMode, metadata().worldSpawn);
     auto& runtime = ensureDimension(profile.dimension);
     if(Plugins::dimensionContent(profile.dimension).sampleSpawn) {
         const auto target=static_cast<uint32_t>(profile.dimension);
@@ -86,16 +59,14 @@ void GameSession::admitLanPlayer(uint64_t id) {
     auto guest = services.guest?services.guest(runtime.world,runtime.entities,std::move(profile)):
         std::make_unique<LanPlayerRuntime>(runtime.world,runtime.entities,std::move(profile));
     if(!guest)throw std::runtime_error("Remote player factory returned no runtime");
-    guest->player.configureRules(guest->profile.mode, worldMetadata.difficulty);
-    guest->player.setRoomPlayerId(id);
     guest->player.setBedCallback([this, id](const glm::ivec3& bed) { (void)beginLanSleep(id, bed); });
-    guest->dead = guest->player.isSurvival() && guest->player.survivalStats().dead();
-    guestProfiles->save(guest->profile);
-    guests.emplace(id, std::move(guest));
-    {auto e=guests.at(id)->player.pluginEvent(MC_PLAYER_JOIN);e.role=MC_HOST;Plugins::dispatch(e);}
-    bindLanFeedback(guests.at(id)->player, id);
-    Lan::WorldInfo info{worldMetadata.displayName, worldMetadata.seed, worldMetadata.generationVersion,
-                        worldMetadata.worldType, worldMetadata.difficulty, worldMetadata.gameRules,worldMetadata.generation};
+    auto& admitted = guests.admit(id, std::move(guest), metadata().difficulty);
+    auto event = admitted.player.pluginEvent(MC_PLAYER_JOIN);
+    event.role = MC_HOST;
+    Plugins::dispatch(event);
+    bindLanFeedback(admitted.player, id);
+    Lan::WorldInfo info{metadata().displayName, metadata().seed, metadata().generationVersion,
+                        metadata().worldType, metadata().difficulty, metadata().gameRules,metadata().generation};
     if (!lanHost.send(id, {Lan::MessageType::Environment, 0, Lan::encodeWorldInfo(info)}))
         lanHost.disconnect(id);
     else broadcastLanChat({Lan::ChatKind::Joined, peer->second.identity.nickname, {}});
@@ -103,36 +74,38 @@ void GameSession::admitLanPlayer(uint64_t id) {
 
 void GameSession::saveLanPlayer(LanPlayerRuntime& guest) {
     if(!Plugins::runtimeFault().empty())return;
-    auto& profile = guest.profile;
-    auto savedPosition=guest.player.getPosition();
-    auto& runtime=ensureDimension(profile.dimension);
-    if(runtime.entities.riding(guest.player.roomPlayerId())) {
-        const auto safe=profile.safePositions.find(static_cast<uint32_t>(profile.dimension));
-        savedPosition=safe!=profile.safePositions.end()?safe->second:runtime.world.generator().sampleDimensionSpawn().value_or(glm::dvec3(worldMetadata.worldSpawn)+glm::dvec3(.5,.01,.5));
-    }
-    profile.positions[static_cast<size_t>(profile.dimension)] = savedPosition;
-    profile.positioned[static_cast<size_t>(profile.dimension)] = true;
-    profile.mode = guest.player.gameMode();
-    profile.inventory = guest.player.inventory();
-    profile.cursor = guest.window.cursor(); profile.crafting = guest.window.crafting();
-    profile.workstationInputs = guest.window.recoveredWorkstationInputs;
-    if (guest.window.workstation) for (size_t i = 0; i < 2; ++i) profile.workstationInputs[i] = guest.window.workstation->chest[i];
-    const auto& stats = guest.player.survivalStats();
-    profile.health = stats.health(); profile.hunger = stats.hunger();
-    profile.saturation = stats.saturation(); profile.exhaustion = stats.exhaustion();
-    profile.foodTickTimer = stats.foodTickTimer();
-    profile.effects=guest.player.statusEffects().active();
-    profile.experience=guest.player.experience(); profile.enchantmentSeed=guest.player.enchantmentSeed;
-    if (guestProfiles) guestProfiles->save(profile);
+    guests.save(guest, ensureDimension(guest.profile.dimension), metadata().worldSpawn);
+}
+
+void GameSession::saveLanPlayers() {
+    if (!Plugins::runtimeFault().empty()) return;
+    for (auto [peer, guest] : guests.ordered()) saveLanPlayer(guest);
+}
+
+std::vector<std::pair<std::string, Player*>> GameSession::commandTargets(const std::string& selector) {
+    std::vector<std::pair<std::string, Player*>> targets;
+    const auto hostName = hostIdentity.nickname.empty() ? "Player" : hostIdentity.nickname;
+    if (selector == "@s" || selector == "@a" || selector == hostName) targets.emplace_back(hostName, &player);
+    guests.appendTargets(selector, targets);
+    return targets;
+}
+
+std::vector<EntityPlayerView> GameSession::occupants(DimensionId id) {
+    std::vector<EntityPlayerView> result;
+    if (dimension == id) result.push_back({0, &player, !playerDead, !playerDead, terrainGenerated});
+    for (auto [peer, guest] : guests.ordered())
+        if (guest.profile.dimension == id)
+            result.push_back({peer, &guest.player, !guest.dead, !guest.dead, !guest.loading});
+    return result;
 }
 
 void GameSession::removeLanPlayer(uint64_t id) {
     const auto found = guests.find(id);
-    if (found == guests.end()) return;
-    auto& guest = *found->second;
+    if (!found) return;
+    auto& guest = *found;
     {auto e=guest.player.pluginEvent(MC_PLAYER_LEAVE);e.role=MC_HOST;Plugins::dispatch(e);}
     guest.fishing.cancel();
-    auto& runtime = *simulations[static_cast<size_t>(guest.profile.dimension)];
+    auto& runtime = simulation(guest.profile.dimension);
     for (const auto& stack : guest.window.close(guest.player.inventory()))
         runtime.entities.spawnItem(guest.player.getPosition() + glm::dvec3(0, .5, 0), stack);
     try { saveLanPlayer(guest); }
@@ -142,7 +115,7 @@ void GameSession::removeLanPlayer(uint64_t id) {
     }
     const auto nickname = guest.profile.identity.nickname;
     runtime.entities.dismount(id);portalStates.erase(id);
-    guests.erase(found);
+    guests.remove(id);
     if (hostingLan()) broadcastLanChat({Lan::ChatKind::Left, nickname, {}});
 }
 
@@ -155,10 +128,12 @@ void GameSession::closeLanRoom() {
     lodJobs.clear();
     lanHost.close(Plugins::runtimeFault());
     hostEvents.clear();
-    for (auto& runtime : simulations) if (runtime) runtime->world.setBlockMutationCallback({});
-    chunkJournal.clear();
-    while (!guests.empty()) removeLanPlayer(guests.begin()->first);
-    guestProfiles.reset();
+    forEachDimension([](DimensionId, DimensionSimulation& runtime) {
+        runtime.world.setBlockMutationCallback({});
+    });
+    replication.clear();
+    while (const auto id = guests.nextAfter(0)) removeLanPlayer(id);
+    guests.clear();
     lanEvents.clear();
     lanChat.clear(); hostChatTokens = 5; hostChatLast = lanNow;
     updateLanInterests();
@@ -185,8 +160,8 @@ void GameSession::pollLan(double now) {
     }
     for (const auto& received : events.messages) {
         const auto found = guests.find(received.peer);
-        if (found == guests.end()) continue;
-        auto& guest = *found->second;
+        if (!found) continue;
+        auto& guest = *found;
         try {
             if (received.chunks) throw Lan::ProtocolError("Unexpected client bulk message");
             if (received.message.type == Lan::MessageType::Leave && received.message.payload.empty()) {
@@ -195,18 +170,7 @@ void GameSession::pollLan(double now) {
                 continue;
             }
             if (received.message.type == Lan::MessageType::ChunkRequest) {
-                Lan::Reader reader(received.message.payload);
-                if (reader.u8() != 1) throw Lan::ProtocolError("Unknown chunk request schema");
-                const auto requestedDimension = Lan::readDimension(reader);
-                const uint64_t epoch = reader.u64();
-                const int x = static_cast<int32_t>(reader.u32()), z = static_cast<int32_t>(reader.u32());
-                reader.finish();
-                const auto position = guest.player.getPosition();
-                const int64_t dx = static_cast<int64_t>(x) - World::worldToChunkX(position.x);
-                const int64_t dz = static_cast<int64_t>(z) - World::worldToChunkZ(position.z);
-                if (requestedDimension == guest.profile.dimension && epoch == guest.chunkEpoch &&
-                    std::abs(dx) <= guest.radius && std::abs(dz) <= guest.radius && dx * dx + dz * dz <= guest.radius * guest.radius)
-                    guest.sentChunkRevisions.erase({x, z});
+                HostReplication::requestChunk(guest, received.message.payload);
                 continue;
             }
             if (received.message.type == Lan::MessageType::LodRequest) {
@@ -247,53 +211,40 @@ void GameSession::pollLan(double now) {
         }
     }
     updateLanInterests();
-    sendLanStates();
-    sendLanEntities();
-    sendLanChunks();
+    sendLanSnapshots();
     sendLanLod();
 }
 
+void GameSession::sendLanSnapshots() {
+    if (tickInProgress()) return;
+    replication.sendSnapshots({lanNow, dimension, hostIdentity.nickname, player, fishing.view(),
+        sleepFacingDirection, metadata().gameRules, metadata().difficulty,
+        metadata().dayNightDurationSeconds, metadata().timePolicies,
+        [this](DimensionId id) -> DimensionSimulation& { return simulation(id); },
+        [this](LanPlayerRuntime& guest, DimensionSimulation& runtime) {
+            return authorityWindow(guest.player, runtime, guest.window, guest.windowView);
+        }});
+}
+
 void GameSession::updateLanInterests() {
-    if (!lanJoining) {
-        replicaOthers.clear();
-        for (const auto& entry : guests) if (entry.second->profile.dimension == dimension)
-            replicaOthers.push_back(playerView(entry.first, entry.second->profile.identity.nickname, entry.second->player,
-                entry.second->fishing.view(), entry.second->sleepFacing));
+    if (!lanJoining) replication.visiblePlayers(dimension, replicaOthers);
+    std::optional<glm::ivec3> anchor;
+    if (pendingRespawn) {
+        const auto found = metadata().dimensions.find(static_cast<uint32_t>(DimensionId::Nether));
+        if (found != metadata().dimensions.end()) anchor = found->second.anchorSpawn;
     }
-    for (size_t index = 0; index < simulations.size(); ++index) {
-        if (!simulations[index]) continue;
-        std::vector<StreamingInterest> interests;
-        if (index == static_cast<size_t>(DimensionId::Nether) && pendingRespawn) {
-            const auto& anchor = worldMetadata.dimensions[static_cast<uint32_t>(DimensionId::Nether)].anchorSpawn;
-            if (anchor) interests.push_back({World::worldToChunkX(anchor->x), World::worldToChunkZ(anchor->z), 2});
-        }
-        std::vector<EntityPlayerView> pvpPlayers;
-        if (index == static_cast<size_t>(dimension)) pvpPlayers.push_back({0, &player, !playerDead, !playerDead, terrainGenerated});
-        for (const auto& entry : guests) {
-            const auto& guest = *entry.second;
-            const bool anchorPending = guest.pendingRespawn && guest.profile.netherAnchor.has_value();
-            if (index == static_cast<size_t>(DimensionId::Nether) && anchorPending) {
-                const auto p = *guest.profile.netherAnchor;
-                interests.push_back({World::worldToChunkX(p.x), World::worldToChunkZ(p.z), 2});
-            }
-            if (static_cast<size_t>(guest.profile.dimension) != index) continue;
-            pvpPlayers.push_back({entry.first, &entry.second->player, !guest.dead, !guest.dead, !guest.loading});
-            const auto position = guest.player.getPosition();
-            if (!anchorPending || index != static_cast<size_t>(DimensionId::Nether))
-                interests.push_back({World::worldToChunkX(position.x), World::worldToChunkZ(position.z), guest.radius});
-        }
-        simulations[index]->entities.setPvpPlayers(hostingLan() && lanPvp, std::move(pvpPlayers));
-        simulations[index]->world.setLocalRenderEnabled(index == static_cast<size_t>(dimension));
-        simulations[index]->world.setAdditionalStreamingInterests(std::move(interests));
-    }
+    forEachDimension([&](DimensionId id, DimensionSimulation& runtime) {
+        runtime.entities.setPvpPlayers(hostingLan() && lanPvp, occupants(id));
+        runtime.world.setLocalRenderEnabled(id == dimension);
+        replication.updateInterests(id, runtime.world, anchor);
+    });
 }
 
 void GameSession::updateLanPlayers(float dt) {
     static const std::array<InputBinding, INPUT_ACTION_COUNT> noPhysicalBindings{};
-    for (auto& entry : guests) {
-        auto& guest = *entry.second;
-        const Plugins::ActorScope actor({entry.first,static_cast<uint32_t>(guest.profile.dimension),MC_HOST});
-        auto& runtime = *simulations[static_cast<size_t>(guest.profile.dimension)];
+    for (auto [id, guest] : guests.ordered()) {
+        const Plugins::ActorScope actor({id,static_cast<uint32_t>(guest.profile.dimension),MC_HOST});
+        auto& runtime = simulation(guest.profile.dimension);
         if(runtime.world.redstoneTickPending())continue;
         const auto position = guest.player.getPosition();
         const int cx = World::worldToChunkX(position.x), cz = World::worldToChunkZ(position.z);
@@ -396,7 +347,7 @@ void GameSession::updateLanPlayers(float dt) {
             guest.player.update(dt);
             guest.fishing.update(dt, guest.player.getEyePosition(), environment);
             for (const auto& event : guest.fishing.takeEvents()) {
-                Lan::GameEvent remote; remote.kind = Lan::EventKind::Fishing; remote.owner = entry.first; remote.dimension = guest.profile.dimension; remote.position = event.position; remote.flags = static_cast<uint8_t>(event.kind);
+                Lan::GameEvent remote; remote.kind = Lan::EventKind::Fishing; remote.owner = id; remote.dimension = guest.profile.dimension; remote.position = event.position; remote.flags = static_cast<uint8_t>(event.kind);
                 broadcastGameEvent(remote, false, true);
                 if (!event.catchItem.empty()) {
                     runtime.entities.spawnExperience(guest.player.getPosition()+glm::dvec3(0,.5,0),event.experience);
@@ -420,158 +371,6 @@ void GameSession::updateLanPlayers(float dt) {
     }
 }
 
-void GameSession::publishBlockTransactions(DimensionId id) {
-    auto& runtime = *simulations[static_cast<size_t>(id)];
-    auto& world = runtime.world;
-    const auto transactions=world.takeBlockTransactions();
-    // Snapshots contain the final tick, so pushes sharing any chunk must
-    // travel together; otherwise one snapshot could expose half of a later
-    // push in the same chunk. Disjoint groups may publish independently.
-    std::vector<std::set<std::pair<int,int>>> groups;
-    std::map<std::pair<int,int>,size_t> owners;
-    for(const auto& transaction:transactions) {
-        std::set<size_t> overlaps;
-        for(const auto& chunk:transaction){const auto found=owners.find(chunk);if(found!=owners.end())overlaps.insert(found->second);}
-        size_t group=groups.size();
-        if(overlaps.empty())groups.emplace_back();
-        else {
-            group=*overlaps.begin();
-            for(const auto candidate:overlaps)if(groups[candidate].size()>groups[group].size())group=candidate;
-            for(const auto previous:overlaps)if(previous!=group) {
-                for(const auto& chunk:groups[previous]){groups[group].insert(chunk);owners[chunk]=group;}
-                groups[previous].clear();
-            }
-        }
-        for(const auto& chunk:transaction){groups[group].insert(chunk);owners[chunk]=group;}
-    }
-    groups.erase(std::remove_if(groups.begin(),groups.end(),[](const auto& group){return group.empty();}),groups.end());
-    std::sort(groups.begin(),groups.end());
-    if(hostingLan() && (!transactions.empty() || !world.pistonMotions().empty())) {
-        for(auto& peer:guests) {
-            auto& guest=*peer.second;if(guest.profile.dimension!=id)continue;
-            const auto transport=lanHost.peers().find(peer.first);
-            if(transport==lanHost.peers().end() || !transport->second.chunks)continue;
-            std::vector<std::set<std::pair<int,int>>> batches=groups;
-            if(batches.empty())batches.emplace_back(); // age/snapshot update, also clears finished motion
-            for(const auto& chunks:batches) {
-                Lan::BlockTransaction packet;packet.dimension=id;packet.epoch=guest.chunkEpoch;packet.tick=runtime.ticks+1;
-                const auto center=guest.player.getPosition();
-                for(const auto& motion:world.pistonMotions()) {
-                    const auto delta=glm::dvec3(Redstone::vector(motion.base))-center;
-                    if(std::abs(delta.x)<=guest.radius*16+32 && std::abs(delta.z)<=guest.radius*16+32)packet.motions.push_back(motion);
-                }
-                for(const auto& key:chunks) {
-                    const int64_t dx=key.first-World::worldToChunkX(center.x),dz=key.second-World::worldToChunkZ(center.z);
-                    if(std::abs(dx)>guest.radius+1 || std::abs(dz)>guest.radius+1)continue;
-                    const auto* chunk=world.getChunk(key.first,key.second);
-                    Lan::ChunkSnapshot snapshot{{id,key.first,key.second},guest.chunkEpoch,chunk->blockRevision(),{}};
-                    chunk->copyRawBlocks(snapshot.blocks);packet.chunks.push_back(std::move(snapshot));
-                }
-                bool sent=true;
-                try {
-                    for(auto& part:Lan::encodeBlockTransactionParts(packet,++guest.nextBlockTransaction))
-                        if(!lanHost.send(peer.first,{Lan::MessageType::BlockTransaction,0,std::move(part)},true)){sent=false;break;}
-                } catch(const Lan::ProtocolError& error) {
-                    LOG_WARN("Circuit transaction transport: "<<error.what());sent=false;
-                }
-                if(!sent){lanHost.disconnect(peer.first);break;}
-                for(const auto& chunk:packet.chunks)guest.sentChunkRevisions[{chunk.address.x,chunk.address.z}]=chunk.revision;
-            }
-        }
-    }
-}
-
-void GameSession::sendLanChunks() {
-    if(tickInProgress())return;
-    for (auto& entry : guests) {
-        auto& guest = *entry.second;
-        const auto peer = lanHost.peers().find(entry.first);
-        if (peer == lanHost.peers().end() || !peer->second.chunks) continue;
-        auto& runtime = *simulations[static_cast<size_t>(guest.profile.dimension)];
-        const auto position = guest.player.getPosition();
-        const int cx = World::worldToChunkX(position.x), cz = World::worldToChunkZ(position.z);
-        auto inRange = [&](int x, int z) {
-            const int64_t dx = static_cast<int64_t>(x) - cx, dz = static_cast<int64_t>(z) - cz;
-            return std::abs(dx) <= guest.radius && std::abs(dz) <= guest.radius && dx * dx + dz * dz <= guest.radius * guest.radius;
-        };
-        for (auto it = guest.sentChunkRevisions.begin(); it != guest.sentChunkRevisions.end();) {
-            if (!inRange(it->first.first, it->first.second)) it = guest.sentChunkRevisions.erase(it);
-            else ++it;
-        }
-        std::vector<const Chunk*> available;
-        for (const auto* chunk : runtime.world.getSimulationChunks())
-            if (chunk->generated.load() && inRange(chunk->cx, chunk->cz)) available.push_back(chunk);
-        std::sort(available.begin(), available.end(), [&](const Chunk* a, const Chunk* b) {
-            const int64_t ax = static_cast<int64_t>(a->cx) - cx, az = static_cast<int64_t>(a->cz) - cz;
-            const int64_t bx = static_cast<int64_t>(b->cx) - cx, bz = static_cast<int64_t>(b->cz) - cz;
-            return ax * ax + az * az != bx * bx + bz * bz ? ax * ax + az * az < bx * bx + bz * bz :
-                std::tie(a->cx, a->cz) < std::tie(b->cx, b->cz);
-        });
-        size_t sent = 0;
-        for (const auto* chunk : available) {
-            if (sent >= 2 || peer->second.chunks->queuedBytes() > Lan::MAX_PAYLOAD) break;
-            const auto key = std::make_pair(chunk->cx, chunk->cz);
-            const auto previous = guest.sentChunkRevisions.find(key);
-            const uint64_t revision = chunk->blockRevision();
-            if (previous != guest.sentChunkRevisions.end() && previous->second == revision) continue;
-            const Lan::ChunkAddress address{guest.profile.dimension, chunk->cx, chunk->cz};
-            Lan::Message message;
-            const auto delta = previous == guest.sentChunkRevisions.end() ? std::nullopt :
-                chunkJournal.since(address, previous->second, revision);
-            if (delta && !delta->empty()) {
-                message.type = Lan::MessageType::ChunkDelta;
-                message.payload = Lan::encodeChunkDelta({address, guest.chunkEpoch, previous->second, revision, *delta});
-            } else {
-                message.type = Lan::MessageType::ChunkSnapshot;
-                Lan::ChunkSnapshot snapshot{address, guest.chunkEpoch, revision, {}};
-                chunk->copyRawBlocks(snapshot.blocks);
-                message.payload = Lan::encodeChunkSnapshot(snapshot);
-            }
-            if (!lanHost.send(entry.first, std::move(message), true)) break;
-            guest.sentChunkRevisions[key] = revision;
-            ++sent;
-        }
-    }
-}
-
-
-void GameSession::sendLanStates() {
-    if(tickInProgress())return;
-    for (auto& entry : guests) {
-        auto& guest = *entry.second;
-        if (lanNow - guest.lastStateSent < .05) continue;
-        const auto& runtime = *simulations[static_cast<size_t>(guest.profile.dimension)];
-        Lan::AuthorityState state;
-        state.dimension = guest.profile.dimension; state.epoch = guest.chunkEpoch; state.tick = runtime.ticks;
-        state.inputAcknowledged = guest.appliedInputSequence; state.phase = runtime.daylight.phase();
-        state.rules = worldMetadata.gameRules; state.difficulty = worldMetadata.difficulty;
-        state.dayDuration = worldMetadata.dayNightDurationSeconds; state.weather = runtime.weather.saveState();
-        const auto policy=worldMetadata.timePolicies.find(static_cast<uint32_t>(guest.profile.dimension));if(policy!=worldMetadata.timePolicies.end()){state.cycleOverride=policy->second.first;state.advancing=policy->second.second;}
-        state.actionCooldowns=guest.player.pluginCooldowns();
-        state.dead = guest.dead; state.loading = guest.loading;
-        state.sleepState = guest.sleep; state.bed = guest.bed; state.sleepFacing = guest.sleepFacing;
-        state.self = playerView(entry.first, guest.profile.identity.nickname, guest.player, guest.fishing.view(), guest.sleepFacing);
-        if (dimension == guest.profile.dimension) state.others.push_back(playerView(0, hostIdentity.nickname, player, fishing.view(), sleepFacingDirection));
-        for (const auto& other : guests) {
-            if (other.first == entry.first || other.second->profile.dimension != guest.profile.dimension) continue;
-            state.others.push_back(playerView(other.first, other.second->profile.identity.nickname, other.second->player, other.second->fishing.view(), other.second->sleepFacing));
-        }
-        state.miningProgress = guest.player.getMiningProgress();
-        if (state.miningProgress > 0) state.miningTarget = guest.player.getHighlightedBlock();
-        state.roster = roomRoster();
-        state.window = authorityWindow(guest.player, *simulations[static_cast<size_t>(guest.profile.dimension)], guest.window, guest.windowView);
-        state.inventory = guest.player.inventory();
-        state.experience=guest.player.experience();
-        state.experiencePickups=guest.player.experiencePickups();state.experienceLevelSounds=guest.player.experienceLevelSounds();
-        const auto& stats = guest.player.survivalStats();
-        state.health = stats.health(); state.hunger = stats.hunger(); state.saturation = stats.saturation();
-        state.exhaustion = stats.exhaustion(); state.foodTimer = stats.foodTickTimer();state.effects=guest.player.statusEffects().active();
-        state.actionAcknowledged = guest.actionAcknowledged;
-        state.inventoryRevision = state.window.revision; state.cursor = guest.window.cursor(); state.crafting = guest.window.crafting();
-        if (lanHost.send(entry.first, {Lan::MessageType::PlayerState, 0, Lan::encodeAuthorityState(state)})) guest.lastStateSent = lanNow;
-    }
-}
-
 std::string GameSession::lanNickname() const {
     try { return Lan::ProfileStore::localIdentity(dataDirectory).nickname; }
     catch (const std::exception& error) { LOG_ERROR(error.what()); return "Player"; }
@@ -584,50 +383,6 @@ bool GameSession::setLanNickname(const std::string& nickname) {
     } catch (const std::exception& error) { lanFailure = error.what(); LOG_ERROR(error.what()); return false; }
 }
 
-void GameSession::sendLanEntities() {
-    if(tickInProgress())return;
-    for (auto& entry : guests) {
-        auto& guest = *entry.second;
-        if (lanNow - guest.lastEntitiesSent < .1) continue;
-        const auto& runtime = *simulations[static_cast<size_t>(guest.profile.dimension)];
-        const auto position = guest.player.getPosition();
-        const int64_t cx = World::worldToChunkX(position.x), cz = World::worldToChunkZ(position.z);
-        const auto inRange = [&](glm::dvec3 p) {
-            const int64_t dx = World::worldToChunkX(p.x) - cx, dz = World::worldToChunkZ(p.z) - cz;
-            return std::abs(dx) <= guest.radius && std::abs(dz) <= guest.radius && dx * dx + dz * dz <= guest.radius * guest.radius;
-        };
-        std::vector<const Entity*> visible;
-        for (const auto& entity : runtime.entities.entities()) if (entity.health > 0 && inRange(entity.position)) visible.push_back(&entity);
-        std::sort(visible.begin(), visible.end(), [&](const Entity* a, const Entity* b) {
-            const auto da = glm::distance(a->position, position), db = glm::distance(b->position, position);
-            return da == db ? a->id < b->id : da < db;
-        });
-        if (visible.size() > Lan::MAX_VISIBLE_ENTITIES) visible.resize(Lan::MAX_VISIBLE_ENTITIES);
-        Lan::EntityBatch batch; batch.dimension = guest.profile.dimension; batch.epoch = guest.chunkEpoch; batch.tick = runtime.ticks;
-        // The complete snapshot must fit one protocol frame. Reserve room for
-        // deaths/headers and retain nearest entities when plugin JSON is large.
-        size_t entityBytes=Lan::MAX_PAYLOAD-64*1024;
-        for (const auto* entity : visible) {
-            const size_t cost=524+Plugins::entityKey(static_cast<uint16_t>(entity->type)).size()+entity->pluginState.size();
-            if(cost>entityBytes)break;
-            entityBytes-=cost;
-            EntitySnapshot snapshot;
-            snapshot.id = entity->id; snapshot.type = entity->type; snapshot.position = entity->position;
-            snapshot.velocity = entity->velocity; snapshot.locomotion = entity->locomotionVelocity; snapshot.facing = entity->facing;
-            snapshot.health = entity->health; snapshot.age = entity->ageSeconds; snapshot.hurt = entity->hurtFlashSeconds; snapshot.burning = entity->burningSeconds;
-            snapshot.pluginState=entity->pluginState;snapshot.pluginStateVersion=entity->pluginStateVersion;
-            snapshot.item = entity->item; snapshot.seed = entity->behaviorSeed; snapshot.inGround = entity->inGround;
-            snapshot.playerOwned = entity->playerOwned; snapshot.sleeping = entity->sleeping; snapshot.attacking = entity->attackPending;
-            snapshot.nether=entity->nether;snapshot.effects=entity->effects.active();snapshot.riderId=entity->riderId;snapshot.experienceOrb=entity->experienceOrb;
-            snapshot.visual=entity->visual;
-            snapshot.villager = entity->villager; batch.entities.push_back(std::move(snapshot));
-        }
-        for (const auto& dead : runtime.entities.deadEntityRenders()) if (inRange(dead.position) && batch.deaths.size() < Lan::MAX_VISIBLE_DEATHS)
-            batch.deaths.push_back({dead.id, dead.type, dead.position, dead.velocity, dead.facing, dead.behaviorSeed, dead.elapsed, dead.scale, dead.appearance});
-        if (lanHost.send(entry.first, {Lan::MessageType::EntityState, 0, Lan::encodeEntityBatch(batch)})) guest.lastEntitiesSent = lanNow;
-    }
-}
-
 void GameSession::enqueueLanChat(Lan::ChatMessage message) {
     lanChat.push_back(std::move(message));
     while (lanChat.size() > 100) lanChat.pop_front();
@@ -635,7 +390,7 @@ void GameSession::enqueueLanChat(Lan::ChatMessage message) {
 void GameSession::broadcastLanChat(const Lan::ChatMessage& message) {
     const auto payload = Lan::encodeChat(message);
     enqueueLanChat(message);
-    for (const auto& guest : guests) (void)lanHost.send(guest.first, {Lan::MessageType::Chat, 0, payload});
+    for (auto [id, guest] : guests.ordered()) (void)lanHost.send(id, {Lan::MessageType::Chat, 0, payload});
 }
 std::vector<Lan::ChatMessage> GameSession::takeLanChat() {
     std::vector<Lan::ChatMessage> messages(lanChat.begin(), lanChat.end());
@@ -659,14 +414,12 @@ bool GameSession::sendLanChat(const std::string& text) {
 }
 
 Platform::LanAdvertisement GameSession::lanAdvertisement() const {
-    return {hostIdentity.id, worldMetadata.displayName, Config::GAME_VERSION, lanPort(), Lan::PROTOCOL_VERSION,
-        worldMetadata.generationVersion, static_cast<uint8_t>(guests.size() + 1), static_cast<uint8_t>(lanHost.capacity()), lanPvp, std::to_string(lanCompatibility().contentSignature)};
+    return {hostIdentity.id, metadata().displayName, Config::GAME_VERSION, lanPort(), Lan::PROTOCOL_VERSION,
+        metadata().generationVersion, static_cast<uint8_t>(guests.size() + 1), static_cast<uint8_t>(lanHost.capacity()), lanPvp, std::to_string(lanCompatibility().contentSignature)};
 }
 
 std::vector<Lan::RoomPlayer> GameSession::roomRoster() const {
     if (lanJoining) return replicaRoster;
     if (!hostingLan()) return {};
-    std::vector<Lan::RoomPlayer> result{{0, hostIdentity.nickname, dimension}};
-    for (const auto& guest : guests) result.push_back({guest.first, guest.second->profile.identity.nickname, guest.second->profile.dimension});
-    return result;
+    return guests.roster(hostIdentity.nickname, dimension);
 }
