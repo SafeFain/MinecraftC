@@ -8,6 +8,7 @@
 #include "network/LodSubscriptions.h"
 #include "player/Player.h"
 #include "app/InventoryController.h"
+#include "app/LanChatService.h"
 #include "game/FishingSystem.h"
 
 // A remote player's inventory, transient actions and dimension positions do not
@@ -44,11 +45,10 @@ struct LanPlayerRuntime {
     uint8_t appliedButtons = 0;
     int fishingSlot = -1;
     uint16_t fishingRodDamage = 0;
-    double chatLast = 0;
+    LanChatService::RateLimit chatLimit;
     unsigned idleInputTicks=0;
     std::vector<Lan::PlayerInput> pendingInputs;
     std::vector<Lan::GameAction> pendingPluginCommands;
-    float chatTokens = 5;
     double lastStateSent = -1, lastEntitiesSent = -1;
     uint64_t inputSequence = 0;
     uint64_t appliedInputSequence = 0;

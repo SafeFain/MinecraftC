@@ -137,8 +137,7 @@ GameMode GameSession::startWorld(
         ? LoadingReason::Dimension : LoadingReason::World;
     const GameMode mode = metadata().gameMode;
     persistence.restorePlayer(player, hostWindow);
-    observedExperiencePickups = player.experiencePickups();
-    observedExperienceLevelSounds = player.experienceLevelSounds();
+    presentation.observeExperience(player.experiencePickups(), player.experienceLevelSounds(), true);
     LOG_INFO("Loading world with seed " << metadata().seed);
     persistence.loadPosition(dimension, player, simulation());
     if(static_cast<uint32_t>(dimension)>=2){const auto landing=dimensionLanding(dimension,player.getPosition());if(!landing)throw std::runtime_error("Dimension has no safe landing");player.setPosition(*landing);}
@@ -327,9 +326,8 @@ void GameSession::resetTransientState(
     localInput = {};
     dimensionStepper = {};
     tickOrigin = {};
-    presentation = {};
-    lightningEvents.clear();
-    particles.clear();
+    // Discard the suspended scene only after resetting its tick scheduler.
+    presentation.reset();
     fishing.reset(metadata().seed ^ worldTicks ^ 0xf1571a9ULL);
     fishingFeedback.clear();
     fishingSlot = -1;

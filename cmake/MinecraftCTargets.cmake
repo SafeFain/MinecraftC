@@ -445,6 +445,12 @@ set(MINECRAFTC_SESSION_SOURCES
     src/app/DimensionSimulation.cpp
     src/app/DimensionStepper.cpp
     src/app/DimensionStepper.h
+    src/app/LanChatService.cpp
+    src/app/LanChatService.h
+    src/app/CommandExecutor.cpp
+    src/app/CommandExecutor.h
+    src/app/SessionPresentation.cpp
+    src/app/SessionPresentation.h
     src/app/HostLodScheduler.cpp
     src/app/HostLodScheduler.h
     src/app/InventoryController.cpp

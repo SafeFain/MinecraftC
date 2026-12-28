@@ -48,12 +48,19 @@ minecraftc_header_boundary(src/app/DimensionManager.h minecraftc_app_session
 minecraftc_header_boundary(src/app/InventoryController.h minecraftc_app_session
     src/app/InventoryController.cpp src/app/GameSession.h src/app/LanPlayerRuntime.h
     src/app/SessionPersistence.cpp tests/SessionHostTests.h)
+minecraftc_header_boundary(src/app/LanChatService.h minecraftc_app_session
+    src/app/LanChatService.cpp src/app/GameSession.h src/app/LanPlayerRuntime.h tests/SessionHostTests.h)
+minecraftc_header_boundary(src/app/CommandExecutor.h minecraftc_app_session
+    src/app/CommandExecutor.cpp src/app/GameSession.h tests/SessionHostTests.h)
+minecraftc_header_boundary(src/app/SessionPresentation.h minecraftc_app_session
+    src/app/SessionPresentation.cpp src/app/GameSession.h tests/SessionHostTests.h)
 minecraftc_header_boundary(src/app/HostLodScheduler.h minecraftc_app_session
     src/app/HostLodScheduler.cpp src/app/GameSession.h tests/SessionHostTests.h)
 minecraftc_header_boundary(src/app/SessionPersistence.h minecraftc_app_session
     src/app/SessionPersistence.cpp src/app/GameSession.h tests/SessionHostTests.h)
 minecraftc_header_boundary(src/app/GuestRegistry.h minecraftc_app_session
-    src/app/GuestRegistry.cpp src/app/GameSession.h src/app/HostReplication.cpp
+    src/app/GuestRegistry.cpp src/app/CommandExecutor.cpp src/app/LanChatService.cpp
+    src/app/GameSession.h src/app/HostReplication.cpp
     src/app/HostLodScheduler.cpp src/app/SessionPersistence.cpp tests/SessionHostTests.h)
 minecraftc_header_boundary(src/app/HostReplication.h minecraftc_app_session
     src/app/HostReplication.cpp src/app/GameSession.h tests/SessionHostTests.h)

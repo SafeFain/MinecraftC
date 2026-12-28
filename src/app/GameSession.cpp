@@ -44,7 +44,7 @@ void GameSession::updateDaylight(float dt, bool playing) {
 
 void GameSession::configureVisuals(
     const EnhancedVisualSettings& visuals, VisualQuality quality) {
-    particles.setEnhancedVisuals(visuals, quality);
+    presentation.setVisuals(visuals, quality);
 }
 
 void GameSession::configureLod(const LodSettings& settings) {
@@ -71,28 +71,28 @@ void GameSession::restoreGpuMeshes(IGameRenderer* renderer) {
     world().restoreGpuMeshes(renderer);
 }
 void GameSession::emitBlockBreak(const glm::ivec3& position, BlockId block) {
-    particles.emitBlockBreak(position, block);
+    presentation.blockBreak(position, block);
 }
 void GameSession::emitCriticalHit(const glm::dvec3& position) {
-    particles.emitCriticalHit(position);
+    presentation.criticalHit(position);
 }
 void GameSession::emitSweepAttack(const glm::dvec3& position) {
-    particles.emitSweepAttack(position);
+    presentation.sweepAttack(position);
 }
 void GameSession::setBlockBreakCallback(
     std::function<void(const glm::ivec3&, BlockId)> callback) {
-    blockBreakFeedback = std::move(callback);
+    presentation.hooks.blockBreakFeedback = std::move(callback);
 }
 void GameSession::setDamageCallback(std::function<void(float)> callback) {
-    damageFeedback = std::move(callback);
+    presentation.hooks.damageFeedback = std::move(callback);
 }
 void GameSession::setCombatCallback(
     std::function<void(const CombatFeedback&)> callback) {
-    combatFeedback = std::move(callback);
+    presentation.hooks.combatFeedback = std::move(callback);
 }
 void GameSession::setDefenseCallback(
     std::function<void(const DamageOutcome&)> callback) {
-    defenseFeedback = std::move(callback);
+    presentation.hooks.defenseFeedback = std::move(callback);
 }
 void GameSession::setBedCallback(
     std::function<void(const glm::ivec3&)> callback) {

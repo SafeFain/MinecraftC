@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/CommandExecutor.h"
 #include "app/DimensionManager.h"
 #include "app/DimensionStepper.h"
 #include "app/GameSessionServices.h"
@@ -9,27 +10,23 @@
 #include "app/HostReplication.h"
 #include "app/HostTickScheduler.h"
 #include "app/InventoryController.h"
+#include "app/LanChatService.h"
 #include "app/LocalTickInput.h"
 #include "app/ReplicaStream.h"
 #include "app/SessionPersistence.h"
+#include "app/SessionPresentation.h"
 #include "core/LanDiscovery.h"
 #include "core/RuntimeClock.h"
 #include "entity/EntityManager.h"
 #include "game/FishingSystem.h"
 #include "game/SessionAccess.h"
-#include "game/Weather.h"
 #include "game/WorldCatalog.h"
-#include "network/ChatProtocol.h"
-#include "network/EventProtocol.h"
 #include "network/StateProtocol.h"
 #include "player/Player.h"
 #include "plugins/Runtime.h"
-#include "renderer/ParticleSystem.h"
-#include "renderer/RenderEnvironment.h"
 #include "threading/ThreadPool.h"
 #include "world/World.h"
 
-#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -69,37 +66,9 @@ public:
         DistantTerrain
     };
 
-    struct Feedback {
-        std::function<void(float)> setRainVolume;
-        std::function<void(float, float)> playExplosion;
-        std::function<void(float, float)> playThunder;
-        std::function<void(float, uint32_t)> rumble;
-        std::function<void(FishingEventKind)> playFishing;
-        std::function<void(bool)> playExperience;
-        std::function<void(uint8_t)> playWorkstation;
-        std::function<void(bool,bool,bool)> playBlockInteraction;
-        std::function<void()> playerDied;
-        std::function<void()> playerDeathMessage;
-        std::function<void()> autosaveMetadataError;
-        std::function<void()> autosaveFlushError;
-        std::function<void()> sleepStarted;
-        std::function<void()> sleepEnded;
-        std::function<void()> sleepBlocked;
-        std::function<void()> dimensionLoading;
-        std::function<void(bool,ButtonAction)> gameplayAction;
-        std::function<void()> tickCommitted;
-        // A zero slice yields after each resumable stage, including in replay.
-        std::optional<std::chrono::nanoseconds> simulationSlice;
-    };
-    struct CommandResult {
-        std::vector<std::string> messages;
-        std::optional<GameMode> gameModeChanged;
-        bool teleported = false;
-    };
-    struct LightningEvent {
-        glm::dvec3 position{0.0};
-        float seconds = 0.0f;
-    };
+    using Feedback = SessionFeedback;
+    using CommandResult = CommandExecutor::Result;
+    using LightningEvent = SessionPresentation::LightningEvent;
     struct LoadingSnapshot {
         StreamingProgress progress;
         float fraction = 0.0f;
@@ -182,15 +151,15 @@ public:
     const World& worldState() const { return world(); }
     const Player& playerState() const { return player; }
     const Player& presentedPlayer() const {
-        return tickInProgress() ? presentation.scene->actor : player;
+        return presentation.player(tickInProgress(), player);
     }
     const EntityManager& entityState() const { return entities(); }
     const EntityPresenter* entityPresenter() const;
-    const DayNightCycle& daylightState() const { return tickInProgress() ? presentation.scene->day : dayNightCycle(); }
-    const FishingView& fishingState() const { return tickInProgress() ? presentation.scene->line : lanJoining ? replicaFishing : fishing.view(); }
-    const WeatherSystem& weatherState() const { return tickInProgress() ? presentation.scene->sky : weather(); }
-    const ParticleSystem& particleState() const { return particles; }
-    const std::vector<LightningEvent>& lightningState() const { return lightningEvents; }
+    const DayNightCycle& daylightState() const { return presentation.daylight(tickInProgress(), dayNightCycle()); }
+    const FishingView& fishingState() const { return presentation.fishing(tickInProgress(), lanJoining ? replicaFishing : fishing.view()); }
+    const WeatherSystem& weatherState() const { return presentation.weather(tickInProgress(), weather()); }
+    const ParticleSystem& particleState() const { return presentation.particleState(); }
+    const std::vector<LightningEvent>& lightningState() const { return presentation.lightningState(); }
     const WorldMetadata& metadata() const { return persistence.metadata(); }
     bool isPlayerDead() const { return playerDead; }
     using SimulationStats = HostTickScheduler::Stats;
@@ -317,20 +286,12 @@ private:
     void applyLanAction(LanPlayerRuntime& guest, const Lan::GameAction& action);
     HostLodScheduler hostLod;
     void pollReplicaLod();
-    std::deque<Lan::GameEvent> lanEvents;
     size_t lanEventsSent = 0;
-    std::function<void(const glm::ivec3&, BlockId)> blockBreakFeedback;
-    std::function<void(float)> damageFeedback;
-    std::function<void(const CombatFeedback&)> combatFeedback;
-    std::function<void(const DamageOutcome&)> defenseFeedback;
     void bindLanFeedback(Player& owner, uint64_t id);
     void broadcastGameEvent(Lan::GameEvent event, bool ownerOnly = false, bool locally = false);
-    void presentLanEvents(const Feedback& feedback);
     std::unique_ptr<Lan::Client> ownedLanClient;
     Lan::Client& lanClient;
     bool lanPvp = false;
-    uint64_t observedExperiencePickups=0,observedExperienceLevelSounds=0;
-    bool replicaExperiencePickup=false,replicaExperienceLevel=false;
     bool replicaDeathNotified = false, replicaSleepStarted = false, replicaSleepEnded = false;
     bool hostWantsMorning = false;
     bool lanJoining = false, replicaWorldInfo = false, replicaOwnerState = false;
@@ -348,15 +309,10 @@ private:
     std::filesystem::path dataDirectory, replicaLodRoot;
     std::string lanFailure;
     double lanNow = 0;
-    std::deque<Lan::ChatMessage> lanChat;
-    double hostChatLast = 0;
-    float hostChatTokens = 5;
-    void broadcastLanChat(const Lan::ChatMessage& message);
-    void enqueueLanChat(Lan::ChatMessage message);
+    LanChatService chat{lanHost, lanClient, guests};
     void admitLanPlayer(uint64_t id);
     void removeLanPlayer(uint64_t id);
     void saveLanPlayer(LanPlayerRuntime& guest);
-    std::vector<std::pair<std::string, Player*>> commandTargets(const std::string& selector);
     std::vector<EntityPlayerView> occupants(DimensionId id);
     void updateLanInterests();
     void sendLanSnapshots();
@@ -403,25 +359,13 @@ private:
     LocalTickInput localInput;
     DimensionStepper dimensionStepper;
     glm::dvec3 tickOrigin{0};
-    struct TickPresentation {
-        // Owned copies are only read by presentation while a tick is suspended.
-        struct Scene {
-            Player actor;
-            DayNightCycle day;
-            WeatherSystem sky;
-            FishingView line;
-        };
-        std::unique_ptr<Scene> scene;
-        glm::dvec3 previous{0}, current{0};
-        bool hasPose = false;
-    } presentation;
+    SessionPresentation presentation;
     void finishPendingTick();
     bool commitHostTick(const Feedback& feedback);
     DimensionSimulation& ensureDimension(DimensionId target);
     std::optional<glm::dvec3> dimensionLanding(DimensionId, std::optional<glm::dvec3> preferred = {}, std::optional<glm::ivec3> bed = {});
     DimensionId deathDimension(DimensionId) const;
     bool enterDimension(DimensionId, RuntimeClock::Tick, const glm::dvec3& validatedLanding);
-    ParticleSystem particles;
     FishingSystem fishing;
     int fishingSlot = -1;
     uint16_t fishingRodDamage = 0;
@@ -429,7 +373,6 @@ private:
     FishingEnvironment fishingEnvironment();
     void collectFishingEvents();
     void validateFishingRod();
-    std::vector<LightningEvent> lightningEvents;
 
     bool terrainGenerated = false;
     bool loadingNewWorld = false;
@@ -448,7 +391,6 @@ private:
     glm::vec3 sleepFacingDirection{0.0f, 0.0f, -1.0f};
 
 private:
-    CommandResult executeCommandImpl(const ParsedCommand& command, const Localization& localization, RuntimeClock::Tick now);
     std::optional<glm::ivec3> loadValidOverworldBed();
     void ensureDimensionSafePosition();
     void finishSleep(const Feedback& feedback);

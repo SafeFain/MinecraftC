@@ -485,6 +485,12 @@ int main(int argc, char** argv) try {
                         "checkpoint skipped or duplicated a partially completed tick");
             }
             require(reachedCommit,"zero execution slice stalled simulation");
+            const auto beforeCommand = runtime.ticks;
+            host.updatePlaying(.05f, nullptr, sliced, true, 50000000);
+            require(host.tickInProgress(), "command fixture did not suspend a tick");
+            const auto help = runCommand(host, Localization{}, "/help");
+            require(!help.messages.empty() && !host.tickInProgress() && runtime.ticks == beforeCommand + 1,
+                    "synchronous command did not finish exactly the suspended tick");
             const auto start=runtime.ticks;
             int commits=0;
             GameSession::Feedback feedback;

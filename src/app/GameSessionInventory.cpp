@@ -52,8 +52,7 @@ void GameSession::applyLanAction(LanPlayerRuntime& guest, const Lan::GameAction&
     const Plugins::ActorScope actor({actorEvent.player_id,actorEvent.dimension,MC_HOST});
     if (action.kind == Lan::ActionKind::PluginCommand) {
         if(guest.loading||guest.dead||guest.sleep||action.command.empty()||action.command.front()!='/')return;
-        guest.chatTokens=std::min(5.0f,guest.chatTokens+static_cast<float>(std::max(0.0,lanNow-guest.chatLast)));
-        guest.chatLast=lanNow;if(guest.chatTokens<1)return;guest.chatTokens-=1;
+        if (!guest.chatLimit.consume(lanNow)) return;
         // Transport admission and rate limiting happen here. Gameplay callbacks
         // wait for the next input freeze, even across multiple network polls.
         if(guest.pendingPluginCommands.size()>=Lan::MAX_QUEUED_BYTES/(sizeof(Lan::GameAction)+512))

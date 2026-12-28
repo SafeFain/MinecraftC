@@ -41,8 +41,8 @@ void GameSession::closeReplica() {
     replica.reset();
     for (auto [id, runtime] : dimensions.ordered()) runtime.world.clearReplicaLod();
     replicaInput = {}; replicaLastInputSent = -1;
-    lanEvents.clear();replicaExperiencePickup=replicaExperienceLevel=false;
-    replicaRoster.clear(); replicaOthers.clear(); replicaFishing = {}; lanChat.clear(); hostChatTokens = 5; hostChatLast = lanNow;
+    presentation.clearEvents();
+    replicaRoster.clear(); replicaOthers.clear(); replicaFishing = {}; chat.reset();
     replicaDeathNotified = replicaSleepStarted = replicaSleepEnded = false; replicaWindow = {};
 }
 
@@ -93,8 +93,7 @@ void GameSession::applyReplicaState(const Lan::AuthorityState& state) {
     player.survivalStats().set(state.health, state.hunger, state.saturation, state.exhaustion, state.foodTimer);
     player.statusEffects().restore(state.effects);
     player.experience()=state.experience;
-    if(!initial){replicaExperiencePickup|=state.experiencePickups>observedExperiencePickups;replicaExperienceLevel|=state.experienceLevelSounds>observedExperienceLevelSounds;}
-    observedExperiencePickups=state.experiencePickups;observedExperienceLevelSounds=state.experienceLevelSounds;
+    presentation.observeExperience(state.experiencePickups, state.experienceLevelSounds, initial);
     playerDead = state.dead;
     if (sleepState == SleepVisualState::Awake && state.sleepState != 0) replicaSleepStarted = true;
     if (sleepState != SleepVisualState::Awake && state.sleepState == 0) replicaSleepEnded = true;
@@ -186,13 +185,13 @@ void GameSession::pollReplica(double now) {
                 persistence.beginReplica(std::move(description));
                 replicaWorldInfo = true;
             } else if (message.type == Lan::MessageType::PlayerState) applyReplicaState(Lan::decodeAuthorityState(message.payload));
-            else if (message.type == Lan::MessageType::Chat) enqueueLanChat(Lan::decodeChat(message.payload));
+            else if (message.type == Lan::MessageType::Chat) chat.receiveHost(message.payload);
             else if (message.type == Lan::MessageType::Event) {
                 auto event = Lan::decodeGameEvent(message.payload);
-                if (event.dimension == dimension && event.epoch == replica.epoch() && lanEvents.size() < 256) lanEvents.push_back(std::move(event));
+                if (event.dimension == dimension && event.epoch == replica.epoch()) presentation.enqueue(event);
             }
             else if(message.type==Lan::MessageType::PluginParticle){
-                Lan::Reader reader(message.payload);const auto dim=Lan::readDimension(reader);const auto epoch=reader.u64();const auto key=reader.text();MC_ParticleEmission e{};e.size=sizeof(e);e.dimension=static_cast<uint32_t>(dim);e.local_only=1;e.particle=key.c_str();e.count=reader.u32();for(double& v:e.position){v=reader.f64();if(!std::isfinite(v)||std::abs(v)>30000000)throw Lan::ProtocolError("Invalid particle position");}reader.finish();if(!e.count||e.count>128)throw Lan::ProtocolError("Invalid particle count");if(dim==dimension&&epoch==replica.epoch()&&Plugins::content().extensions.particles.count(key))particles.emitPlugin(e);
+                Lan::Reader reader(message.payload);const auto dim=Lan::readDimension(reader);const auto epoch=reader.u64();const auto key=reader.text();MC_ParticleEmission e{};e.size=sizeof(e);e.dimension=static_cast<uint32_t>(dim);e.local_only=1;e.particle=key.c_str();e.count=reader.u32();for(double& v:e.position){v=reader.f64();if(!std::isfinite(v)||std::abs(v)>30000000)throw Lan::ProtocolError("Invalid particle position");}reader.finish();if(!e.count||e.count>128)throw Lan::ProtocolError("Invalid particle count");if(dim==dimension&&epoch==replica.epoch()&&Plugins::content().extensions.particles.count(key))presentation.emitPlugin(e);
             }
             else if (message.type == Lan::MessageType::LodInvalidate) {
                 const auto update = Lan::decodeLodUpdate(message.payload, false);
@@ -236,11 +235,8 @@ void GameSession::pollReplica(double now) {
 
 void GameSession::updateReplica(float dt, IGameRenderer* renderer, const Feedback& feedback) {
     if (!lanWorldReady() || lanConnectionFailed()) return;
-    presentLanEvents(feedback);
-    if(replicaExperiencePickup && feedback.playExperience)feedback.playExperience(replicaExperienceLevel);
-    replicaExperiencePickup=replicaExperienceLevel=false;
-    for (auto& event : lightningEvents) event.seconds -= dt;
-    lightningEvents.erase(std::remove_if(lightningEvents.begin(), lightningEvents.end(), [](const LightningEvent& event) { return event.seconds <= 0; }), lightningEvents.end());
+    presentation.presentEvents(dimension, player.getPosition(), feedback, lanClient.peerId(), replica.epoch());
+    presentation.presentExperience(feedback);
     if (feedback.setRainVolume) feedback.setRainVolume(weather().rainGradient() * .72f);
     if (replicaSleepStarted) { replicaSleepStarted = false; if (feedback.sleepStarted) feedback.sleepStarted(); }
     if (replicaSleepEnded) { replicaSleepEnded = false; if (feedback.sleepEnded) feedback.sleepEnded(); }
@@ -255,6 +251,5 @@ void GameSession::updateReplica(float dt, IGameRenderer* renderer, const Feedbac
     world().processCompletedMeshes(renderer, Config::MESH_UPLOADS_PER_FRAME);
     world().updateLod(player.getPosition()); world().processCompletedLod(renderer);
     entities().advanceReplicaPresentation(dt);
-    particles.update(world(), player.getPosition(), dt, weather().rainGradient(), metadata().seed ^ survivalTicks(),
-                     dimension, dayNightCycle().evaluate().daylight);
+    presentation.update(simulation(), player.getPosition(), dt, metadata().seed);
 }

@@ -1,6 +1,9 @@
 #pragma once
 
 #include "app/DimensionManager.h"
+#include "app/LanChatService.h"
+#include "app/CommandExecutor.h"
+#include "app/SessionPresentation.h"
 #include "app/HostLodScheduler.h"
 #include "app/InventoryController.h"
 #include "app/SessionPersistence.h"
@@ -200,7 +203,134 @@ inline void checkpointAndWindows() {
             "detached dimension retained a store or live simulation");
 }
 
+inline void chatAndCommands() {
+    DimensionSimulation runtime;
+    GuestRegistry guests;
+    TestSupport::TemporaryDirectory root;
+    guests.open(root.path() / "players");
+    auto identity = Lan::ProfileStore::localIdentity(root.path() / "guest");
+    identity.nickname = "Guest";
+    auto profile = guests.load(identity, GameMode::Survival, {0, 64, 0});
+    auto& guest = guests.admit(1, std::make_unique<LanPlayerRuntime>(
+        runtime.world, runtime.entities, std::move(profile)), Difficulty::Normal);
+    Lan::Host host;
+    Lan::Client client;
+    LanChatService chat(host, client, guests);
+    for (const auto& message : {Lan::ChatMessage{Lan::ChatKind::Joined, {}, {}},
+                                Lan::ChatMessage{Lan::ChatKind::Message, "Host", "hello"}}) {
+        bool rejected = false;
+        try { chat.receiveGuest(guest, Lan::encodeChat(message), 1.); }
+        catch (const Lan::ProtocolError&) { rejected = true; }
+        require(rejected, "guest was allowed to forge chat identity or membership");
+    }
+    const auto payload = Lan::encodeChat({Lan::ChatKind::Message, {}, "hello"});
+    for (int i = 0; i < 4; ++i) chat.receiveGuest(guest, payload, 1.);
+    require(guest.chatLimit.consume(1.), "invalid messages spent the guest command budget");
+    chat.receiveGuest(guest, payload, 1.5);
+    const auto messages = chat.take();
+    require(messages.size() == 4 && messages.front().nickname == "Guest" && chat.take().empty(),
+            "guest chat bypassed the shared command limit or lost its identity");
+    chat.receiveGuest(guest, payload, 2.);
+    require(chat.take().size() == 1, "fractional chat refill was lost");
+    require(!chat.send("bad\nline", 2., "Host", false), "invalid chat accepted");
+    for (int i = 0; i < 5; ++i) require(chat.send("ok", 2., "Host", false), "local budget lost");
+    require(!chat.send("overflow", 2., "Host", false), "local chat limit ignored");
+    chat.reset();
+    require(chat.take().empty() && chat.send("new", 2., "Host", false), "room reset retained chat state");
+    for (int i = 0; i < 101; ++i)
+        chat.receiveHost(Lan::encodeChat({Lan::ChatKind::Message, "Host", std::to_string(i)}));
+    const auto history = chat.take();
+    require(history.size() == 100 && history.front().text == "1" && history.back().text == "100",
+            "chat history did not evict oldest first");
+
+    Player actor(runtime.world);
+    WorldMetadata metadata;
+    metadata.cheatsEnabled = true;
+    const std::string name = "Host";
+    CommandExecutor::Context context{false, metadata, actor, runtime, guests, name,
+        [&](GameMode mode) { metadata.gameMode = mode; },
+        [&](GameRuleId id, GameRuleValue value) { metadata.gameRules.set(id, value); },
+        [&](glm::dvec3 position) { actor.teleport(position); },
+        [](DimensionId) { return false; }};
+    Localization localization;
+    const auto execute = [&](const std::string& input) {
+        const auto parsed = parseCommand(input);
+        require(parsed.command.has_value(), "component command fixture failed to parse");
+        return CommandExecutor::execute(context, *parsed.command, localization);
+    };
+    context.replica = true;
+    require(!execute("/gamemode 1").gameModeChanged, "replica executed a host command");
+    context.replica = false;
+    execute("/xp set @s 3 levels");
+    execute("/xp set @a 8 points");
+    require(actor.experience().level() == 3 && actor.experience().points() == 0 &&
+            guest.player.experience().level() == 0, "invalid multi-target set partially changed experience");
+    execute("/xp add Guest 2 levels");
+    require(guest.player.experience().level() == 2 && actor.experience().level() == 3,
+            "guest name resolved to the wrong actor");
+    require(!execute("/gamerule send_command_feedback false").messages.empty() &&
+            execute("/xp add @a 1 levels").messages.empty() &&
+            !execute("/xp query @s levels").messages.empty() &&
+            actor.experience().level() == 4 && guest.player.experience().level() == 3,
+            "feedback policy suppressed a query or changed command execution");
+}
+
+inline void presentationState() {
+    DimensionSimulation runtime;
+    Player actor(runtime.world);
+    SessionPresentation view;
+    FishingView line;
+    actor.setPosition({1, 2, 3});
+    runtime.daylight.setDay();
+    view.beginTick(actor, runtime, line);
+    actor.setPosition({3, 2, 3});
+    runtime.daylight.setNight();
+    line.phase = FishingPhase::Bite;
+    require(view.player(true, actor).getPosition().x == 1 && view.player(false, actor).getPosition().x == 3 &&
+            view.daylight(true, runtime.daylight).phase() == 0 && !view.fishing(true, line).active(),
+            "suspended presentation exposed a partial simulation");
+    view.commitPose({1, 2, 3});
+    view.commitPose(actor.getPosition());
+    require(view.cameraOffset(actor.getPosition(), .5).x == -1, "camera interpolation lost a committed pose");
+    view.invalidatePose();
+    require(view.cameraOffset(actor.getPosition(), .5).x == 0, "teleport retained camera interpolation");
+
+    int damage = 0, sounds = 0;
+    view.hooks.damageFeedback = [&](float) { ++damage; };
+    Lan::GameEvent event;
+    event.kind = Lan::EventKind::Damage;
+    event.owner = 4;
+    view.enqueue(event);
+    event.epoch = 2;
+    view.enqueue(event);
+    event.dimension = DimensionId::Nether;
+    view.enqueue(event);
+    event.dimension = DimensionId::Overworld;
+    event.owner = 5;
+    view.enqueue(event);
+    view.presentEvents(DimensionId::Overworld, {}, {}, 4, 2);
+    view.presentEvents(DimensionId::Overworld, {}, {}, 4, 2);
+    require(damage == 1, "stale, foreign or duplicate owner feedback");
+    SessionFeedback feedback;
+    feedback.playExperience = [&](bool level) { sounds += level ? 2 : 1; };
+    view.observeExperience(5, 2, true);
+    view.presentExperience(feedback);
+    view.observeExperience(6, 2, false);
+    view.observeExperience(7, 3, false);
+    view.presentExperience(feedback);
+    view.presentExperience(feedback);
+    require(sounds == 2, "replica experience sounds were lost or replayed");
+    view.presentLightning({}, {}, {}, false);
+    require(view.lightningState().size() == 1, "missing lightning strike");
+    view.enqueue(event);
+    view.reset();
+    view.presentEvents(DimensionId::Overworld, {}, {}, 5, 2);
+    require(view.lightningState().empty() && damage == 1, "presentation crossed a dimension reset");
+}
+
 inline int run() {
+    chatAndCommands();
+    presentationState();
     lodScheduling();
     checkpointAndWindows();
     registryAndReplication();

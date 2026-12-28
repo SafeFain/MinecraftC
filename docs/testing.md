@@ -44,6 +44,7 @@ ctest --test-dir build-local -C Release -R '^enchantment_integration$' --output-
 |---|---|
 | Host tick budget, input order and continuation | `session_tick_scheduling_and_input`, `gamerule_integration`, `game_session_flow` |
 | Deferred host events, overflow and multiplayer ticks | `lan_host_event_queue`, `lan_multiplayer_simulation`, `lan_gameplay_authority` |
+| Chat identity and throttling, command selectors, tick completion, snapshots and event filtering | `session_host_ownership_and_effects`, `game_session_flow`, `lan_game_replica` |
 | Guest profiles, LOD scheduling, window revisions, dimension teardown, checkpoint isolation and tick/save effects | `session_host_ownership_and_effects`, `redstone_lan_atomic_motion` |
 | Command parsing and host execution | `cheat_gamemode_command_parsing`, `game_session_flow`, `gamerule_integration` |
 | Equipment and orbs | `enchantment_integration`, `experience_integration` |

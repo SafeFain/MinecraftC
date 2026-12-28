@@ -68,20 +68,12 @@ void GameSession::admitLanPlayer(uint64_t id) {
                         metadata().worldType, metadata().difficulty, metadata().gameRules,metadata().generation};
     if (!lanHost.send(id, {Lan::MessageType::Environment, 0, Lan::encodeWorldInfo(info)}))
         lanHost.disconnect(id);
-    else broadcastLanChat({Lan::ChatKind::Joined, peer->second.identity.nickname, {}});
+    else chat.joined(peer->second.identity.nickname);
 }
 
 void GameSession::saveLanPlayer(LanPlayerRuntime& guest) {
     if(!Plugins::runtimeFault().empty())return;
     guests.save(guest, ensureDimension(guest.profile.dimension), metadata().worldSpawn);
-}
-
-std::vector<std::pair<std::string, Player*>> GameSession::commandTargets(const std::string& selector) {
-    std::vector<std::pair<std::string, Player*>> targets;
-    const auto hostName = hostIdentity.nickname.empty() ? "Player" : hostIdentity.nickname;
-    if (selector == "@s" || selector == "@a" || selector == hostName) targets.emplace_back(hostName, &player);
-    guests.appendTargets(selector, targets);
-    return targets;
 }
 
 std::vector<EntityPlayerView> GameSession::occupants(DimensionId id) {
@@ -109,7 +101,7 @@ void GameSession::removeLanPlayer(uint64_t id) {
     const auto nickname = guest.profile.identity.nickname;
     runtime.entities.dismount(id);portalStates.erase(id);
     guests.remove(id);
-    if (hostingLan()) broadcastLanChat({Lan::ChatKind::Left, nickname, {}});
+    if (hostingLan()) chat.left(nickname);
 }
 
 void GameSession::closeLanRoom() {
@@ -127,8 +119,9 @@ void GameSession::closeLanRoom() {
     replication.clear();
     while (const auto id = guests.nextAfter(0)) removeLanPlayer(id);
     guests.clear();
-    lanEvents.clear();
-    lanChat.clear(); hostChatTokens = 5; hostChatLast = lanNow;
+    presentation.clearEvents();
+    lanEventsSent = 0;
+    chat.reset();
     updateLanInterests();
 }
 
@@ -170,15 +163,7 @@ void GameSession::pollLan(double now) {
                 HostLodScheduler::request(guest, Lan::decodeLodUpdate(received.message.payload, false)); continue;
             }
             if (received.message.type == Lan::MessageType::Chat) {
-                auto message = Lan::decodeChat(received.message.payload);
-                if (message.kind != Lan::ChatKind::Message || !message.nickname.empty()) throw Lan::ProtocolError("Invalid guest chat sender");
-                guest.chatTokens = std::min(5.0f, guest.chatTokens + static_cast<float>(std::max(0.0, now - guest.chatLast)));
-                guest.chatLast = now;
-                if (guest.chatTokens >= 1) {
-                    guest.chatTokens -= 1;
-                    message.nickname = guest.profile.identity.nickname;
-                    broadcastLanChat(message);
-                }
+                chat.receiveGuest(guest, received.message.payload, now);
                 continue;
             }
             if (received.message.type == Lan::MessageType::Action) {
@@ -373,34 +358,13 @@ bool GameSession::setLanNickname(const std::string& nickname) {
     } catch (const std::exception& error) { lanFailure = error.what(); LOG_ERROR(error.what()); return false; }
 }
 
-void GameSession::enqueueLanChat(Lan::ChatMessage message) {
-    lanChat.push_back(std::move(message));
-    while (lanChat.size() > 100) lanChat.pop_front();
-}
-void GameSession::broadcastLanChat(const Lan::ChatMessage& message) {
-    const auto payload = Lan::encodeChat(message);
-    enqueueLanChat(message);
-    for (auto [id, guest] : guests.ordered()) (void)lanHost.send(id, {Lan::MessageType::Chat, 0, payload});
-}
 std::vector<Lan::ChatMessage> GameSession::takeLanChat() {
-    std::vector<Lan::ChatMessage> messages(lanChat.begin(), lanChat.end());
-    lanChat.clear(); return messages;
+    return chat.take();
 }
+
 bool GameSession::sendLanChat(const std::string& text) {
     if (!hostingLan() && !lanWorldReady()) return false;
-    hostChatTokens = std::min(5.0f, hostChatTokens + static_cast<float>(std::max(0.0, lanNow - hostChatLast)));
-    hostChatLast = lanNow;
-    if (hostChatTokens < 1) return false;
-    try {
-        Lan::ChatMessage message{Lan::ChatKind::Message, {}, text};
-        const auto payload = Lan::encodeChat(message);
-        if (lanJoining) {
-            if (!lanClient.send({Lan::MessageType::Chat, 0, payload})) return false;
-        } else {
-            message.nickname = hostIdentity.nickname; broadcastLanChat(message);
-        }
-        hostChatTokens -= 1; return true;
-    } catch (const Lan::ProtocolError&) { return false; }
+    return chat.send(text, lanNow, hostIdentity.nickname, lanJoining);
 }
 
 Platform::LanAdvertisement GameSession::lanAdvertisement() const {

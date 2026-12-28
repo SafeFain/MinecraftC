@@ -78,7 +78,8 @@ describes the ownership boundaries.
 1. **Prepare terrain.** Update interests for occupied dimensions, consume worker
    results and check the required chunks. Missing terrain delays the tick.
    Entity synchronization merges prepared village spawn candidates on the owner.
-2. **Freeze input.** Retain a presentation snapshot, validate queued guest
+2. **Freeze input.** [SessionPresentation](../src/app/SessionPresentation.cpp) retains the scene.
+   Validate queued guest
    commands and dispatch `MC_UPDATE_PRE`. [LocalTickInput](../src/app/LocalTickInput.cpp)
    detaches the queued actions before callbacks run. New actions wait for the
    next tick. Movement retains held values and consumes edges once.
@@ -91,13 +92,16 @@ describes the ownership boundaries.
    Catch-up can publish LAN state between ticks. Pending [host events](game-session.md#stage-2-lan-host-events)
    stop catch-up at commit so the next network poll can apply joins, departures
    and input before another tick starts. Synchronous commands finish a pending
-   tick before reading or changing authority state.
+   tick before [CommandExecutor](../src/app/CommandExecutor.cpp) reads or changes authority state.
 
 [Host ownership and world effects](game-session.md#host-ownership-and-world-effects)
 describes guest admission, snapshot publication and the shared tick and save
 rules for piston sweeps, drops and TNT. See
 [dimension, save and window lifetimes](game-session.md#dimension-save-and-window-lifetimes)
 for travel, inventory ownership and LOD worker cleanup.
+
+For chat rate limits, command targets and interpolation see
+[chat, commands and presentation](game-session.md#chat-commands-and-presentation).
 
 A guest follows the [replica path](../src/app/GameSessionClient.cpp).
 [ReplicaStream](../src/app/ReplicaStream.cpp) tracks the active terrain epoch,

@@ -28,7 +28,10 @@ header to its declared consumers and focused tests.
 | [InventoryController](../src/app/InventoryController.h) | One player's authoritative window, held items, transaction checks, workstation previews and close handling | The session routes local and remote actions and retains the replica view. |
 | [DimensionManager](../src/app/DimensionManager.h) | Simulation ownership, ordered lookup, lazy initialization, model sharing, landing checks and teardown | The session selects the active dimension, binds the local player and registers new worlds with the host. |
 | [SessionPersistence](../src/app/SessionPersistence.h) | Primary store, metadata, save eligibility, checkpoint capture, profile saves and publication | The session supplies a committed player snapshot, dimension occupants and error callbacks. |
-| [GameSession](../src/app/GameSessionUpdate.cpp) | Terrain preparation, player and plugin calls, presentation snapshot and host commit | A continuation skips input dispatch. Normal play and synchronous saves both reach `commitHostTick` after all active dimensions finish. |
+| [LanChatService](../src/app/LanChatService.h) | Sender validation, rate limits, membership messages, delivery and inbox | The session provides transport and guest membership. Each admitted guest retains one allowance across chat and plugin commands. |
+| [CommandExecutor](../src/app/CommandExecutor.h) | Built-in command policy, selectors, mutations, logging and localized results | The session finishes pending ticks and supplies the active runtime and operations for persistence, teleport and travel. |
+| [SessionPresentation](../src/app/SessionPresentation.h) | Suspended views, pose interpolation, particles, lightning and local or replicated feedback | The session supplies simulation data, accepted events and callback bindings. Gameplay remains authoritative in the simulation. |
+| [GameSession](../src/app/GameSessionUpdate.cpp) | Terrain preparation, player and plugin calls and host commit | A continuation skips input dispatch. Normal play and synchronous saves both reach `commitHostTick` after all active dimensions finish. |
 
 ### Stage 1. Tick scheduling and input
 
@@ -140,10 +143,33 @@ and a store path. The main thread checks peer, dimension, epoch, subscription
 identity and revision before delivery. Closing the room clears pending results
 and the scheduling cursor.
 
+## Chat, commands and presentation
+
+The host accepts guest chat only with an empty nickname and a normal message
+kind. It attaches the admitted identity before broadcasting. Each connection
+can send a burst of five messages and earns one more per second. A guest plugin
+command spends the same allowance at admission and runs at the next input
+freeze. The inbox keeps the newest 100 messages and drains on read.
+
+A synchronous built-in command finishes the current tick before borrowing
+the active dimension and players. Multi-player experience point assignments
+validate every target before writing any of them. The executor uses the
+feedback rule from before execution and keeps queries and feedback toggles
+visible. A new command after travel gets a fresh context.
+
+At tick start the presentation component copies the player, daylight,
+weather and fishing line. While simulation is suspended these views retain
+the previous state. Only commit advances the pose pair. Teleport invalidates
+interpolation. Replica feedback checks dimension, epoch and ownership at
+delivery. Reset clears queued effects and transient poses while preserving
+the application's callbacks and particle settings. Lightning damage and
+ignition stay in simulation.
+
 ## Regression coverage
 
 | Scenario | CTest names |
 |---|---|
+| Chat identity and throttling, command selectors, tick completion, snapshots and event filtering | `session_host_ownership_and_effects`, `game_session_flow`, `lan_game_replica` |
 | Admission, rejoin, LOD cancellation, held items, sparse dimensions, checkpoint isolation and one-time effects | [session_host_ownership_and_effects](../tests/SessionHostTests.h), `lan_gameplay_authority`, `redstone_lan_atomic_motion` |
 | Travel with unacknowledged actions, early and stale packets, reconnect and LOD | `lan_replica_stream_lifecycle`, `lan_game_replica`, `lan_lod_subscription_replacement` |
 | Publication failure, retry, synchronous drain and reload | `session_tick_scheduling_and_input`, `game_session_flow`, `survival_progression_persistence_and_recovery` |

@@ -192,11 +192,11 @@ bool GameSession::pluginLocateStructure(uint32_t dim,const std::string& key,int3
 
 bool GameSession::pluginEmitParticle(const MC_ParticleEmission& e){
     if((!terrainGenerated&&!hostingLan())||!e.particle||!Plugins::content().extensions.particles.count(e.particle)||(!e.local_only&&lanJoining))return false;
-    if(e.dimension==static_cast<uint32_t>(dimension)&&!particles.emitPlugin(e))return false;
+    if(e.dimension==static_cast<uint32_t>(dimension)&&!presentation.emitPlugin(e))return false;
     if(!e.local_only)for(auto [peer, guest] : guests.ordered()){if(e.dimension!=static_cast<uint32_t>(guest.profile.dimension))continue;Lan::Writer writer;Lan::writeDimension(writer,guest.profile.dimension);writer.u64(guest.chunkEpoch);writer.text(e.particle);writer.u32(e.count);for(double v:e.position)writer.f64(v);lanHost.send(peer,{Lan::MessageType::PluginParticle,0,std::move(writer.bytes)});}
     return true;
 }
 
 bool GameSession::pluginEmitParticleV2(const MC_ParticleInstanceV2& e) {
-    return e.dimension==static_cast<uint32_t>(dimension)&&particles.emitPluginV2(e);
+    return e.dimension==static_cast<uint32_t>(dimension)&&presentation.emitPlugin(e);
 }

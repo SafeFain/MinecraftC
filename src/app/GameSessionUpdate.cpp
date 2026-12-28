@@ -1,6 +1,5 @@
 #include "debug/PerformanceStages.h"
 #include "app/GameSession.h"
-#include "entity/EntityPresenter.h"
 
 #include "Config.h"
 #include "game/SurvivalSession.h"
@@ -90,11 +89,8 @@ void GameSession::simulationDebugKey(int key,int modifiers) {
 }
 
 glm::dvec3 GameSession::cameraOffset() const {
-    if(lanJoining || !presentation.hasPose || playerDead || isSleeping())return {};
-    const auto delta=presentation.current-presentation.previous;
-    if(glm::dot(delta,delta)>16 || glm::distance(presentedPlayer().getPosition(),presentation.current)>4)return {};
-    const double alpha=std::clamp(tickScheduler.elapsedTicks(),0.,1.);
-    return glm::mix(presentation.previous,presentation.current,alpha)-presentedPlayer().getPosition();
+    if (lanJoining || playerDead || isSleeping()) return {};
+    return presentation.cameraOffset(presentedPlayer().getPosition(), tickScheduler.elapsedTicks());
 }
 
 void GameSession::updatePlaying(
@@ -221,18 +217,7 @@ void GameSession::updatePlaying(
         const auto sliceStart = HostTickScheduler::Clock::now();
         if (!tickInProgress()) {
             if(!prepare())break;
-            // A suspended tick may move or delete actors before the next draw.
-            // Keep a compact presentation copy, never a second simulation.
-            if(!presentation.scene)
-                presentation.scene=std::make_unique<TickPresentation::Scene>(player,dayNightCycle(),weather(),fishing.view());
-            else {
-                auto& scene=*presentation.scene;
-                scene.actor=player;
-                scene.day=dayNightCycle();
-                scene.sky=weather();
-                scene.line=fishing.view();
-            }
-            if(const auto* presenter=entityPresenter())presenter->beginTick(entities());
+            presentation.beginTick(player, simulation(), fishing.view());
             // Peers are ordered by ID. Each queue retains the strictly increasing
             // action sequence accepted by applyLanAction.
             for (auto [peer, guest] : guests.ordered()) {
@@ -241,8 +226,7 @@ void GameSession::updatePlaying(
                 for(const auto& command:guest.pendingPluginCommands) {
                     if(command.epoch!=guest.chunkEpoch || guest.loading || guest.dead || guest.sleep)continue;
                     if(!Plugins::commandDispatcher() || !Plugins::commandDispatcher()(command.command)) {
-                        const Lan::ChatMessage message{Lan::ChatKind::Message,"","Plugin command unavailable or restricted to the host"};
-                        (void)lanHost.send(peer,{Lan::MessageType::Chat,0,Lan::encodeChat(message)});
+                        chat.commandUnavailable(peer);
                     }
                     if(!Plugins::runtimeFault().empty())return;
                 }
@@ -297,23 +281,11 @@ void GameSession::updatePlaying(
         processWorldEvents(feedback);
         processPlayerDeath(feedback);
     }
-    dt = std::min(dt, .1f);
-    particles.update(world(), player.getPosition(), dt, weather().rainGradient(),
-                     metadata().seed ^ survivalTicks(), dimension,
-                     dayNightCycle().evaluate().daylight);
-    for (auto& lightning : lightningEvents) lightning.seconds -= dt;
-    lightningEvents.erase(std::remove_if(
-        lightningEvents.begin(), lightningEvents.end(),
-        [](const LightningEvent& event) { return event.seconds <= 0.0f; }),
-        lightningEvents.end());
+    presentation.update(simulation(), player.getPosition(), std::min(dt, .1f), metadata().seed);
 
     if (!Plugins::runtimeFault().empty()) return;
     if (!tickInProgress()) {
-        if(const auto* presenter=entityPresenter()) {
-            const bool interpolate=presentation.hasPose && !simulationPaused() &&
-                glm::distance(player.getPosition(),presentation.current)<=4;
-            presenter->setInterpolation(interpolate?tickScheduler.elapsedTicks():1.);
-        }
+        presentation.interpolateEntities(simulation(), player.getPosition(), tickScheduler.elapsedTicks(), simulationPaused());
         if(!scenePublished)publishScene();
         persistence.recordPosition(dimension, player, simulation());
     }
@@ -359,12 +331,7 @@ void GameSession::processFishingFeedback(const Feedback& feedback) {
     for (const auto& event : fishingFeedback) {
         Lan::GameEvent remote; remote.kind = Lan::EventKind::Fishing; remote.dimension = dimension; remote.position = event.position; remote.flags = static_cast<uint8_t>(event.kind);
         broadcastGameEvent(remote);
-        if (feedback.playFishing && event.kind != FishingEventKind::Approach)
-            feedback.playFishing(event.kind);
-        if (event.kind == FishingEventKind::Splash || event.kind == FishingEventKind::Bite ||
-            event.kind == FishingEventKind::Approach) particles.emitFishingSplash(event.position,
-                event.kind == FishingEventKind::Bite);
-        if (event.kind == FishingEventKind::Bite && feedback.rumble) feedback.rumble(.4f,160);
+        presentation.presentFishing(event.kind, event.position, true, feedback);
     }
     fishingFeedback.clear();
 }
@@ -407,12 +374,10 @@ void GameSession::finishPendingTick() {
 
 bool GameSession::commitHostTick(const Feedback& feedback) {
     tickScheduler.commit(HostTickScheduler::Clock::now());
-    presentation.previous=presentation.hasPose?presentation.current:player.getPosition();
-    presentation.current=player.getPosition();
-    presentation.hasPose=true;
+    presentation.commitPose(player.getPosition());
     if (updatePortals(tickSeconds,feedback)) {
         if(services.flushPluginOperations && Plugins::runtimeFault().empty())services.flushPluginOperations();
-        presentation.hasPose=false;
+        presentation.invalidatePose();
         return false;
     }
     processGuestDeaths();
@@ -455,20 +420,19 @@ void GameSession::processWorldEvents(const Feedback& feedback) {
         for (const auto& position : runtime.entities.takeExplosionEvents()) {
             Lan::GameEvent event; event.kind = Lan::EventKind::Explosion; event.dimension = id; event.position = position;
             if (hostingLan()) broadcastGameEvent(event, false, true);
-            else if (id == dimension && lanEvents.size() < 256) lanEvents.push_back(event);
+            else if (id == dimension) presentation.enqueue(event);
         }
         for (const auto& sound : runtime.world.takeInteractionSounds()) {
             Lan::GameEvent event; event.kind = Lan::EventKind::Interaction; event.dimension = id; event.position = sound.position;
             event.flags = (sound.metal ? 1 : 0) | (sound.opening ? 2 : 0) | (sound.button ? 4 : 0);
             if (sound.workstation != 255) { event.kind = Lan::EventKind::Workstation; event.flags = sound.workstation; }
             if (hostingLan()) broadcastGameEvent(event, false, true);
-            else if (id == dimension && lanEvents.size() < 256) lanEvents.push_back(event);
+            else if (id == dimension) presentation.enqueue(event);
         }
     }
-    presentLanEvents(feedback); lanEventsSent = 0;
-    if(feedback.playExperience && player.experiencePickups()!=observedExperiencePickups)
-        feedback.playExperience(player.experienceLevelSounds()!=observedExperienceLevelSounds);
-    observedExperiencePickups=player.experiencePickups();observedExperienceLevelSounds=player.experienceLevelSounds();
+    presentation.presentEvents(dimension, player.getPosition(), feedback);
+    lanEventsSent = 0;
+    presentation.presentHostExperience(player, feedback);
 }
 
 void GameSession::processPlayerDeath(const Feedback& feedback) {
@@ -515,23 +479,12 @@ void GameSession::tickLightning(DimensionSimulation& runtime, const Feedback& fe
         const glm::ivec3 strike(x, strikeY, z);
         const auto affected = occupants(runtime.world.dimension());
         runtime.entities.strikeLightning(affected, strike);
-        const glm::dvec3 delta = glm::dvec3(strike) - player.getPosition();
-        const float distance = static_cast<float>(glm::length(delta));
-        if (feedback.playThunder)
-            feedback.playThunder(
-                std::clamp(static_cast<float>(delta.x) / 32.0f, -1.0f, 1.0f),
-                std::clamp(1.0f - distance / 160.0f, 0.18f, 1.0f));
-        if (feedback.rumble)
-            feedback.rumble(
-                std::clamp(1.0f - distance / 48.0f, .12f, .8f), 220);
+        if (&runtime == &simulation())
+            presentation.presentLightning(strike, player.getPosition(), feedback, false);
         if (world.getBlock(x, strikeY, z) == BlockId::AIR ||
             world.getBlock(x, strikeY, z) == BlockId::SNOW_LAYER)
             world.setBlock(x, strikeY, z, BlockId::FIRE);
         Lan::GameEvent remote; remote.kind = Lan::EventKind::Lightning; remote.dimension = runtime.world.dimension(); remote.position = strike;
         broadcastGameEvent(remote);
-        if (&runtime == &simulation()) {
-            lightningEvents.push_back({glm::dvec3(strike), 0.5f});
-            particles.appendLightning(glm::dvec3(strike));
-        }
     }
 }
