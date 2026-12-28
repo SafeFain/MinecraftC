@@ -43,7 +43,7 @@ interests, prioritizes nearby requests and limits work in flight.
 For local play the final gate checks the streaming target, nonempty completed
 chunk progress, idle workers and LOD coverage. A LAN host can still have guest
 jobs in flight. A joining client needs authoritative terrain before it can
-finish loading. The host dispatches `MC_WORLD_READY` at the gate.
+finish loading. The session dispatches `MC_WORLD_READY` when the gate opens.
 
 Rendering and simulation select separate chunk sets. A small view distance
 can leave the default eight-chunk simulation radius larger than the view.
@@ -60,55 +60,68 @@ submits the world through `GameScenePresenter`, draws `GameUiController`,
 presents and applies the frame limiter. Opening a local pause screen stops
 ordinary single-player simulation. Hosting keeps the room running.
 
-[GameSessionServices](../src/app/GameSessionServices.h) supplies optional worker
-and transport references and factories for dimensions and guests. The session
-owns factory results. Borrowed workers and transports must outlive it. Each
-[DimensionSimulation](../src/app/DimensionSimulation.h) retains its own store,
-world, entities, presenter, weather, daylight clock and tick count across travel.
+## GameSession
+
+[GameSession](../src/app/GameSession.h) connects input, simulation, networking
+and persistence. [Application::updateFrameState](../src/app/Application.cpp)
+polls LAN first, drains chat and handles connection or dimension changes.
+The next step depends on the local role.
+
+| Role | During play | During pause or loading |
+|---|---|---|
+| Single player | `updatePlaying` drives the authoritative host tick. | Pause stops gameplay. `advanceLoading` prepares the selected world or dimension. |
+| LAN host | The same tick advances the local player and admitted guests across occupied dimensions. | The room keeps running with local control disabled. Loading can progress in the same frame. |
+| LAN guest | Local input predicts movement. `updateReplica` presents the reconciled state. | A paused guest still updates its replica. Loading waits for world information, owner state and authoritative terrain. |
+
+[GameSessionServices](../src/app/GameSessionServices.h) can supply a worker
+pool, transports and factories. Borrowed services must outlive the session.
+[DimensionManager](../src/app/DimensionManager.h) owns each prepared
+[DimensionSimulation](../src/app/DimensionSimulation.h) and its world, entities,
+presenter and clocks. [SessionPersistence](../src/app/SessionPersistence.h)
+owns the primary store and metadata. See the [component map](game-session.md#component-map)
+for the other session components and their responsibilities.
 
 ### Host tick and continuation
 
 [HostTickScheduler](../src/app/HostTickScheduler.cpp) accumulates elapsed
-nanoseconds. At 20 Hz the host can start up to four ticks per frame. Resuming
-a suspended tick uses no new start. [DimensionStepper](../src/app/DimensionStepper.cpp)
-checks the 4 ms soft budget between units of work. Tuning lives in
-[Config.h](../src/Config.h). The [session guide](game-session.md)
-describes the ownership boundaries.
+nanoseconds. At 20 Hz the host can start up to four ticks per frame. The
+default 4 ms soft deadline and fluid budget are shared across that frame's
+work. See [Config.h](../src/Config.h) and the [host loop](../src/app/GameSessionUpdate.cpp).
 
-1. **Prepare terrain.** Update interests for occupied dimensions, consume worker
-   results and check the required chunks. Missing terrain delays the tick.
-   Entity synchronization merges prepared village spawn candidates on the owner.
-2. **Freeze input.** [SessionPresentation](../src/app/SessionPresentation.cpp) retains the scene.
-   Validate queued guest
-   commands and dispatch `MC_UPDATE_PRE`. [LocalTickInput](../src/app/LocalTickInput.cpp)
-   detaches the queued actions before callbacks run. New actions wait for the
-   next tick. Movement retains held values and consumes edges once.
-3. **Advance dimensions.** Entity and weather work precede block entities,
-   scheduled updates, circuit and piston reactions, fluids and random ticks.
-   A continuation keeps its phase and cursors. It resumes without applying
-   input twice. The previous complete scene remains available for drawing.
-4. **Commit.** Finish all occupied dimensions, handle portals and deaths and,
-   on normal completion, dispatch `MC_UPDATE_POST` and flush plugin operations.
-   Catch-up can publish LAN state between ticks. Pending [host events](game-session.md#stage-2-lan-host-events)
-   stop catch-up at commit so the next network poll can apply joins, departures
-   and input before another tick starts. Synchronous commands finish a pending
-   tick before [CommandExecutor](../src/app/CommandExecutor.cpp) reads or changes authority state.
+1. **Prepare terrain.** Process worker results and check the required chunks
+   for occupied dimensions. If terrain is missing, keep the elapsed time and
+   retry preparation before starting the tick.
+2. **Start once.** Save the presentation views, recheck queued guest plugin
+   commands and dispatch `MC_UPDATE_PRE`. Apply local input, sleep decisions,
+   daylight, movement, fishing and guest updates.
+3. **Advance dimensions.** [DimensionStepper](../src/app/DimensionStepper.cpp)
+   retains the phase and work cursors when a slice ends. A continuation
+   resumes here without consuming a new start or replaying input.
+4. **Commit once.** After every participant finishes its writes, publish block
+   transactions and increment each participating clock. `commitHostTick`
+   accounts for elapsed time, commits the player pose and checks portals.
+   On the normal path it processes deaths and effects, dispatches
+   `MC_UPDATE_POST` and flushes plugin operations.
 
-[Host ownership and world effects](game-session.md#host-ownership-and-world-effects)
-describes guest admission, snapshot publication and the shared tick and save
-rules for piston sweeps, drops and TNT. See
-[dimension, save and window lifetimes](game-session.md#dimension-save-and-window-lifetimes)
-for travel, inventory ownership and LOD worker cleanup.
+An overdue save or buffered host events can end catch-up after a commit.
+The [tick walkthrough](game-session.md#host-tick) explains which operations
+can run during a continuation and when a synchronous command or save must wait.
 
-For chat rate limits, command targets and interpolation see
-[chat, commands and presentation](game-session.md#chat-commands-and-presentation).
+### Presentation and LAN replication
 
-A guest follows the [replica path](../src/app/GameSessionClient.cpp).
-[ReplicaStream](../src/app/ReplicaStream.cpp) tracks the active terrain epoch,
-pending recovery requests and acknowledged actions.
-The client predicts local movement, reconciles host snapshots and builds
-local light and meshes. The host owns inventory transactions, entity decisions
-and block writes. See [LAN replication](lan-multiplayer.md#what-the-host-replicates).
+[GameScenePresenter](../src/app/GameScenePresenter.cpp) owns the camera.
+While a tick is suspended, [SessionPresentation](../src/app/SessionPresentation.h)
+supplies saved player, daylight, weather and fishing views. Entity capture
+waits for completion. Terrain rendering uses existing meshes. See
+[presentation reads](game-session.md#presentation-reads) for the distinction
+between `presentedPlayer()` and `playerState()`.
+
+The [LAN host](game-session.md#lan-host) buffers incoming gameplay packets
+during a suspended tick. Between ticks it can send player, entity and terrain updates.
+The [replica](game-session.md#replica-lifecycle) reconciles host snapshots,
+checks stream epochs and builds local lighting and meshes. The host decides
+inventory transactions, entity behavior and block writes. See
+[LAN replication](lan-multiplayer.md#what-the-host-replicates).
 
 ## Edits, workers and persistence
 
@@ -124,7 +137,9 @@ and block writes. See [LAN replication](lan-multiplayer.md#what-the-host-replica
   [CheckpointPublisher](../src/app/CheckpointPublisher.cpp) schedules an
   autosave after 30 seconds of accumulated play time. Capture waits for a
   completed tick. Immutable partition data can continue publishing while
-  later ticks run. A synchronous save finishes outstanding publication.
+  later ticks run. A synchronous save finishes outstanding
+  publication.
+  See [checkpoint capture and publication](game-session.md#checkpoint-capture-and-publication).
 - [Simulation checkpoints](../src/game/SimulationCheckpoint.h) stage partition
   files and publish a manifest. Recovery verifies the set before finishing
   renames. Piston motion and cross-dimension entity transfers use separate
