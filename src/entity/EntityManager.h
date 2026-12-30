@@ -29,7 +29,7 @@ struct EntitySnapshot;
 struct EntityDeathSnapshot;
 class Player;
 class IEntityPresentation;
-class World;
+class IEntityWorld;
 class Chunk;
 class SaveStore;
 
@@ -126,7 +126,7 @@ public:
         m_pvpEnabled = enabled; m_pvpPlayers = enabled ? std::move(players) : std::vector<EntityPlayerView>{};
     }
     bool arrowTouchesButton(const glm::ivec3& position) const;
-    explicit EntityManager(World& world) : m_world(world) {}
+    explicit EntityManager(IEntityWorld& world) : m_world(world) {}
 
     const EntityAiStats& aiStats() const { return m_aiStats; }
     void clear();
@@ -281,7 +281,7 @@ private:
     uint64_t m_spawnPlayerCursor = 0;
     bool m_pvpEnabled = false;
     std::vector<EntityPlayerView> m_pvpPlayers;
-    World& m_world;
+    IEntityWorld& m_world;
     std::vector<Entity> m_entities;
     std::map<uint64_t, std::pair<glm::dvec3, glm::vec3>> m_replicaTargets;
     std::vector<DeadEntityRender> m_deadEntityRenders;

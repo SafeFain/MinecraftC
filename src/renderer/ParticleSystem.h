@@ -14,7 +14,7 @@
 #include <cstddef>
 #include <map>
 
-class World;
+class IEnvironmentView;
 
 enum class ParticleKind : uint8_t {
     Rain, Snow, Lightning, BlockDebris, RainSplash, Trajectory, SkyMote,
@@ -80,7 +80,7 @@ public:
                             VisualQuality quality);
 
     void clear();
-    void update(World& world, const glm::dvec3& viewer, float dt,
+    void update(const IEnvironmentView& world, const glm::dvec3& viewer, float dt,
                 float rainIntensity, uint64_t seed,
                 DimensionId dimension = DimensionId::Overworld,
                 float daylight = 1.0f);
@@ -130,11 +130,11 @@ private:
 
     uint64_t randomBits();
     float randomFloat();
-    void emitWeatherParticle(World& world, const glm::dvec3& viewer,
+    void emitWeatherParticle(const IEnvironmentView& world, const glm::dvec3& viewer,
                              uint64_t seed);
 
-    void emitOverworldAmbient(World& world, const glm::dvec3& viewer,
+    void emitOverworldAmbient(const IEnvironmentView& world, const glm::dvec3& viewer,
                               uint64_t seed, bool firefly);
-    void emitCaveAmbient(World& world, const glm::dvec3& viewer,
+    void emitCaveAmbient(const IEnvironmentView& world, const glm::dvec3& viewer,
                          uint64_t seed, CaveAmbientKind kind);
 };

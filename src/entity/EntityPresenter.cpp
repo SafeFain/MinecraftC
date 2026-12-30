@@ -3,7 +3,7 @@
 #include "entity/EntityAttackTiming.h"
 #include "entity/EntityManager.h"
 #include "renderer/GameRenderer.h"
-#include "world/World.h"
+#include "world/WorldViews.h"
 
 #include <cmath>
 #include <string>
@@ -108,7 +108,7 @@ void EntityPresenter::capture(const EntityManager& entities) const {
 void EntityPresenter::render(IGameRenderer& renderer,
                              const glm::mat4& viewProjection,
                              const glm::dvec3& renderOrigin,
-                             const World& world) const {
+                             const ILightSampler& world) const {
     m_modelRegistry.beginFrame();
     for (const auto& entity : m_frame.actors) {
         glm::vec3 color = renderColor(entity.type);

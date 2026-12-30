@@ -17,7 +17,7 @@ struct GameSessionServices {
     Lan::Host* host = nullptr;
     Lan::Client* client = nullptr;
     std::function<std::unique_ptr<DimensionSimulation>(DimensionId)> dimension;
-    std::function<std::unique_ptr<LanPlayerRuntime>(World&,EntityManager&,Lan::PlayerProfile)> guest;
+    std::function<std::unique_ptr<LanPlayerRuntime>(IPlayerWorld&,EntityManager&,Lan::PlayerProfile)> guest;
     FishingSystem::Random fishingRandom;
     int simulationDistance=Config::SIMULATION_DISTANCE;
     std::function<void()> flushPluginOperations;

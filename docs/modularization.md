@@ -82,15 +82,20 @@ platform and graphics API rules.
 
 The save layer exposes separate contracts for world metadata, compatibility
 reports, and chunk load data. Catalog and menu headers use the compatibility
-and generation configuration data. Chunk streaming and persistence consume
-the chunk records. `SaveStore` still owns encoding, I/O, and recovery.
+and generation configuration data. Chunk streaming and persistence use
+[`IWorldStorage`](../src/world/WorldStorage.h). `SaveStore` owns encoding,
+I/O and recovery in `minecraftc_world_storage`. The client links
+`minecraftc_world_core` and storage separately. The core and its standalone
+link test can run without a file backend. See [world libraries](world-libraries.md)
+for dependency checks and the v27 cross-build test.
 The generation configuration and its fingerprint are independent of the
 plugin extension registry.
 
 `minecraftc_gameplay_rules` owns the item, block, inventory, recipe, and
 container rules that the transaction implementation needs. The focused `inventory_transaction_tests` target
 can exercise that contract without terrain generation or a running simulation.
-The existing SDL asset dependency still supplies block definition reads.
+The client asset store supplies block definition reads. Standalone callers
+can supply a local file.
 
 `ReplicaLodSubscriptions` owns client-side revisions, pending requests,
 and cancellation state. [ReplicaStream](game-session.md#replica-lifecycle)

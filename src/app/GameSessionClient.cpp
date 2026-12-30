@@ -110,7 +110,7 @@ void GameSession::applyReplicaState(const Lan::AuthorityState& state) {
 }
 
 namespace {
-void applyTerrain(World& world, ReplicaStream& stream, const ReplicaStream::Range& range) {
+void applyTerrain(WorldBlocks& world, WorldPresentation& presentation, ReplicaStream& stream, const ReplicaStream::Range& range) {
     for (int count = 0; count < 2; ++count) {
         auto message = stream.take();
         if (!message) break;
@@ -118,7 +118,7 @@ void applyTerrain(World& world, ReplicaStream& stream, const ReplicaStream::Rang
             const auto update = Lan::decodeLodUpdate(message->payload, true);
             if (update.dimension != range.dimension) continue;
             stream.lod().receive(update.key, update.revision, [&] {
-                world.applyReplicaLod(update.key, update.revision, update.columns);
+                presentation.applyReplicaLod(update.key, update.revision, update.columns);
             });
         } else if (message->type == Lan::MessageType::BlockTransaction) {
             const auto transaction = stream.assemble(message->payload);
@@ -215,7 +215,7 @@ void GameSession::pollReplica(double now) {
         const int cx = World::worldToChunkX(player.getPosition().x), cz = World::worldToChunkZ(player.getPosition().z);
         const int radius = std::clamp(Config::RENDER_DISTANCE, 2, 16);
         const ReplicaStream::Range range{dimension, cx, cz, radius};
-        applyTerrain(world(), replica, range);
+        applyTerrain(world(), world(), replica, range);
         size_t requested = 0;
         for (const auto* chunk : world().getActiveChunks()) {
             Lan::ChunkAddress address{dimension, chunk->cx, chunk->cz};

@@ -19,7 +19,7 @@
 #include "world/RegionGenerationData.h"
 
 class ChunkStore;
-class SaveStore;
+class IWorldStorage;
 
 struct ItemStack;
 
@@ -32,7 +32,7 @@ class WorldPersistence {
 public:
     explicit WorldPersistence(ChunkStore& chunks) : m_chunks(chunks) {}
 
-    void setSaveStore(SaveStore* store) { m_saveStore = store; }
+    void setSaveStore(IWorldStorage* store) { m_saveStore = store; }
 
     bool hasModifiedChunks() const {
         return !m_dirtyOverrideChunks.empty() || !m_dirtyBlockEntityChunks.empty() ||
@@ -160,7 +160,7 @@ private:
 
     std::function<void(glm::ivec3)> m_containerChange;
     ChunkStore& m_chunks;
-    SaveStore* m_saveStore = nullptr;
+    IWorldStorage* m_saveStore = nullptr;
 
     std::set<std::tuple<int,int,int>> m_persistentLeaves;
     std::unordered_map<std::pair<int, int>, OverrideMap, PairHash> m_blockOverrides;

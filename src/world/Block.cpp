@@ -131,7 +131,12 @@ const std::unordered_map<std::string, BlockId>& blockNames() {
 }
 
 std::string readTextFile(const std::filesystem::path& path) {
+#ifdef MINECRAFTC_WORLD_ONLY
+    std::ifstream stream(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+#else
     try{return AssetStore::readTextPath(path);}catch(const std::exception&){return {};}
+#endif
 }
 
 bool quotedField(const std::string& object, const char* field, std::string& value) {

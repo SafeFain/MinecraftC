@@ -121,7 +121,7 @@ bool GameSession::pluginActionTarget(uint64_t id,const std::string& key,bool pre
     if(p->gameMode()==GameMode::Survival&&action.durability&&!getItemProps(p->activeItem().id).maxDurability)return true;
     if(action.kind==MC_ACTION_TRAVEL){if(p->pluginCooldown(key)>0)return true;out.dimension=Plugins::resolveDimension(action.dimension);out.valid=out.dimension!=dim;return true;}
     if(action.target||action.contextual()){
-        struct Reader{World* world;uint32_t samples=0;} reader{&terrain};
+        struct Reader{const IEnvironmentView* world;uint32_t samples=0;} reader{&terrain};
         MC_ActionViewV2 view{};view.size=sizeof(view);auto& base=view.base;base.size=sizeof(base);base.dimension=dim;base.player_id=id;base.item=static_cast<uint16_t>(p->activeItem().id);
         const auto eye=p->getEyePosition(),position=p->getPosition();const auto direction=p->getForward();
         for(int i=0;i<3;++i){base.position[i]=position[i];base.eye[i]=eye[i];base.forward[i]=direction[i];}
@@ -136,7 +136,7 @@ bool GameSession::pluginActionTarget(uint64_t id,const std::string& key,bool pre
         for(int i=0;i<3;++i)view.spawn[i]=spawn[i];
         view.layers=[](void* data,int32_t x,int32_t z,MC_ActionLayer* layers,uint32_t capacity,uint32_t* count)->int32_t{
             auto& r=*static_cast<Reader*>(data);try {if(!count||!layers||std::abs(int64_t(x))>30000000||std::abs(int64_t(z))>30000000||++r.samples>65536)return -1;
-            const auto result=r.world->generator().sampleGenerationLayers(x,z);*count=static_cast<uint32_t>(result.size());
+            const auto result=r.world->terrainLayers(x,z);*count=static_cast<uint32_t>(result.size());
             if(capacity<result.size())return -1;
             for(size_t i=0;i<result.size();++i)layers[i]={result[i].bottom,result[i].top,result[i].present,result[i].biome};return 0;
             }catch(...){return -1;}

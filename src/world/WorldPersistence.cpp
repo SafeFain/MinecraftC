@@ -4,7 +4,7 @@
 
 #include "Config.h"
 #include "debug/Log.h"
-#include "game/SaveStore.h"
+#include "world/WorldStorage.h"
 #include "world/BlockEntityLogic.h"
 #include "world/Chunk.h"
 #include "world/ChunkStore.h"

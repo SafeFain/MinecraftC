@@ -48,6 +48,14 @@ jobs:
       - name: Read project version
         shell: bash
         run: cmake -P tools/ci_version.cmake
+      - name: Build and test world libraries before graphics setup
+        run: |
+          cmake -S . -B build-world -DCMAKE_BUILD_TYPE=Release \
+            "-DCMAKE_CXX_COMPILER_LAUNCHER=${{ env.MINECRAFTC_COMPILER_LAUNCHER }}" \
+            -DMINECRAFTC_WORLD_ONLY=ON -DMINECRAFTC_FETCH_DEPENDENCIES=ON \
+            -DCMAKE_DISABLE_FIND_PACKAGE_Vulkan=ON -DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON
+          cmake --build build-world -j4
+          ctest --test-dir build-world --output-on-failure
       - name: Install graphics and virtual-display dependencies
         run: sudo apt-get update && sudo apt-get install -y glslc libvulkan-dev mesa-vulkan-drivers xorg-dev xvfb libwayland-dev libxkbcommon-dev wayland-protocols extra-cmake-modules
       - name: Select GCC 14 for modules
@@ -66,6 +74,8 @@ jobs:
           -DCMAKE_INSTALL_MESSAGE=NEVER -DMINECRAFTC_VULKAN_TESTS=ON
       - name: Build
         run: cmake --build build-ci -j4
+      - name: Round-trip v27 saves between client and standalone builds
+        run: python3 tools/check_world_interop.py build-ci/client_world_storage_tests build-world/world_storage_tests
       - name: Compiler cache statistics
         continue-on-error: true
         if: ${{ !cancelled() && env.SCCACHE_PATH != '' }}

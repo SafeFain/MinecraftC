@@ -34,7 +34,7 @@ struct SessionScenarioContext : std::enable_shared_from_this<SessionScenarioCont
         result.dimension=[self](DimensionId id) {
             auto runtime=std::make_unique<DimensionSimulation>();self->dimensions[id]=runtime.get();return runtime;
         };
-        result.guest=[self](World& world,EntityManager& entities,Lan::PlayerProfile profile) {
+        result.guest=[self](IPlayerWorld& world,EntityManager& entities,Lan::PlayerProfile profile) {
             auto runtime=std::make_unique<LanPlayerRuntime>(world,entities,std::move(profile));
             self->guests[&runtime->player]=runtime.get();return runtime;
         };

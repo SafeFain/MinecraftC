@@ -5,7 +5,7 @@
 #include "world/BlockLightLogic.h"
 #include "world/Chunk.h"
 #include "world/ChunkStore.h"
-#include "world/World.h"
+#include "world/ChunkCoordinates.h"
 
 #include <algorithm>
 #include <array>
@@ -21,7 +21,7 @@ void WorldLighting::rebuild() {
         if (!m_lightDirty) return;
         auto findCell=[&](int wx,int y,int wz) -> std::pair<Chunk*,glm::ivec3> {
             if(!Config::isValidWorldY(y)) return {nullptr,glm::ivec3(0)};
-            const int cx=World::worldToChunkX(wx),cz=World::worldToChunkZ(wz);
+            const int cx=ChunkCoordinates::worldToChunkX(wx),cz=ChunkCoordinates::worldToChunkZ(wz);
             Chunk* chunk=store.findUnlocked(cx,cz);
             if(chunk==nullptr||!chunk->generated.load()) return {nullptr,glm::ivec3(0)};
             return {chunk,{wx-cx*Config::CHUNK_SIZE_X,y,wz-cz*Config::CHUNK_SIZE_Z}};
@@ -170,7 +170,7 @@ void WorldLighting::updateLightingBatch(
         if (positions.empty()) return;
         auto findCell=[&](int wx,int y,int wz)->std::pair<Chunk*,glm::ivec3>{
             if(!Config::isValidWorldY(y))return {nullptr,glm::ivec3(0)};
-            const int cx=World::worldToChunkX(wx),cz=World::worldToChunkZ(wz);
+            const int cx=ChunkCoordinates::worldToChunkX(wx),cz=ChunkCoordinates::worldToChunkZ(wz);
             Chunk* chunk=store.findUnlocked(cx,cz);
             if(chunk==nullptr||!chunk->generated.load())
                 return {nullptr,glm::ivec3(0)};
@@ -262,7 +262,7 @@ void WorldLighting::updateLightingBatch(
     updateChannel(true,skyRemoval,skyAddition);
     for(Chunk* chunk:changed)chunk->markDirty();
     for(const glm::ivec3& position : positions){
-        const int cx=World::worldToChunkX(position.x),cz=World::worldToChunkZ(position.z);
+        const int cx=ChunkCoordinates::worldToChunkX(position.x),cz=ChunkCoordinates::worldToChunkZ(position.z);
         const int lx=position.x-cx*Config::CHUNK_SIZE_X;
         const int lz=position.z-cz*Config::CHUNK_SIZE_Z;
         if(lx==0){Chunk* n=store.findUnlocked(cx-1,cz);if(n)n->markDirty();}

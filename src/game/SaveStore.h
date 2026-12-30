@@ -3,7 +3,7 @@
 #include "game/ChunkSaveData.h"
 #include "game/WorldCompatibility.h"
 #include "game/WorldMetadata.h"
-#include "world/PistonMotion.h"
+#include "world/WorldStorage.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -18,7 +18,7 @@
 // Recovery is an explicit decoding policy; ordinary reads remain strict.
 enum class SaveReadPolicy { Strict, RecoverPlugins };
 
-class SaveStore {
+class SaveStore : public IWorldStorage {
 public:
     static constexpr const char* RECOVERY_SPAWN_MARKER=".recovery-safe-spawn";
     explicit SaveStore(std::filesystem::path worldDirectory,
@@ -28,32 +28,35 @@ public:
     // Convert one known durable partition, or copy a private file unchanged.
     void recoverFileTo(const std::filesystem::path& relative, const std::filesystem::path& destination) const;
 
-    const std::filesystem::path& worldDirectory() const { return m_worldDirectory; }
+    std::shared_ptr<const IWorldStorage> workerSession() const override {
+        return std::make_shared<SaveStore>(*this);
+    }
+    const std::filesystem::path& worldDirectory() const override { return m_worldDirectory; }
     bool exists() const;
-    void indexNetherPortal(const glm::ivec3&) const;
-    std::vector<glm::ivec3> netherPortalsNear(const glm::dvec3&,int radius) const;
+    void indexNetherPortal(const glm::ivec3&) const override;
+    std::vector<glm::ivec3> netherPortalsNear(const glm::dvec3&,int radius) const override;
     void validatePluginFiles() const;
     void saveMetadata(const WorldMetadata& metadata) const;
     // Inspection reports incompatibility without loading or writing the world.
     WorldMetadata loadMetadata(bool inspection = false) const;
     void saveChunkOverrides(int chunkX, int chunkZ,
-                            const std::vector<BlockOverride>& overrides) const;
-    std::vector<BlockOverride> loadChunkOverrides(int chunkX, int chunkZ) const;
+                            const std::vector<BlockOverride>& overrides) const override;
+    std::vector<BlockOverride> loadChunkOverrides(int chunkX, int chunkZ) const override;
     void saveGeneratedChunk(int chunkX, int chunkZ,
                             const std::vector<uint16_t>& blocks,
-                            uint32_t generationVersion,uint64_t generationFingerprint=0) const;
+                            uint32_t generationVersion,uint64_t generationFingerprint=0) const override;
     std::optional<std::vector<uint16_t>> loadGeneratedChunk(
-        int chunkX, int chunkZ, uint32_t generationVersion,uint64_t generationFingerprint=0) const;
+        int chunkX, int chunkZ, uint32_t generationVersion,uint64_t generationFingerprint=0) const override;
     ChunkLoadBundle loadChunkLoadBundle(
-        int chunkX, int chunkZ, uint32_t generationVersion,uint64_t generationFingerprint=0) const;
-    void savePistonMotion(const Redstone::PistonMotion&) const;
-    void erasePistonMotion(uint64_t id) const;
-    std::vector<Redstone::PistonMotion> loadPistonMotions() const;
+        int chunkX, int chunkZ, uint32_t generationVersion,uint64_t generationFingerprint=0) const override;
+    void savePistonMotion(const Redstone::PistonMotion&) const override;
+    void erasePistonMotion(uint64_t id) const override;
+    std::vector<Redstone::PistonMotion> loadPistonMotions() const override;
     void saveBlockEntities(int chunkX, int chunkZ,
                            const std::vector<PersistedBlockEntity>& entities,
-                           const std::vector<SavedBlockTick>& ticks={}) const;
+                           const std::vector<SavedBlockTick>& ticks={}) const override;
     std::vector<PersistedBlockEntity> loadBlockEntities(int chunkX, int chunkZ,
-        std::vector<SavedBlockTick>* ticks=nullptr) const;
+        std::vector<SavedBlockTick>* ticks=nullptr) const override;
     void saveChunkEntities(int chunkX, int chunkZ,
                            const std::vector<WorldMetadata::PersistedEntity>& entities) const;
     std::vector<WorldMetadata::PersistedEntity> loadChunkEntities(int chunkX, int chunkZ) const;

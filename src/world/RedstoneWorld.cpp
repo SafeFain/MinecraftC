@@ -1,8 +1,8 @@
-#include "world/World.h"
+#include "world/WorldBlocks.h"
 #include "threading/ParallelRead.h"
 #include "debug/Log.h"
 #include "game/DimensionRules.h"
-#include "game/SaveStore.h"
+#include "world/WorldStorage.h"
 #include "world/RedstoneBlocks.h"
 #include "world/RedstoneWiring.h"
 #include "world/BlockEntityLogic.h"
@@ -37,7 +37,7 @@ private:
 };
 }
 
-void World::registerRedstone(const glm::ivec3& p,BlockId id,bool notifyObservers,const std::vector<uint8_t>* saved) {
+void WorldBlocks::registerRedstone(const glm::ivec3& p,BlockId id,bool notifyObservers,const std::vector<uint8_t>* saved) {
     const auto key=Redstone::position(p);
     if(!m_redstone.publishing) {
         const auto existing=m_redstone.nodes.find(key);
@@ -80,7 +80,7 @@ void World::registerRedstone(const glm::ivec3& p,BlockId id,bool notifyObservers
     }
     if(notifyObservers && !m_redstone.publishing)notifyRedstoneObservers(key);
 }
-void World::notifyRedstoneObservers(Position key) {
+void WorldBlocks::notifyRedstoneObservers(Position key) {
     for(uint8_t face=0;face<6;++face) {
         const auto neighbor=key+Redstone::offset(static_cast<Face>(face));
         const auto found=m_redstone.nodes.find(neighbor);
@@ -103,7 +103,7 @@ void World::notifyRedstoneObservers(Position key) {
         }
     }
 }
-void World::redstoneChanged(const glm::ivec3& p,BlockId previous,BlockId current) {
+void WorldBlocks::redstoneChanged(const glm::ivec3& p,BlockId previous,BlockId current) {
     if(!m_redstone.publishing) {
         // External edits are observed immediately, independently of any staged
         // internal transition at this position.
@@ -153,7 +153,7 @@ void World::redstoneChanged(const glm::ivec3& p,BlockId previous,BlockId current
     }
 }
 
-uint8_t World::redstoneOutput(const glm::ivec3& p,Face face,bool wire,bool& known) const {
+uint8_t WorldBlocks::redstoneOutput(const glm::ivec3& p,Face face,bool wire,bool& known) const {
     if(!dimensionRules(dimension()).contains(p.y))return 0;
     const auto loaded=getLoadedBlock(p.x,p.y,p.z);
     if(!loaded){known=false;return 0;}
@@ -178,7 +178,7 @@ uint8_t World::redstoneOutput(const glm::ivec3& p,Face face,bool wire,bool& know
     }
     return Redstone::output(*state,face,Redstone::opposite(state->facing)).weak;
 }
-uint8_t World::redstoneConducted(const glm::ivec3& p,bool strongOnly,bool& known) const {
+uint8_t WorldBlocks::redstoneConducted(const glm::ivec3& p,bool strongOnly,bool& known) const {
     const auto conductor=getLoadedBlock(p.x,p.y,p.z);
     if(!conductor){if(dimensionRules(dimension()).contains(p.y))known=false;return 0;}
     if(!Redstone::conductive(*conductor))return 0;
@@ -207,7 +207,7 @@ uint8_t World::redstoneConducted(const glm::ivec3& p,bool strongOnly,bool& known
     }
     return power;
 }
-uint8_t World::redstoneReceived(const glm::ivec3& p,bool wire,bool& known) const {
+uint8_t WorldBlocks::redstoneReceived(const glm::ivec3& p,bool wire,bool& known) const {
     uint8_t power=0;
     const auto receiver=Redstone::blockState(getBlock(p.x,p.y,p.z));
     for(uint8_t raw=0;raw<6;++raw) {
@@ -221,18 +221,18 @@ uint8_t World::redstoneReceived(const glm::ivec3& p,bool wire,bool& known) const
     return power;
 }
 
-void World::touchRedstoneOre(const glm::ivec3& p) {
+void WorldBlocks::touchRedstoneOre(const glm::ivec3& p) {
     const auto id=getLoadedBlock(p.x,p.y,p.z);
     if(id && Redstone::native(*id) && Redstone::ore(Redstone::nativeSlot(*id)) && !Redstone::litOre(*id))
         setBlock(p.x,p.y,p.z,static_cast<BlockId>(unsigned(*id)+2));
 }
-bool World::placeRedstone(const glm::ivec3& p,BlockId id) {
+bool WorldBlocks::placeRedstone(const glm::ivec3& p,BlockId id) {
     const auto state=Redstone::blockState(id);if(!state)return false;
     if(!dimensionRules(dimension()).contains(p.y) || getLoadedBlock(p.x,p.y,p.z)!=BlockId::AIR)return false;
     if (Redstone::thin(state->kind)) return placePlayerBlock(p,id);
     setBlock(p.x,p.y,p.z,id);return true;
 }
-bool World::interactRedstone(const glm::ivec3& p) {
+bool WorldBlocks::interactRedstone(const glm::ivec3& p) {
     touchRedstoneOre(p);
     const auto queued=m_redstone.externalEdits.find(Redstone::position(p));
     auto state=Redstone::blockState(queued==m_redstone.externalEdits.end()?getBlock(p.x,p.y,p.z):queued->second);if(!state)return false;
@@ -244,7 +244,7 @@ bool World::interactRedstone(const glm::ivec3& p) {
     setBlock(p.x,p.y,p.z,Redstone::block(*state));
     m_interactionSounds.push_back({p,false,state->alternate,true});return true;
 }
-void World::publishRedstone(Position p,const Redstone::State& state) {
+void WorldBlocks::publishRedstone(Position p,const Redstone::State& state) {
     const auto id=Redstone::block(state);
     const auto previous=getLoadedBlock(p.x,p.y,p.z);
     if(!previous)return;
@@ -260,7 +260,7 @@ void World::publishRedstone(Position p,const Redstone::State& state) {
     m_redstone.staged[p]=id;
 }
 
-bool World::tickRedstone(RedstoneWorkBudget budget) {
+bool WorldBlocks::tickRedstone(RedstoneWorkBudget budget) {
     if(m_replicaMode)return true;
     FlagScope evaluating(m_redstone.evaluating);
     size_t work=budget.propagation;
@@ -509,11 +509,11 @@ bool World::tickRedstone(RedstoneWorkBudget budget) {
                 }
                 if(state.kind==Kind::Comparator) {
                     auto containerPosition=rear;
-                    auto container=static_cast<const World*>(this)->getBlockEntity(rear);
+                    auto container=static_cast<const WorldBlocks*>(this)->getBlockEntity(rear);
                     if(!container && behind && Redstone::conductive(*behind) && inputs.rear<15) {
                         const auto farther=rear-Redstone::vector(Redstone::offset(state.facing));
                         if(!getLoadedBlock(farther.x,farther.y,farther.z) && dimensionRules(dimension()).contains(farther.y))known=false;
-                        else {containerPosition=farther;container=static_cast<const World*>(this)->getBlockEntity(farther);}
+                        else {containerPosition=farther;container=static_cast<const WorldBlocks*>(this)->getBlockEntity(farther);}
                     }
                     if(container && (container->type==BlockEntityType::Chest || container->type==BlockEntityType::Furnace || container->type==BlockEntityType::BrewingStand)) {
                         const auto key=Redstone::position(containerPosition);
@@ -692,10 +692,10 @@ bool World::tickRedstone(RedstoneWorkBudget budget) {
 }
 
 
-bool World::pistonReserved(const glm::ivec3& p) const {
+bool WorldBlocks::pistonReserved(const glm::ivec3& p) const {
     return m_redstone.reservations.count(Redstone::position(p))!=0;
 }
-bool World::chunkPinned(int cx,int cz) const {
+bool WorldBlocks::chunkPinned(int cx,int cz) const {
     if(m_redstone.phase!=RedstoneWorldState::Phase::Ready)return true;
     if(m_replicaMode)for(const auto& motion:m_redstone.motions)for(const auto& edit:motion.edits())
         if(worldToChunkX(edit.first.x)==cx && worldToChunkZ(edit.first.z)==cz)return true;
@@ -703,7 +703,13 @@ bool World::chunkPinned(int cx,int cz) const {
         if(worldToChunkZ(it->first.z)==cz)return true;
     return false;
 }
-bool World::BlockEditBatch::commit() {
+bool WorldBlocks::applyExplosion(const std::vector<glm::ivec3>& positions) {
+    auto batch = beginBlockEditBatch(BlockEditMode::Explosion);
+    for (const auto& p : positions) batch.setBlock(p, BlockId::AIR);
+    return batch.commit();
+}
+
+bool WorldBlocks::BlockEditBatch::commit() {
     if ((world.redstoneTickPending() && !world.m_runningInteractive) || world.m_replicaMode) return false;
     if(mode==BlockEditMode::Normal && edits.size()>1)return false;
     if(mode==BlockEditMode::Bulk && edits.size()>Config::BULK_EDIT_SLICE)return false;
@@ -775,7 +781,7 @@ bool World::BlockEditBatch::commit() {
     return true;
 }
 
-void World::applyBlockTransaction(const std::map<Position,BlockId>& edits,BlockEditMode mode) {
+void WorldBlocks::applyBlockTransaction(const std::map<Position,BlockId>& edits,BlockEditMode mode) {
     if(mode==BlockEditMode::Normal && edits.size()==1) {
         const auto& [p,id]=*edits.begin();
         setBlock(p.x,p.y,p.z,id);
@@ -863,7 +869,7 @@ Redstone::PushReaction pistonReaction(BlockId id) {
     return Reaction::Move;
 }
 }
-bool World::startPiston(Position p,bool extending) {
+bool WorldBlocks::startPiston(Position p,bool extending) {
     if(pistonReserved(Redstone::vector(p)) || m_redstone.motions.size()>=4096)return false;
     const auto id=getLoadedBlock(p.x,p.y,p.z);const auto state=id?Redstone::blockState(*id):std::nullopt;
     if(!state || state->kind!=Kind::Piston)return false;
@@ -872,7 +878,7 @@ bool World::startPiston(Position p,bool extending) {
     const auto query=[&](Position q)->std::optional<Redstone::PushCell> {
         if(!dimensionRules(dimension()).contains(q.y)||pistonReserved(Redstone::vector(q)))return {};
         const auto block=getLoadedBlock(q.x,q.y,q.z);if(!block)return {};
-        const auto* entity=static_cast<const World*>(this)->getBlockEntity(Redstone::vector(q));
+        const auto* entity=static_cast<const WorldBlocks*>(this)->getBlockEntity(Redstone::vector(q));
         const auto reaction=entity && entity->type!=BlockEntityType::Redstone?Redstone::PushReaction::Block:pistonReaction(*block);
         return Redstone::PushCell{static_cast<uint16_t>(*block),reaction};
     };
@@ -915,7 +921,7 @@ bool World::startPiston(Position p,bool extending) {
     m_interactionSounds.push_back({Redstone::vector(p),false,extending,false,static_cast<uint8_t>(extending?5:6)});
     return true;
 }
-bool World::tickPistons(size_t& work) {
+bool WorldBlocks::tickPistons(size_t& work) {
     while(m_redstone.motionRemaining && work) {
         --work;--m_redstone.motionRemaining;
         auto& index=m_redstone.motionCursor;
@@ -970,7 +976,7 @@ bool World::tickPistons(size_t& work) {
     m_redstone.requestCursor=0;m_redstone.pistonRequests.clear();return true;
 }
 
-std::vector<BlockCollisionBox> World::collisionBoxesAt(const glm::ivec3& p) const {
+std::vector<BlockCollisionBox> WorldBlocks::collisionBoxesAt(const glm::ivec3& p) const {
     const auto fixed=blockCollisionBoxes(getBlock(p.x,p.y,p.z));
     std::vector<BlockCollisionBox> result(fixed.boxes.begin(),fixed.boxes.begin()+fixed.count);
     for(const auto& motion:pistonMotions()) {
@@ -990,7 +996,7 @@ std::vector<BlockCollisionBox> World::collisionBoxesAt(const glm::ivec3& p) cons
     return result;
 }
 
-void World::retireRedstoneChunkUnlocked(int cx,int cz,bool keepWarm) {
+void WorldBlocks::retireRedstoneChunkUnlocked(int cx,int cz,bool keepWarm) {
     m_redstone.atomicMeshes.erase({cx,cz});
     for(auto it=m_redstone.containerSignals.lower_bound({cx*16,Config::WORLD_MIN_Y,INT_MIN});it!=m_redstone.containerSignals.end() && it->first.x<(cx+1)*16;) {
         if(worldToChunkZ(it->first.z)==cz)it=m_redstone.containerSignals.erase(it);else ++it;

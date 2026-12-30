@@ -9,7 +9,8 @@
 #include "entity/ProjectileCollision.h"
 
 #include "player/Player.h"
-#include "world/World.h"
+#include "world/WorldAccess.h"
+#include "world/Chunk.h"
 #include "game/SurvivalSession.h"
 #include "game/SurvivalRules.h"
 #include "game/ExperienceRewards.h"
@@ -37,7 +38,7 @@ uint32_t hash32(uint32_t value) {
 }
 
 std::pair<int,int> entityChunk(const glm::dvec3& position) {
-    return {World::worldToChunkX(position.x), World::worldToChunkZ(position.z)};
+    return {ChunkCoordinates::worldToChunkX(position.x), ChunkCoordinates::worldToChunkZ(position.z)};
 }
 
 NullEntityPresentation& nullPresentation() {
@@ -228,7 +229,7 @@ void EntityManager::syncChunks() {
             }
             bool nativePopulation=m_world.dimension()==DimensionId::Nether;
             if(nativePopulation) {
-                for(const auto& structure:m_world.generator().nether().structuresAt(key.first*16+8,key.second*16+8)) {
+                for(const auto& structure:m_world.netherTerrain().structuresAt(key.first*16+8,key.second*16+8)) {
                     if(structure.kind>=NetherStructureKind::Fossil)continue;
                     for(int i=0;i<3;++i) {
                         const auto position=glm::dvec3(structure.anchor)+(structure.kind==NetherStructureKind::Fortress?glm::dvec3(i*8-8+.5,1,.5):glm::dvec3(i==1?10.5:-9.5,1,i==2?10.5:-9.5));
@@ -585,7 +586,7 @@ void EntityManager::spawnAroundPlayer(
         }
         return;
     }
-    if(slimeOnly && !isSlimeChunk(m_world.generator().getSeed(),World::worldToChunkX(x),World::worldToChunkZ(z)))return;
+    if(slimeOnly && !isSlimeChunk(m_world.terrainSeed(),ChunkCoordinates::worldToChunkX(x),ChunkCoordinates::worldToChunkZ(z)))return;
     int surface = -1;
     const int scanTop = slimeOnly?std::min(38,int(std::floor(playerPosition.y))+7):m_world.dimension()==DimensionId::Nether?std::min(110,int(std::floor(playerPosition.y))+7):underground
         ? std::min(Config::WORLD_MAX_Y - 2,
@@ -614,7 +615,7 @@ void EntityManager::spawnAroundPlayer(
     if(slimeOnly){if(surface>=40)return;spawnMob(EntityType::Slime,{x+.5,double(surface),z+.5});return;}
     if (underground && m_world.hasSkyAccess(x, surface, z)) return;
     if(m_world.dimension()==DimensionId::Nether) {
-        const auto& generator=m_world.generator().nether();
+        const auto& generator=m_world.netherTerrain();
         EntityType native=EntityType::ZombifiedPiglin;
         switch(generator.biomeAt(x,z)) {
             case NetherBiome::Wastes:native=random%8==0?EntityType::Ghast:random%3==0?EntityType::Piglin:EntityType::ZombifiedPiglin;break;
@@ -657,8 +658,8 @@ bool EntityManager::exposedToSky(const Entity& entity) const {
     const int worldZ = static_cast<int>(std::floor(entity.position.z));
     const int headTop = static_cast<int>(std::floor(
         entity.position.y + entitySize(entity).y - 1e-6));
-    const int cx = World::worldToChunkX(static_cast<double>(worldX));
-    const int cz = World::worldToChunkZ(static_cast<double>(worldZ));
+    const int cx = ChunkCoordinates::worldToChunkX(static_cast<double>(worldX));
+    const int cz = ChunkCoordinates::worldToChunkZ(static_cast<double>(worldZ));
     const int lx = worldX - cx * Config::CHUNK_SIZE_X;
     const int lz = worldZ - cz * Config::CHUNK_SIZE_Z;
     const auto found = m_aiChunks.find({cx,cz});
@@ -1547,7 +1548,7 @@ void EntityManager::explode(const glm::dvec3& center,
     const int radius = destroysBlocks ? static_cast<int>(std::ceil(power)) : -1;
     const ItemStack diamondPick{ItemId::DIAMOND_PICKAXE, 1, 0};
     const glm::ivec3 blockCenter(glm::floor(center));
-    auto destruction=m_world.beginBlockEditBatch(BlockEditMode::Explosion);
+    std::vector<glm::ivec3> destruction;
     std::set<Redstone::Position> paired;
     for (int dy = -radius; dy <= radius; ++dy) {
         for (int dz = -radius; dz <= radius; ++dz) {
@@ -1607,11 +1608,11 @@ void EntityManager::explode(const glm::dvec3& center,
                 }
                 if(block==BlockId::FURNACE && m_world.gameRules().boolean(GameRuleId::BlockDrops))
                     if(auto* furnace=m_world.getBlockEntity(p)) {settleFurnaceExperience(glm::dvec3(p)+glm::dvec3(.5),furnace->furnaceExperience);furnace->furnaceExperience.clear();}
-                destruction.setBlock(p,BlockId::AIR);
+                destruction.push_back(p);
             }
         }
     }
-    if (!destruction.commit()) throw std::logic_error("Explosion targets changed before commit");
+    if (!m_world.applyExplosion(destruction)) throw std::logic_error("Explosion targets changed before commit");
     for (const glm::ivec3& p : chain) {
         // The TNT block was already cleared in the destruction loop above;
         // prime it now so a chain reaction actually propagates instead of

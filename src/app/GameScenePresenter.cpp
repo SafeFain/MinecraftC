@@ -18,7 +18,6 @@
 #include "renderer/Shadow.h"
 #include "ui/Menu.h"
 #include "world/ChunkMesh.h"
-#include "world/World.h"
 
 #include <algorithm>
 #include <cmath>
@@ -55,7 +54,7 @@ void GameScenePresenter::render(
 
         bool renderClouds=settings.renderClouds;
         if(session.activeDimension()==DimensionId::Nether) {
-            environment=netherEnvironment(session.worldState().generator().nether(),session.presentedPlayer().getPosition());
+            environment=netherEnvironment(session.worldState().netherTerrain(),session.presentedPlayer().getPosition());
             renderClouds=false;
         }
         environment=Plugins::applyEnvironment(environment,static_cast<uint32_t>(session.activeDimension()),renderClouds);
@@ -87,21 +86,21 @@ void GameScenePresenter::render(
         for (const Chunk* chunk : session.worldState().getActiveChunks())
             renderer.submitVoxelGiChunk(*chunk);
         renderer.endVoxelGiFrame();
-        const bool hasLod = session.worldState().lodEnabled() &&
-            !session.worldState().lodSubmissions().empty();
+        const bool hasLod = session.worldPresentation().lodEnabled() &&
+            !session.worldPresentation().lodSubmissions().empty();
         glm::mat4 lodVp = vp;
         Frustum lodFrustum;
         std::vector<const LodRenderSubmission*> visibleLod;
         if (hasLod) {
             const float lodFar = std::max(
-                session.worldState().lodDistanceChunks() * Config::CHUNK_SIZE_X + 64.0f,
+                session.worldPresentation().lodDistanceChunks() * Config::CHUNK_SIZE_X + 64.0f,
                 renderClouds ? Config::CLOUD_LOD_DISTANCE * 1.5f : 0.0f);
             lodVp = glm::perspective(
                 glm::radians(camera.fovDeg()), window.aspectRatio(),
                 8.0f, lodFar) * view;
             lodFrustum.extractFromVP(lodVp);
-            visibleLod.reserve(session.worldState().lodSubmissions().size());
-            for (const auto& lod : session.worldState().lodSubmissions()) {
+            visibleLod.reserve(session.worldPresentation().lodSubmissions().size());
+            for (const auto& lod : session.worldPresentation().lodSubmissions()) {
                 const glm::vec3 minimum(lod.model[3].x,
                     static_cast<float>(Config::WORLD_MIN_Y), lod.model[3].z);
                 const glm::vec3 maximum(minimum.x + lod.tileSize,
@@ -471,7 +470,7 @@ void GameScenePresenter::resetPlayerFeedback(
 }
 
 void GameScenePresenter::updateCamera(
-    const World& world, const Player& player, float dt, bool playerDead,
+    const IBlockView& world, const Player& player, float dt, bool playerDead,
     bool sleeping, const glm::ivec3& sleepBed,
     const glm::vec3& sleepFacing, float sleepProgress, glm::dvec3 interpolation,
     std::optional<glm::vec2> angles) {

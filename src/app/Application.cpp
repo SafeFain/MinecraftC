@@ -27,7 +27,6 @@
 #include "renderer/CameraEffects.h"
 #include "renderer/HeldItemRenderer.h"
 #include "Config.h"
-#include "world/World.h"
 #include "player/Player.h"
 #include "player/PlayerVisual.h"
 #include "player/PlayerRenderer.h"
@@ -1125,7 +1124,7 @@ private:
                 const size_t active=m_session.worldState().getActiveChunks().size();
                 sample.values[44]=double(active);
                 sample.values[45]=double(active)*Config::CHUNK_VOLUME*3./1048576.;
-                sample.values[46]=double(m_session.worldState().lodSubmissions().size());
+                sample.values[46]=double(m_session.worldPresentation().lodSubmissions().size());
             } else sample.values[44]=sample.values[45]=sample.values[46]=-1;
             sample.values[47]=runningScene>=0?double(runTick):-1;
             if(!playing || runningScene<0)sample.values[33]=sample.values[34]=Perf::missingPosition;

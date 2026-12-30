@@ -6,12 +6,28 @@
 #include <utility>
 
 #include "Config.h"
+#include "world/Block.h"
+#include "world/BlockLightLogic.h"
 
 class Chunk;
 class ChunkStore;
 class IChunkMeshDevice;
 class ThreadPool;
-class World;
+class WorldGenerator;
+
+class IMeshSource {
+public:
+    virtual ~IMeshSource() = default;
+    virtual bool redstoneTickPending() const = 0;
+    virtual std::set<std::pair<int, int>>& atomicMeshes() = 0;
+    virtual BlockId getBlock(int, int, int) const = 0;
+    virtual LightSample getLight(int, int, int) const = 0;
+    virtual const WorldGenerator& generator() const = 0;
+    virtual int centerChunkX() const = 0;
+    virtual int centerChunkZ() const = 0;
+    virtual int meshChunksPerFrame() const = 0;
+    virtual uint64_t currentFluidTick() const = 0;
+};
 
 // Owns the async chunk mesh pipeline: dirty-chunk collection, worker
 // dispatch, revision-checked GPU upload, synchronous fallback building, and
@@ -20,7 +36,7 @@ class World;
 // collection pass.
 class ChunkMeshPipeline {
 public:
-    ChunkMeshPipeline(World& world, ChunkStore& chunks)
+    ChunkMeshPipeline(const IMeshSource& world, ChunkStore& chunks)
         : m_world(world), m_chunks(chunks) {}
 
     void setThreadPool(ThreadPool* pool) { m_threadPool = pool; }
@@ -50,7 +66,7 @@ public:
     void releaseAllMeshes();
 
 private:
-    World& m_world;
+    const IMeshSource& m_world;
     ChunkStore& m_chunks;
     ThreadPool* m_threadPool = nullptr;
     IChunkMeshDevice* m_renderer = nullptr;

@@ -32,7 +32,7 @@ struct ColumnSource {
     std::set<uint32_t> columns;
     std::optional<std::vector<BlockOverride>> edits;
 };
-std::map<ChunkKey, ColumnSource> captureSources(const World& world, const LodTileKey& key) {
+std::map<ChunkKey, ColumnSource> captureSources(const WorldBlocks& world, const LodTileKey& key) {
     std::map<ChunkKey, ColumnSource> sources;
     const int cell = 1 << key.level;
     for (int z = 0; z < 16; ++z) for (int x = 0; x < 16; ++x) {

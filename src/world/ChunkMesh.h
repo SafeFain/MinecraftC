@@ -9,7 +9,7 @@
 #include <glm/glm.hpp>
 
 #include "Config.h"
-#include "renderer/RenderHandles.h"
+#include "world/MeshDevice.h"
 
 struct SurfaceClimate;
 

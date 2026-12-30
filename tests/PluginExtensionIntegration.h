@@ -81,6 +81,16 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
     Player player(world);player.setPosition({0,1,0});for(int frame=0;frame<2;++frame)entities.update(player,.1f,true,false,true,false);
     check(entities.entities().front().pluginState=="{\"behavior\":\"circle\"}","custom AI decision executes and persists output");
     check(entities.spawnMob(EntityType::Pig,{8,0,8})&&entities.entities().back().health==24,"builtin mob override applies at spawn");
+    struct FixedLight final : ILightSampler {
+        mutable unsigned samples = 0;
+        SmoothLightSample sampleLight(const glm::dvec3&) const override {
+            ++samples;
+            return {0.75f, 0.25f};
+        }
+    } lighting;
+    presenter.capture(entities);
+    presenter.render(renderer, glm::mat4(1.0f), glm::dvec3(0.0), lighting);
+    check(lighting.samples > 0, "entity presentation accepts an independent light sampler");
     const auto saved=entities.saveEntities();entities.clear();entities.loadEntities(saved);check(entities.entities().front().type==static_cast<EntityType>(5000),"entity manager save/load");
     MC_EntityIntent intent{};intent.size=sizeof(intent);intent.attack_player=UINT64_MAX;intent.state="{\"test\":1}";check(entities.pluginIntent(entities.entities().front().id,intent),"validated entity intent state");
     check(entities.saveEntities().front().pluginState==intent.state,"entity instance state persisted");

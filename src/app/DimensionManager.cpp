@@ -116,15 +116,15 @@ DimensionSimulation& DimensionManager::ensure(DimensionId target, WorldMetadata&
     return *runtime;
 }
 
-std::optional<glm::dvec3> DimensionManager::landing(World& terrain, DimensionId target, glm::ivec3 spawn,
+std::optional<glm::dvec3> DimensionManager::landing(WorldBlocks& terrain, WorldStreaming& stream, DimensionId target, glm::ivec3 spawn,
     std::optional<glm::dvec3> preferred, std::optional<glm::ivec3> bed) {
     const auto& definition=Plugins::dimensionContent(target);
     auto valid=[&](glm::dvec3 p) {
         for(int i=0;i<3;++i)if(!std::isfinite(p[i])||std::abs(p[i])>30000000)return false;
         if(p.y<Config::WORLD_MIN_Y||p.y+Config::PLAYER_HEIGHT>=Config::WORLD_MAX_Y)return false;
-        terrain.update(p);terrain.enqueueGeneration();
+        stream.update(p);stream.enqueueGeneration();
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(1500);
-        while(!terrain.isGeneratedAt(static_cast<int>(std::floor(p.x)),static_cast<int>(std::floor(p.z)))&&std::chrono::steady_clock::now()<deadline){terrain.waitForInitialGeneration(10);terrain.processCompletedGenerations(false);terrain.enqueueGeneration();}
+        while(!terrain.isGeneratedAt(static_cast<int>(std::floor(p.x)),static_cast<int>(std::floor(p.z)))&&std::chrono::steady_clock::now()<deadline){stream.waitForInitialGeneration(10);stream.processCompletedGenerations(false);stream.enqueueGeneration();}
         const glm::dvec3 lo=p-glm::dvec3(Config::PLAYER_WIDTH/2,0,Config::PLAYER_WIDTH/2),hi=p+glm::dvec3(Config::PLAYER_WIDTH/2,Config::PLAYER_HEIGHT,Config::PLAYER_WIDTH/2);
         bool support=false;
         for(int z=static_cast<int>(std::floor(lo.z));z<=static_cast<int>(std::floor(hi.z));++z)for(int x=static_cast<int>(std::floor(lo.x));x<=static_cast<int>(std::floor(hi.x));++x){
@@ -141,7 +141,7 @@ std::optional<glm::dvec3> DimensionManager::landing(World& terrain, DimensionId 
         }
         return support;
     };
-    if(bed){terrain.update(glm::dvec3(*bed));terrain.enqueueGeneration();terrain.waitForInitialGeneration(1500);terrain.processCompletedGenerations(false);const auto foot=terrain.validBedFoot(*bed);if(foot){const auto p=glm::dvec3(*foot)+glm::dvec3(.5,blockCollisionHeight(terrain.getBlock(foot->x,foot->y,foot->z))+.001,.5);if(valid(p))return p;}}
+    if(bed){stream.update(glm::dvec3(*bed));stream.enqueueGeneration();stream.waitForInitialGeneration(1500);stream.processCompletedGenerations(false);const auto foot=terrain.validBedFoot(*bed);if(foot){const auto p=glm::dvec3(*foot)+glm::dvec3(.5,blockCollisionHeight(terrain.getBlock(foot->x,foot->y,foot->z))+.001,.5);if(valid(p))return p;}}
     if(preferred&&valid(*preferred))return preferred;
     if(target==DimensionId::Nether||definition.sampleSpawn) {
         const auto sampled=terrain.generator().sampleDimensionSpawn();

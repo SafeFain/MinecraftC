@@ -23,14 +23,14 @@
 #include "game/CombatRules.h"
 
 namespace Redstone {struct PistonSweep;}
-class World;
+class IPlayerWorld;
 class EntityManager;
 struct PotionDefinition;
 
 class Player {
 public:
-    Player(World& world);
-    void bindWorld(World& world, EntityManager* entities);
+    Player(IPlayerWorld& world);
+    void bindWorld(IPlayerWorld& world, EntityManager* entities);
     MC_Event pluginEvent(MC_EventKind kind) const;
     const std::string& persistentIdentity() const {return m_persistentIdentity;}
     void setPersistentIdentity(std::string key) {m_persistentIdentity=std::move(key);}
@@ -215,7 +215,7 @@ public:
 
 private:
     bool m_authority = true;
-    World* m_world;
+    IPlayerWorld* m_world;
     std::function<void(const glm::ivec3&, BlockId)> m_blockBreakCallback;
     std::function<void(float)> m_damageCallback;
     std::function<void(const CombatFeedback&)> m_combatCallback;

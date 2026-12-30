@@ -67,6 +67,7 @@ set(MINECRAFTC_VULKAN_BACKEND_SOURCES
     src/renderer/backend/vulkan/VmaImplementation.cpp)
 add_library(minecraftc_platform STATIC
     src/platform/native/NativePlatform.cpp
+    src/platform/native/NativeFileOps.cpp
     src/platform/native/NativeDynamicLibrary.cpp
     src/platform/native/NativeAndroidPlugins.cpp
     src/platform/native/NativeNetworkSocket.cpp
@@ -170,11 +171,9 @@ target_link_libraries(minecraftc_gltf
     PUBLIC minecraftc_model_animation
     PRIVATE minecraftc_assets minecraftc_image_decoder)
 
+include(cmake/WorldSources.cmake)
 set(MINECRAFTC_TERRAIN_SOURCES
-    src/world/BiomeMap.cpp
-    src/world/HeightPipeline.cpp
-    src/world/Noise.cpp
-    src/world/OreGenerator.cpp)
+    ${MINECRAFTC_WORLD_TERRAIN})
 minecraftc_add_engine_library(minecraftc_terrain ${MINECRAFTC_TERRAIN_SOURCES})
 target_include_directories(minecraftc_terrain SYSTEM PUBLIC external/FastNoiseLite)
 target_link_libraries(minecraftc_terrain PUBLIC glm::glm)
@@ -200,46 +199,17 @@ set(MINECRAFTC_SIMULATION_COMMON_SOURCES
     src/entity/EntityReplication.cpp
     src/entity/GroundNavigation.cpp
     src/game/FishingSystem.cpp
-    src/game/SaveStore.cpp
-    src/game/SurvivalBlockLogic.cpp
     src/game/SurvivalSession.cpp
     src/game/SurvivalStats.cpp
     src/game/VillagerTrade.cpp
-    src/game/Weather.cpp
-    src/game/WorldCatalog.cpp
-    src/world/CaveGenerator.cpp
-    src/world/Chunk.cpp
-    src/world/ChunkMesh.cpp
-    src/world/ChunkStore.cpp
-    src/world/NetherGenerator.cpp
-    src/world/NetherPortal.cpp
-    src/world/NetherStructures.cpp
-    src/world/RegionGenerator.cpp
-    src/world/TreeGenerator.cpp
-    src/world/WorldPersistence.cpp)
-set(MINECRAFTC_SIMULATION_WORLD_SOURCES
+    src/game/WorldCatalog.cpp)
+set(MINECRAFTC_ACTOR_SOURCES
     src/entity/EntityBehavior.cpp
     src/entity/EntityExtensions.cpp
     src/entity/EntityManager.cpp
     src/entity/EntityNavigation.cpp
     src/entity/EntityVillageAi.cpp
-    src/player/Player.cpp
-    src/world/BuiltinPortalGeneration.cpp
-    src/world/ChunkMeshPipeline.cpp
-    src/world/SurfaceClimate.cpp
-    src/world/SurfaceClimate.h
-    src/world/ChunkStreamer.cpp
-    src/world/FluidScheduler.cpp
-    src/world/LodTerrainSystem.cpp
-    src/world/NetherPortalWorld.cpp
-    src/world/PluginGeneration.cpp
-    src/world/RedstoneWorld.cpp
-    src/world/StructureGenerator.cpp
-    src/world/World.cpp
-    src/world/WorldGenerator.cpp
-    src/world/WorldLighting.cpp
-    src/world/WorldReplication.cpp
-    src/world/WorldSimulation.cpp)
+    src/player/Player.cpp)
 
 function(minecraftc_link_simulation_dependencies target)
     target_link_libraries(${target}
@@ -248,22 +218,47 @@ function(minecraftc_link_simulation_dependencies target)
                 minecraftc_json minecraftc_log minecraftc_platform
                 minecraftc_plugin_runtime minecraftc_threading)
 endfunction()
-minecraftc_add_engine_library(minecraftc_simulation_common ${MINECRAFTC_SIMULATION_COMMON_SOURCES})
-minecraftc_enable_module_imports(minecraftc_simulation_common
-    src/game/SaveStore.cpp
-    src/game/WorldCatalog.cpp
+# Share the normal world implementation with the standalone configuration.
+# Neither the base nor core targets may acquire the concrete file store.
+minecraftc_add_engine_library(minecraftc_world_base
+    ${MINECRAFTC_WORLD_SIMULATION_COMMON}
+    src/game/SurvivalBlockLogic.cpp
+    src/game/Weather.cpp)
+minecraftc_enable_module_imports(minecraftc_world_base
     src/world/NetherGenerator.cpp
     src/world/NetherStructures.cpp
     src/world/WorldPersistence.cpp)
-minecraftc_link_simulation_dependencies(minecraftc_simulation_common)
-target_link_libraries(minecraftc_simulation_common PUBLIC minecraftc_gameplay_rules)
-minecraftc_add_engine_library(minecraftc_simulation
-    ${MINECRAFTC_SIMULATION_WORLD_SOURCES})
-minecraftc_enable_module_imports(minecraftc_simulation
+target_link_libraries(minecraftc_world_base
+    PUBLIC minecraftc_terrain minecraftc_gameplay_rules
+    PRIVATE minecraftc_content_registry minecraftc_json minecraftc_threading)
+
+minecraftc_add_engine_library(minecraftc_world_storage src/game/SaveStore.cpp)
+minecraftc_enable_module_imports(minecraftc_world_storage src/game/SaveStore.cpp)
+target_link_libraries(minecraftc_world_storage
+    PUBLIC minecraftc_gameplay_rules
+    PRIVATE minecraftc_content_registry minecraftc_json minecraftc_platform)
+
+minecraftc_add_engine_library(minecraftc_world_core
+    ${MINECRAFTC_WORLD_SIMULATION_WORLD}
+    src/world/World.h
+    src/world/WorldBlocks.h
+    src/world/WorldStreaming.h
+    src/world/WorldPresentation.h)
+minecraftc_enable_module_imports(minecraftc_world_core
     src/world/ChunkStreamer.cpp
-    src/world/World.cpp)
+    src/world/WorldBlocks.cpp)
+target_link_libraries(minecraftc_world_core
+    PUBLIC minecraftc_world_base
+    PRIVATE minecraftc_content_registry minecraftc_json minecraftc_log
+            minecraftc_platform minecraftc_threading)
+
+minecraftc_add_engine_library(minecraftc_simulation_common ${MINECRAFTC_SIMULATION_COMMON_SOURCES})
+minecraftc_enable_module_imports(minecraftc_simulation_common src/game/WorldCatalog.cpp)
+minecraftc_link_simulation_dependencies(minecraftc_simulation_common)
+target_link_libraries(minecraftc_simulation_common PUBLIC minecraftc_world_base minecraftc_world_storage)
+minecraftc_add_engine_library(minecraftc_simulation ${MINECRAFTC_ACTOR_SOURCES})
 minecraftc_link_simulation_dependencies(minecraftc_simulation)
-target_link_libraries(minecraftc_simulation PUBLIC minecraftc_simulation_common)
+target_link_libraries(minecraftc_simulation PUBLIC minecraftc_simulation_common minecraftc_world_core)
 
 set(MINECRAFTC_HEAVEN_SOURCES
     src/plugins/official_heaven/HeavenAmbient.cpp

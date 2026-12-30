@@ -1,5 +1,6 @@
 #include "entity/EntityManager.h"
-#include "world/World.h"
+#include "world/WorldAccess.h"
+#include "world/Chunk.h"
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -8,8 +9,8 @@ void EntityManager::refreshPoiIndex() {
     std::set<std::pair<int,int>> wanted;
     for (const Entity& entity:m_entities) {
         if (entity.type!=EntityType::Villager || entity.health<=0) continue;
-        const int cx=World::worldToChunkX(entity.position.x);
-        const int cz=World::worldToChunkZ(entity.position.z);
+        const int cx=ChunkCoordinates::worldToChunkX(entity.position.x);
+        const int cz=ChunkCoordinates::worldToChunkZ(entity.position.z);
         for (int x=cx-3;x<=cx+3;++x) for (int z=cz-3;z<=cz+3;++z)
             if (m_aiChunks.count({x,z})) wanted.emplace(x,z);
     }
@@ -156,12 +157,12 @@ void EntityManager::refreshVillageClaims() {
     for (Entity& entity:m_entities) {
         if (entity.type!=EntityType::Villager || entity.health<=0) continue;
         auto& v=entity.villager;
-        if (v.hasBed && m_aiChunks.count({World::worldToChunkX(v.claimedBed.x),World::worldToChunkZ(v.claimedBed.z)})) {
+        if (v.hasBed && m_aiChunks.count({ChunkCoordinates::worldToChunkX(v.claimedBed.x),ChunkCoordinates::worldToChunkZ(v.claimedBed.z)})) {
             const auto valid=m_world.validBedFoot(v.claimedBed);
             if (!valid || *valid!=v.claimedBed || !poiStand(entity,v.claimedBed) ||
                 !beds.emplace(v.claimedBed.x,v.claimedBed.y,v.claimedBed.z).second) v.hasBed=false;
         }
-        if (v.hasWorkstation && m_aiChunks.count({World::worldToChunkX(v.claimedWorkstation.x),World::worldToChunkZ(v.claimedWorkstation.z)})) {
+        if (v.hasWorkstation && m_aiChunks.count({ChunkCoordinates::worldToChunkX(v.claimedWorkstation.x),ChunkCoordinates::worldToChunkZ(v.claimedWorkstation.z)})) {
             const auto profession=professionForWorkstation(m_world.getBlock(
                 v.claimedWorkstation.x,v.claimedWorkstation.y,v.claimedWorkstation.z));
             if (profession==VillagerProfession::Unemployed ||
@@ -179,7 +180,7 @@ void EntityManager::refreshVillageClaims() {
 void EntityManager::changeVillageReputation(Entity& victim,int amount) {
     auto change=[&](Entity& v) {
         v.villager.reputation=static_cast<int16_t>(std::clamp<int>(v.villager.reputation+amount,-100,100));
-        m_dirtyEntityChunks.insert({World::worldToChunkX(v.position.x),World::worldToChunkZ(v.position.z)});
+        m_dirtyEntityChunks.insert({ChunkCoordinates::worldToChunkX(v.position.x),ChunkCoordinates::worldToChunkZ(v.position.z)});
     };
     change(victim);
     for(const auto& village:m_logicalVillages) {
@@ -239,7 +240,7 @@ void EntityManager::tickVillageLife(float dt,uint64_t worldTick) {
                 const unsigned cell=(e->ai.sequence++ % (33*33));
                 const int x=v.claimedWorkstation.x+static_cast<int>(cell%33)-16;
                 const int z=v.claimedWorkstation.z+static_cast<int>(cell/33)-16;
-                const Chunk* chunk=m_world.getChunk(World::worldToChunkX(x),World::worldToChunkZ(z));
+                const Chunk* chunk=m_world.findResidentChunk(ChunkCoordinates::worldToChunkX(x),ChunkCoordinates::worldToChunkZ(z));
                 if(!chunk || !chunk->generated.load())continue;
                 const int y=chunk->getColumnMaxY((x%16+16)%16,(z%16+16)%16);
                 const auto crop=m_world.getBlock(x,y,z);

@@ -4,7 +4,7 @@
 #include "world/Chunk.h"
 #include "world/ChunkStore.h"
 #include "world/FluidLogic.h"
-#include "world/World.h"
+#include "world/RedstoneBlocks.h"
 
 #include <algorithm>
 #include <array>
@@ -31,7 +31,7 @@ bool isSource(BlockId block) {
 // World/Chunk locking boundary at most once during one update.
 class FluidNeighborhoodCache {
 public:
-    FluidNeighborhoodCache(World& world, const glm::ivec3& origin)
+    FluidNeighborhoodCache(IFluidWorld& world, const glm::ivec3& origin)
         : m_world(world), m_origin(origin) {}
 
     BlockId block(const glm::ivec3& position) {
@@ -49,10 +49,10 @@ public:
     bool available(const glm::ivec3& position) {
         if (!Config::isValidWorldY(position.y)) return false;
         const int index = indexFor(position);
-        if (index < 0) return m_world.isGeneratedAt(position.x, position.z);
+        if (index < 0) return m_world.generatedAt(position.x, position.z);
         if (m_availableCached[static_cast<size_t>(index)] == 0) {
             m_available[static_cast<size_t>(index)] =
-                m_world.isGeneratedAt(position.x, position.z) ? 1 : 2;
+                m_world.generatedAt(position.x, position.z) ? 1 : 2;
             m_availableCached[static_cast<size_t>(index)] = 1;
         }
         return m_available[static_cast<size_t>(index)] == 1;
@@ -72,7 +72,7 @@ private:
         return x + z * WIDTH + y * WIDTH * WIDTH;
     }
 
-    World& m_world;
+    IFluidWorld& m_world;
     glm::ivec3 m_origin;
     std::array<BlockId, WIDTH * WIDTH * HEIGHT> m_blocks{};
     std::array<uint8_t, WIDTH * WIDTH * HEIGHT> m_cached{};
@@ -92,9 +92,9 @@ uint64_t FluidScheduler::hash(uint64_t value) {
 
 void FluidScheduler::cancelAt(const glm::ivec3& position,bool lava) {
     const auto p=Redstone::position(position);
-    if (m_world.m_scheduler.cancel({p,0,lava?Redstone::EventKind::Lava:Redstone::EventKind::Water})) {
+    if (m_world.fluidTimers().cancel({p,0,lava?Redstone::EventKind::Lava:Redstone::EventKind::Water})) {
         const auto key=BlockUpdateScheduler::chunk(p);
-        m_world.m_persistence.markTimers(key.first,key.second);
+        m_world.markFluidTimers(key.first,key.second);
     }
 }
 
@@ -122,7 +122,7 @@ void FluidScheduler::scheduleAt(const glm::ivec3& position,
     const uint64_t delay = std::max<uint64_t>(
         minimumDelay, fluidTickDelay(state->lava,m_world.dimension()==DimensionId::Nether));
     const uint64_t due = m_currentWorldTick + delay;
-    m_world.m_scheduler.scheduleAt(Redstone::position(position),
+    m_world.fluidTimers().scheduleAt(Redstone::position(position),
         state->lava?Redstone::EventKind::Lava:Redstone::EventKind::Water,due,0,forceReschedule);
 }
 
@@ -214,7 +214,7 @@ void FluidScheduler::spreadTo(const glm::ivec3& from, const glm::ivec3& to,
     else
         m_world.setDerivedBlock(to, replacement);
 
-    const uint64_t random = hash(m_world.generator().getSeed() ^ tick * 0x9e3779b97f4a7c15ULL ^
+    const uint64_t random = hash(m_world.terrainSeed() ^ tick * 0x9e3779b97f4a7c15ULL ^
         static_cast<uint64_t>(static_cast<uint32_t>(to.x)) ^
         (static_cast<uint64_t>(static_cast<uint32_t>(to.z)) << 32) ^
         static_cast<uint64_t>(static_cast<uint32_t>(to.y)));
@@ -284,7 +284,7 @@ void FluidScheduler::updateCell(const glm::ivec3& position, uint64_t tick) {
             else
                 m_world.setDerivedBlock(position, replacement);
             const uint64_t random = hash(
-                m_world.generator().getSeed() ^ tick * 0x9e3779b97f4a7c15ULL ^
+                m_world.terrainSeed() ^ tick * 0x9e3779b97f4a7c15ULL ^
                 static_cast<uint64_t>(static_cast<uint32_t>(position.x)) ^
                 (static_cast<uint64_t>(static_cast<uint32_t>(position.z)) << 32) ^
                 static_cast<uint64_t>(static_cast<uint32_t>(position.y)));
@@ -418,11 +418,11 @@ void FluidScheduler::randomTickLava(glm::ivec3 lavaPosition,uint64_t random) {
 
 FluidTickStats FluidScheduler::tick(uint64_t tick,
                                     const FluidTickBudget& budget) {
-    if (m_world.m_fluidBatchActive && tick!=m_currentWorldTick)
+    if (m_world.fluidBatchActive() && tick!=m_currentWorldTick)
         throw std::logic_error("Cannot advance an unfinished fluid tick");
     m_currentWorldTick = tick;
     FluidTickStats stats;
-    auto& queue=m_world.m_scheduler;
+    auto& queue=m_world.fluidTimers();
     while (queue.due(Redstone::EventKind::Water,tick) &&
            stats.examined < budget.maximumUpdates) {
         if ((stats.examined || !budget.guaranteeProgress) && budget.deadline != std::chrono::steady_clock::time_point::max() &&
@@ -434,11 +434,11 @@ FluidTickStats FluidScheduler::tick(uint64_t tick,
             stats.deferred=1;
             return stats;
         }
-        if (!m_world.m_fluidBatchActive) m_world.beginFluidBatch(tick);
+        if (!m_world.fluidBatchActive()) m_world.beginFluidBatch(tick);
         const auto event=queue.pop(Redstone::EventKind::Water);
         const auto cell=Redstone::vector(event.position);
         const auto key=BlockUpdateScheduler::chunk(event.position);
-        m_world.m_persistence.markTimers(key.first,key.second);
+        m_world.markFluidTimers(key.first,key.second);
         ++stats.examined;
         if (!m_world.generatedAt(cell.x, cell.z)) continue;
         const auto state = decodeFluidState(m_world.getBlock(
@@ -446,7 +446,7 @@ FluidTickStats FluidScheduler::tick(uint64_t tick,
         if (!state.has_value() || state->lava != (event.kind==Redstone::EventKind::Lava)) continue;
         // A missing upstream neighbor cannot be treated as a dry cell.
         // Recheck the flow when its dependency joins the simulation disk.
-        if(m_world.m_limitSimulation && !state->source) {
+        if(m_world.limitedSimulation() && !state->source) {
             bool blocked=false;
             for(const auto& offset:FLUID_HORIZONTAL_OFFSETS) {
                 const auto neighbor=cell+offset;
@@ -461,7 +461,7 @@ FluidTickStats FluidScheduler::tick(uint64_t tick,
         updateCell(cell, tick);
         ++stats.updated;
     }
-    if (!m_world.m_fluidBatchActive) {
+    if (!m_world.fluidBatchActive()) {
         stats.queueSize=queue.fluids;
         stats.deferred=queue.due(Redstone::EventKind::Water,tick);
         return stats;

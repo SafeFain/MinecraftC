@@ -1,17 +1,15 @@
-#include "world/World.h"
+#include "world/WorldBlocks.h"
 #include <algorithm>
 
-void World::setReplicaMode(bool enabled) {
+void WorldBlocks::changeReplicaMode(bool enabled) {
     if(m_replicaMode!=enabled) {
         m_redstone=RedstoneWorldState{};
         m_pendingBlockChanges.clear();m_blockTransaction=m_pistonCommit=m_runningInteractive=false;
     }
     m_replicaMode = enabled;
-    m_streamer.setExternalSnapshots(enabled);
-    m_streamer.setRenderDistanceLimit(enabled ? 16 : std::numeric_limits<int>::max());
 }
 
-bool World::installReplicaSnapshot(int cx, int cz, const std::vector<uint16_t>& blocks) {
+bool WorldBlocks::installReplicaSnapshot(int cx, int cz, const std::vector<uint16_t>& blocks) {
     if (!m_replicaMode || blocks.size() != Config::CHUNK_VOLUME) return false;
     for (auto id : blocks)
         if (!isValidBlockId(static_cast<BlockId>(id))) return false;
@@ -44,7 +42,7 @@ bool World::installReplicaSnapshot(int cx, int cz, const std::vector<uint16_t>& 
     return true;
 }
 
-bool World::installReplicaEdits(int cx, int cz, const std::vector<std::pair<uint32_t, BlockId>>& edits) {
+bool WorldBlocks::installReplicaEdits(int cx, int cz, const std::vector<std::pair<uint32_t, BlockId>>& edits) {
     if (!m_replicaMode || edits.empty() || edits.size() > 4096) return false;
     Chunk* chunk = m_chunks.find(cx, cz);
     if (!chunk || !chunk->generated.load() || chunk->lifecycle.load() == Chunk::LifecycleState::Warm) return false;

@@ -21,7 +21,7 @@ class IGameRenderer;
 class Localization;
 class Player;
 class Window;
-class World;
+class IBlockView;
 enum class GameState;
 
 class GameScenePresenter {
@@ -41,7 +41,7 @@ public:
                          const std::filesystem::path& assetRoot);
     void resetForWorld(const glm::dvec3& playerPosition);
     void resetPlayerFeedback(const glm::dvec3& playerPosition);
-    void updateCamera(const World& world, const Player& player,
+    void updateCamera(const IBlockView& world, const Player& player,
                       float dt, bool playerDead,
                       bool sleeping = false,
                       const glm::ivec3& sleepBed = glm::ivec3(0),

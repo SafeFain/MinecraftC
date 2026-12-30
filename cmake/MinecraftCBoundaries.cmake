@@ -5,16 +5,17 @@ set(module_layers_1 minecraftc_log minecraftc_image_decoder minecraftc_model_ani
     minecraftc_content_registry minecraftc_plugin_runtime minecraftc_atlas_bindings)
 set(module_layers_2 minecraftc_core minecraftc_threading minecraftc_animation_graph
     minecraftc_gltf minecraftc_terrain minecraftc_gameplay_rules)
-set(module_layers_3 minecraftc_simulation_common minecraftc_platform_sdl minecraftc_session_ticks)
-set(module_layers_4 minecraftc_simulation minecraftc_heaven minecraftc_network
+set(module_layers_3 minecraftc_world_base minecraftc_world_storage minecraftc_platform_sdl minecraftc_session_ticks)
+set(module_layers_4 minecraftc_world_core minecraftc_simulation_common)
+set(module_layers_5 minecraftc_simulation minecraftc_heaven minecraftc_network
     minecraftc_text minecraftc_render_data)
-set(module_layers_5 minecraftc_plugins minecraftc_scene minecraftc_render_vulkan minecraftc_session_lan)
-set(module_layers_6 minecraftc_ui)
-set(module_layers_7 minecraftc_app_session)
-set(module_layers_8 ${MINECRAFTC_APP_TARGET})
+set(module_layers_6 minecraftc_plugins minecraftc_scene minecraftc_render_vulkan minecraftc_session_lan)
+set(module_layers_7 minecraftc_ui)
+set(module_layers_8 minecraftc_app_session)
+set(module_layers_9 ${MINECRAFTC_APP_TARGET})
 
 set(module_manifest "")
-foreach(layer RANGE 0 8)
+foreach(layer RANGE 0 9)
     foreach(target IN LISTS module_layers_${layer})
         set(module_layer_${target} ${layer})
     endforeach()
@@ -116,6 +117,7 @@ minecraftc_header_boundary(src/plugins/ContentMutation.h minecraftc_content_regi
     tests/PluginSessionIntegration.h
     tests/PluginTests.cpp
     tests/VulkanUiSmoke.cpp
+    tests/WorldStorageTests.cpp
     tests/WorldCatalogTests.cpp
     tests/WorldgenV2Integration.h)
 minecraftc_header_boundary(src/plugins/AtlasPublication.h minecraftc_atlas_bindings
@@ -123,6 +125,11 @@ minecraftc_header_boundary(src/plugins/AtlasPublication.h minecraftc_atlas_bindi
     src/plugins/PluginManager.cpp
     src/renderer/BlockAtlasData.cpp
     tests/AssetDefinitionTests.cpp)
+minecraftc_header_boundary(src/world/WorldBlocks.h minecraftc_world_core src/world/)
+minecraftc_header_boundary(src/world/WorldPresentation.h minecraftc_world_core src/world/World.h)
+minecraftc_header_boundary(src/world/WorldStreaming.h minecraftc_world_core src/world/World.h)
+minecraftc_header_boundary(src/world/World.h minecraftc_world_core
+    src/world/ src/app/DimensionSimulation.h src/app/GameSession.h tests/)
 minecraftc_header_boundary(src/world/BlockTextureDefinitions.h minecraftc_gameplay_rules
     src/world/Block.cpp
     src/renderer/BlockAtlasData.cpp)

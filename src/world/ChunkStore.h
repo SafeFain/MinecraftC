@@ -10,7 +10,6 @@
 #include <vector>
 
 class Chunk;
-class SaveStore;
 
 // Owns the loaded chunk map and the mutex that guards it, plus the
 // near-to-far active-chunk list used by rendering and weather ticks.
@@ -23,8 +22,6 @@ class SaveStore;
 class ChunkStore {
 public:
     ChunkStore() = default;
-
-    void setSaveStore(SaveStore* store) { m_saveStore = store; }
 
     // Get or create the chunk at (cx, cz). Cache loading and generation are
     // deferred to ChunkStreamer; a fresh chunk starts all-AIR. The returned
@@ -94,5 +91,4 @@ private:
     std::vector<Chunk*> m_activeChunks;
     std::vector<Chunk*> m_simulationChunks;
     mutable std::shared_mutex m_mutex;
-    SaveStore* m_saveStore = nullptr;
 };

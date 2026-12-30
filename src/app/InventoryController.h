@@ -3,7 +3,7 @@
 #include "game/InventoryCommands.h"
 
 class Player;
-class World;
+class IActorWorld;
 struct DimensionSimulation;
 
 // One authoritative window per player. World and actor are borrowed per call
@@ -17,7 +17,7 @@ public:
     InventoryWindowView snapshot(Player&, DimensionSimulation&);
     bool apply(Player&, DimensionSimulation&, InventoryAction);
     bool submit(Player&, DimensionSimulation&, InventoryAction);
-    BlockEntity* containerAt(World&, const glm::ivec3&);
+    BlockEntity* containerAt(IActorWorld&, const glm::ivec3&);
 
     uint64_t id() const { return view.id; }
     InventoryWindowKind kind() const { return view.kind; }

@@ -23,7 +23,7 @@
 
 class Chunk;
 class ChunkStore;
-class SaveStore;
+class IWorldStorage;
 class ThreadPool;
 class WorldGenerator;
 
@@ -164,7 +164,7 @@ public:
     void setExternalSnapshots(bool enabled) { m_externalSnapshots = enabled; }
     void setRenderDistanceLimit(int limit) { m_renderDistanceLimit = limit; m_interestsChanged = true; }
     void setThreadPool(ThreadPool* pool) { m_threadPool = pool; }
-    void setSaveStore(SaveStore* store) { m_saveStore = store; }
+    void setSaveStore(IWorldStorage* store) { m_saveStore = store; }
 
     // The local render target remains independent of guest interests. All
     // interests share the existing bounded load/generation/retirement budgets.
@@ -228,7 +228,7 @@ private:
     ChunkStore& m_chunks;
     WorldGenerator& m_generator;
     ThreadPool* m_threadPool = nullptr;
-    SaveStore* m_saveStore = nullptr;
+    IWorldStorage* m_saveStore = nullptr;
 
     int m_chunksPerFrame = 16;  // First frame loads more
     bool m_firstUpdate = true;

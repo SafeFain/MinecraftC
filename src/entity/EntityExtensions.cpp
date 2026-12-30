@@ -3,7 +3,8 @@
 #include "plugins/Runtime.h"
 #include "plugins/Json.h"
 #include "plugins/ContentQueries.h"
-#include "world/World.h"
+#include "world/WorldAccess.h"
+#include "world/Chunk.h"
 #include "player/Player.h"
 #include <algorithm>
 #include <cmath>

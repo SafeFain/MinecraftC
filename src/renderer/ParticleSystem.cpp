@@ -6,7 +6,7 @@
 
 #include "Config.h"
 #include "world/BiomeMap.h"
-#include "world/World.h"
+#include "world/WorldAccess.h"
 
 void ParticleSystem::clear() {
     m_particles.clear();m_pluginEmitted=0;m_ambientState.clear();m_ambientDimension=MC_INVALID_DIMENSION;
@@ -56,7 +56,7 @@ float ParticleSystem::randomFloat() {
     return static_cast<float>(randomBits() >> 40) / 16777216.0f;
 }
 
-void ParticleSystem::emitWeatherParticle(World& world,
+void ParticleSystem::emitWeatherParticle(const IEnvironmentView& world,
                                          const glm::dvec3& viewer,
                                          uint64_t seed) {
     m_randomState ^= seed;
@@ -98,7 +98,7 @@ void ParticleSystem::emitWeatherParticle(World& world,
 
 
 void ParticleSystem::emitOverworldAmbient(
-    World& world, const glm::dvec3& viewer, uint64_t seed, bool firefly) {
+    const IEnvironmentView& world, const glm::dvec3& viewer, uint64_t seed, bool firefly) {
     m_randomState ^= seed + (firefly ? 0xC6BC279692B5CC83ULL
                                     : 0xD1B54A32D192ED03ULL);
     const double radius = firefly ? 11.0 : 14.0;
@@ -137,7 +137,7 @@ void ParticleSystem::emitOverworldAmbient(
 }
 
 void ParticleSystem::emitCaveAmbient(
-    World& world, const glm::dvec3& viewer, uint64_t seed,
+    const IEnvironmentView& world, const glm::dvec3& viewer, uint64_t seed,
     CaveAmbientKind ambient) {
     m_randomState ^= seed + 0x7A1B4C9D2E6F8031ULL;
     Particle particle;
@@ -167,7 +167,7 @@ void ParticleSystem::emitCaveAmbient(
     m_particles.push_back(particle);
 }
 
-void ParticleSystem::update(World& world, const glm::dvec3& viewer, float dt,
+void ParticleSystem::update(const IEnvironmentView& world, const glm::dvec3& viewer, float dt,
                             float rainIntensity, uint64_t seed,
                             DimensionId dimension, float daylight) {
     dt = std::min(dt, 0.1f);
@@ -191,16 +191,16 @@ void ParticleSystem::update(World& world, const glm::dvec3& viewer, float dt,
     for(const auto& entry:Plugins::content().extensions.ambient) {
         const auto& a=entry.second;if(a.dimension!=dim)continue;replaceAmbient=replaceAmbient||a.replaceNative;
         auto& state=m_ambientState[a.key];state.resize((a.stateBytes+sizeof(std::max_align_t)-1)/sizeof(std::max_align_t));
-        struct Reader {ParticleSystem* system;size_t owner;uint32_t dimension;World* world;uint32_t samples=0;};
+        struct Reader {ParticleSystem* system;size_t owner;uint32_t dimension;const IEnvironmentView* world;uint32_t samples=0;};
         Reader reader{this,a.owner,dim,&world};
-        const auto& g=world.generator();MC_AmbientContext view{};view.size=sizeof(view);view.dimension=dim;
+        MC_AmbientContext view{};view.size=sizeof(view);view.dimension=dim;
         view.capacity=uint32_t(std::min<size_t>(128-m_pluginEmitted,MAX_PARTICLES-m_particles.size()));
-        view.generation={sizeof(MC_GenerationContext),dim,g.getSeed(),g.generationConfig().parameters.c_str()};
-        view.generation_provider=g.generationConfig().generator.c_str();
+        view.generation={sizeof(MC_GenerationContext),dim,world.terrainSeed(),world.terrainConfig().parameters.c_str()};
+        view.generation_provider=world.terrainConfig().generator.c_str();
         view.layers=[](void* data,int32_t x,int32_t z,MC_GenerationLayer* out,uint32_t capacity,uint32_t* count)->int32_t {
             auto& r=*static_cast<Reader*>(data);
             if(!out||!count||++r.samples>256||std::abs(int64_t(x))>30000000||std::abs(int64_t(z))>30000000)return -1;
-            try{const auto layers=r.world->generator().sampleGenerationLayers(x,z);*count=uint32_t(layers.size());
+            try{const auto layers=r.world->terrainLayers(x,z);*count=uint32_t(layers.size());
                 if(layers.size()>capacity)return -1;std::copy(layers.begin(),layers.end(),out);return 0;}catch(...){return -1;}
         };
         for(int i=0;i<3;++i)view.viewer[i]=viewer[i];view.dt=dt;view.daylight=m_skyDaylight;view.seed=seed;view.reader=&reader;
@@ -217,7 +217,7 @@ void ParticleSystem::update(World& world, const glm::dvec3& viewer, float dt,
     if(dimension==DimensionId::Nether && m_enhancedVisual.ambientParticlesPerSecond>0) {
         m_overworldAmbientEmission+=dt*m_enhancedVisual.ambientParticlesPerSecond*.7f;
         const int count=std::min(4,int(m_overworldAmbientEmission));m_overworldAmbientEmission-=count;
-        const auto biome=world.generator().nether().biomeAt(int(std::floor(viewer.x)),int(std::floor(viewer.z)));
+        const auto biome=world.netherBiome(int(std::floor(viewer.x)),int(std::floor(viewer.z)));
         constexpr glm::vec4 colors[]={{1,.42f,.13f,.65f},{.45f,.74f,.82f,.42f},{.94f,.23f,.25f,.5f},{.22f,.85f,.75f,.5f},{.7f,.67f,.64f,.65f}};
         for(int i=0;i<count && m_particles.size()<MAX_PARTICLES;++i) {
             Particle p;p.kind=ParticleKind::NetherMote;p.ambient=true;

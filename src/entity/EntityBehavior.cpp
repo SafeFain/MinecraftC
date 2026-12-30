@@ -6,7 +6,8 @@
 #include "game/NetherProgression.h"
 #include "game/DimensionRules.h"
 #include "player/Player.h"
-#include "world/World.h"
+#include "world/WorldAccess.h"
+#include "world/Chunk.h"
 #include <algorithm>
 #include <cmath>
 

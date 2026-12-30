@@ -4,8 +4,8 @@
 #include "Config.h"
 #include "core/Platform.h"
 #include "debug/Log.h"
-#include "game/SaveStore.h"
-#include "renderer/ChunkMeshDevice.h"
+#include "world/WorldStorage.h"
+#include "world/MeshDevice.h"
 #include "threading/ThreadPool.h"
 #include "world/BiomeMap.h"
 #include "world/Chunk.h"
@@ -944,7 +944,9 @@ LodTerrainSystem::~LodTerrainSystem() {
     releaseGpuMeshes();
 }
 
-void LodTerrainSystem::setSaveStore(SaveStore* store) {
+void LodTerrainSystem::setSaveStore(IWorldStorage* store) {
+    // Memory-backed worlds have no writable directory for the derived LOD cache.
+    if (store && store->worldDirectory().empty()) store = nullptr;
     m_saveStore = store;
     m_cacheRoot = store ? store->worldDirectory() / "lod" / "r5" /
         ("d_" + std::to_string(static_cast<int>(m_generator

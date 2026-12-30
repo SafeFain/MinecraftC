@@ -7,7 +7,8 @@
 
 class GuestRegistry;
 class Player;
-class World;
+class WorldBlocks;
+class WorldStreaming;
 struct DimensionSimulation;
 struct LanPlayerRuntime;
 namespace Lan { class Host; }
@@ -19,13 +20,13 @@ public:
     HostReplication(Lan::Host& transport, GuestRegistry& registry)
         : host(transport), guests(registry) {}
 
-    void observe(World& world, DimensionId id);
+    void observe(WorldBlocks& world, DimensionId id);
     void clear() { journal.clear(); }
     static void requestChunk(LanPlayerRuntime& guest, const Lan::Bytes& payload);
     static void beginTravel(LanPlayerRuntime& guest);
 
     void visiblePlayers(DimensionId id, std::vector<Lan::PlayerView>& result) const;
-    void updateInterests(DimensionId id, World& world, std::optional<glm::ivec3> anchor) const;
+    void updateInterests(DimensionId id, WorldStreaming& world, std::optional<glm::ivec3> anchor) const;
     void publishTransactions(DimensionId id, DimensionSimulation& runtime);
 
     struct Frame {

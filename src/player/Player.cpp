@@ -4,7 +4,8 @@
 #include "world/BiomeBlockLogic.h"
 #include "player/Player.h"
 #include "world/NetherPortal.h"
-#include "world/World.h"
+#include "world/WorldAccess.h"
+#include "world/PistonMotion.h"
 #include "world/RedstoneBlocks.h"
 #include "world/Block.h"
 #include "player/PlayerPhysics.h"
@@ -16,9 +17,9 @@
 #include <algorithm>
 #include <utility>
 
-Player::Player(World& world) : m_world(&world) {}
+Player::Player(IPlayerWorld& world) : m_world(&world) {}
 
-void Player::bindWorld(World& world, EntityManager* entities) {
+void Player::bindWorld(IPlayerWorld& world, EntityManager* entities) {
     cancelBowCharge();
     handleMouseButton(MouseButton::Left, ButtonAction::Release);
     handleMouseButton(MouseButton::Right, ButtonAction::Release);
@@ -1289,7 +1290,7 @@ bool Player::placeBlockImpl() {
         return m_entities != nullptr;
     }
     if (activeItem == ItemId::FLINT_AND_STEEL) {
-        bool used = NetherPortal::ignite(*m_world,placePos);
+        bool used = m_world->ignitePortal(placePos);
         if(used) {}
         else if (targetedBlock == BlockId::TNT && m_entities) {
             m_entities->primeTnt(hit->blockPos,4.f,true,true);

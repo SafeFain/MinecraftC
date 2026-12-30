@@ -39,7 +39,7 @@ Lan::PlayerView playerView(uint64_t id, const std::string& nickname, const Playe
 }
 }
 
-void HostReplication::observe(World& world, DimensionId id) {
+void HostReplication::observe(WorldBlocks& world, DimensionId id) {
     world.setBlockMutationCallback([this, id](int x, int z, uint64_t revision, uint32_t slot,
                                              BlockId block, bool persistent) {
         journal.record({id, x, z}, revision, {slot, static_cast<uint16_t>(block)});
@@ -78,7 +78,7 @@ void HostReplication::visiblePlayers(DimensionId id, std::vector<Lan::PlayerView
     }
 }
 
-void HostReplication::updateInterests(DimensionId id, World& world, std::optional<glm::ivec3> anchor) const {
+void HostReplication::updateInterests(DimensionId id, WorldStreaming& world, std::optional<glm::ivec3> anchor) const {
     std::vector<StreamingInterest> interests;
     if (id == DimensionId::Nether && anchor)
         interests.push_back({World::worldToChunkX(anchor->x), World::worldToChunkZ(anchor->z), 2});

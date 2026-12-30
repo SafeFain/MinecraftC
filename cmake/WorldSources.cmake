@@ -1,0 +1,34 @@
+set(MINECRAFTC_WORLD_TERRAIN
+    src/world/BiomeMap.cpp
+    src/world/HeightPipeline.cpp
+    src/world/Noise.cpp
+    src/world/OreGenerator.cpp)
+set(MINECRAFTC_WORLD_SIMULATION_COMMON
+    src/world/CaveGenerator.cpp
+    src/world/Chunk.cpp
+    src/world/ChunkMesh.cpp
+    src/world/ChunkStore.cpp
+    src/world/NetherGenerator.cpp
+    src/world/NetherPortal.cpp
+    src/world/NetherStructures.cpp
+    src/world/RegionGenerator.cpp
+    src/world/TreeGenerator.cpp
+    src/world/WorldPersistence.cpp)
+set(MINECRAFTC_WORLD_SIMULATION_WORLD
+    src/world/BuiltinPortalGeneration.cpp
+    src/world/ChunkMeshPipeline.cpp
+    src/world/SurfaceClimate.cpp
+    src/world/SurfaceClimate.h
+    src/world/ChunkStreamer.cpp
+    src/world/FluidScheduler.cpp
+    src/world/LodTerrainSystem.cpp
+    src/world/NetherPortalWorld.cpp
+    src/world/PluginGeneration.cpp
+    src/world/RedstoneWorld.cpp
+    src/world/StructureGenerator.cpp
+    src/world/World.cpp
+    src/world/WorldBlocks.cpp
+    src/world/WorldGenerator.cpp
+    src/world/WorldLighting.cpp
+    src/world/WorldReplication.cpp
+    src/world/WorldSimulation.cpp)

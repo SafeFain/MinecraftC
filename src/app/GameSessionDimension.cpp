@@ -50,7 +50,7 @@ bool GameSession::enterDimension(DimensionId target,RuntimeClock::Tick loadingSt
 }
 
 void GameSession::ensureDimensionSafePosition() {
-    auto safe = [](const World& target, const glm::dvec3& position) {
+    auto safe = [](const IBlockView& target, const glm::dvec3& position) {
         const int x = static_cast<int>(std::floor(position.x));
         const int y = static_cast<int>(std::floor(position.y));
         const int z = static_cast<int>(std::floor(position.z));
@@ -90,5 +90,6 @@ DimensionId GameSession::deathDimension(DimensionId source) const {
 }
 
 std::optional<glm::dvec3> GameSession::dimensionLanding(DimensionId target,std::optional<glm::dvec3> preferred,std::optional<glm::ivec3> bed) {
-    return DimensionManager::landing(ensureDimension(target).world, target, metadata().worldSpawn, preferred, bed);
+    auto& destination = ensureDimension(target).world;
+    return DimensionManager::landing(destination, destination, target, metadata().worldSpawn, preferred, bed);
 }

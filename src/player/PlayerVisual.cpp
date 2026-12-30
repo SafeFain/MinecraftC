@@ -1,14 +1,14 @@
 #include "player/PlayerVisual.h"
 
 #include "world/Block.h"
-#include "world/World.h"
+#include "world/WorldViews.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <glm/gtc/matrix_transform.hpp>
 
-glm::dvec3 resolveThirdPersonCamera(const World& world,
+glm::dvec3 resolveThirdPersonCamera(const IBlockView& world,
                                     const glm::dvec3& eye,
                                     const glm::vec3& lookDirection,
                                     CameraPerspective perspective,

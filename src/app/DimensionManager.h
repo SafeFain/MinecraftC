@@ -37,7 +37,7 @@ public:
     void forEach(auto&& visit) {
         for (auto [id, runtime] : ordered()) visit(id, runtime);
     }
-    static std::optional<glm::dvec3> landing(World&, DimensionId, glm::ivec3 spawn,
+    static std::optional<glm::dvec3> landing(WorldBlocks&, WorldStreaming&, DimensionId, glm::ivec3 spawn,
         std::optional<glm::dvec3> preferred = {}, std::optional<glm::ivec3> bed = {});
 
 private:

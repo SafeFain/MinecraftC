@@ -30,6 +30,11 @@ for packaged resources. See [path lookup](building.md#assets-and-user-data).
 
 ## Opening a world
 
+Each dimension owns a [World](../src/world/World.h) that connects block state,
+streaming and presentation. Player and entity simulation borrow their own
+access interfaces. Entity rendering only receives a light sampler. The
+[world library guide](world-libraries.md) covers independent use and storage.
+
 [GameSessionLoading.cpp](../src/app/GameSessionLoading.cpp) coordinates the
 loading screen. [ChunkStreamer](../src/world/ChunkStreamer.cpp) maintains
 interests, prioritizes nearby requests and limits work in flight.

@@ -7,7 +7,7 @@
 #if !defined(MINECRAFTC_USE_NAMED_MODULES)
 #include "core/RuntimeClock.h"
 #endif
-#include "game/SaveStore.h"
+#include "world/WorldStorage.h"
 #include "threading/ThreadPool.h"
 #include "world/Chunk.h"
 #include "world/ChunkMesh.h"
@@ -408,7 +408,7 @@ void ChunkStreamer::enqueueCacheReads() {
         return;
     }
 
-    const auto directory = m_saveStore->worldDirectory();
+    const auto storage = m_saveStore->workerSession();
     const uint32_t cacheVersion = m_generator.chunkCacheVersion();
     const auto fingerprint=Plugins::generationFingerprint(m_generator.generationConfig());
     const uint64_t epoch = m_streamEpoch;
@@ -425,7 +425,7 @@ void ChunkStreamer::enqueueCacheReads() {
         if (!claimed) continue;
         ++m_cacheReadTasksInFlight;
         ChunkStreamer* streamer = this;
-        m_cacheIo.enqueue([streamer, directory, key, epoch, cacheVersion,fingerprint] {
+        m_cacheIo.enqueue([streamer, storage, key, epoch, cacheVersion,fingerprint] {
             Perf::Scope trace{"cache.read"};
             bool hit = false;
             std::vector<uint16_t> blocks;
@@ -435,8 +435,7 @@ void ChunkStreamer::enqueueCacheReads() {
             ChunkEntityLoadData population;
             std::vector<RegionGenerationData::PendingBlock> structures;
             try {
-                SaveStore loader(directory);
-                ChunkLoadBundle bundle = loader.loadChunkLoadBundle(
+                ChunkLoadBundle bundle = storage->loadChunkLoadBundle(
                     key.first, key.second,
                     cacheVersion,fingerprint);
                 if (bundle.generated) {
@@ -450,9 +449,13 @@ void ChunkStreamer::enqueueCacheReads() {
                 population.entities = std::move(bundle.entities);
                 population.populationVersion = bundle.entityPopulationVersion;
             } catch (...) {
-                hit=false;
-                // A corrupt cache is equivalent to a miss; deterministic
-                // generation will repair it when the chunk is published.
+                // loadGeneratedChunk handles disposable cache misses itself.
+                // Never publish an empty durable partition on an I/O error.
+                std::lock_guard lock(streamer->m_generationCompletionMutex);
+                if (!streamer->m_generationError)
+                    streamer->m_generationError = std::current_exception();
+                --streamer->m_cacheReadTasksInFlight;
+                return;
             }
             // Reuse the I/O lane's seed-keyed layout cache across adjacent
             // chunks, including base-cache hits. Only the main thread decides
@@ -567,7 +570,7 @@ void ChunkStreamer::queueBaseCacheWriteUnlocked(Chunk* chunk) {
         chunk->baseCacheDirty = true;
         return;
     }
-    const auto directory = m_saveStore->worldDirectory();
+    const auto storage = m_saveStore->workerSession();
     const uint32_t cacheVersion = m_generator.chunkCacheVersion();
     const auto fingerprint=Plugins::generationFingerprint(m_generator.generationConfig());
     const int cx = chunk->cx;
@@ -576,12 +579,11 @@ void ChunkStreamer::queueBaseCacheWriteUnlocked(Chunk* chunk) {
     const std::vector<uint16_t> blocks = chunk->baseSnapshot();
     ++m_cacheWriteTasksInFlight;
     ChunkStreamer* streamer = this;
-    m_cacheIo.enqueue([streamer, directory, cx, cz, epoch, blocks, cacheVersion,fingerprint] {
+    m_cacheIo.enqueue([streamer, storage, cx, cz, epoch, blocks, cacheVersion,fingerprint] {
         Perf::Scope trace{"cache.write"};
         bool success = false;
         try {
-            SaveStore saver(directory);
-            saver.saveGeneratedChunk(cx, cz, blocks,
+            storage->saveGeneratedChunk(cx, cz, blocks,
                                      cacheVersion,fingerprint);
             success = true;
         } catch (...) {

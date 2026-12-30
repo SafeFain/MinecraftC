@@ -697,7 +697,7 @@ int main(int argc,char** argv) try {
                     loading.phase == GameSession::LoadingPhase::DistantTerrain,
                 "completed near chunks switch the status to distant terrain");
         require(loading.phaseFraction >= 0.0f && loading.phaseFraction < 1.0f &&
-                    loading.phaseFraction == harness.session.worldState().lodCoverageFraction() &&
+                    loading.phaseFraction == harness.session.worldPresentation().lodCoverageFraction() &&
                     loading.fraction >= 0.0f && loading.fraction < 1.0f,
                 "incomplete distant coverage keeps both progress values bounded below completion");
         recordUi = true;

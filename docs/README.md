@@ -9,6 +9,7 @@ examples. Links into source, test fixtures and CI configuration require a checko
 | I want to… | Where to start |
 |---|---|
 | Install or build | [Release packages](../packaging/README-release.md) · [Build and run](building.md) · [Android](../android/README.md) · [iOS](../ios/README.md) |
+| Build world simulation or read v27 chunk files without the client | [World libraries](world-libraries.md) |
 | Change bindings, edit chat or use touch | [Controls and profiles](controls.md) |
 | Find a world or diagnose an incompatible save | [Data locations, format table and recovery](saves-and-commands.md) |
 | Host a room or rejoin as a guest | [LAN multiplayer](lan-multiplayer.md) |

@@ -8,7 +8,8 @@ if(BUILD_TESTING)
     # Historical Heaven queries and structure fixtures require a distinct world
     # implementation. Link this variant only where tests exercise those queries.
     minecraftc_add_engine_library(minecraftc_simulation_test
-        ${MINECRAFTC_SIMULATION_WORLD_SOURCES}
+        ${MINECRAFTC_ACTOR_SOURCES}
+        ${MINECRAFTC_WORLD_SIMULATION_WORLD}
         tests/HeavenGeneratorQueryAdapters.cpp
         tests/HeavenWorldQueryAdapters.cpp)
     minecraftc_link_simulation_dependencies(minecraftc_simulation_test)
@@ -563,6 +564,13 @@ if(BUILD_TESTING)
     else()
         minecraftc_add_test(NAME plugin_loader_content_events_and_persistence COMMAND plugin_tests)
     endif()
+
+    add_executable(client_world_storage_tests tests/WorldStorageTests.cpp)
+    target_compile_definitions(client_world_storage_tests PRIVATE WORLD_CLIENT_FIXTURE=1)
+    target_link_libraries(client_world_storage_tests PRIVATE minecraftc_world_storage
+        minecraftc_content_registry minecraftc_json minecraftc_sdk minecraftc_atlas_bindings)
+    target_include_directories(client_world_storage_tests PRIVATE src external/FastNoiseLite)
+    minecraftc_add_test(NAME client_world_storage COMMAND client_world_storage_tests)
 
     add_executable(save_store_tests tests/SaveStoreTests.cpp)
     target_link_libraries(save_store_tests PRIVATE

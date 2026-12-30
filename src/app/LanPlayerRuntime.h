@@ -15,7 +15,7 @@
 // alias the host player or another guest. World objects outlive these runtimes.
 struct LanPlayerRuntime {
     uint64_t nextBlockTransaction=0;
-    LanPlayerRuntime(World& world, EntityManager& entities, Lan::PlayerProfile saved)
+    LanPlayerRuntime(IPlayerWorld& world, EntityManager& entities, Lan::PlayerProfile saved)
         : profile(std::move(saved)), player(world) {
         window.restore(profile.cursor, profile.crafting, profile.workstationInputs);
         player.setEntityManager(&entities);

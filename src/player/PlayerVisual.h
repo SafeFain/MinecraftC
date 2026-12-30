@@ -8,7 +8,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include "player/PlayerPhysics.h"
 
-class World;
+class IBlockView;
 
 enum class CameraPerspective : uint8_t {
     FirstPerson,
@@ -102,7 +102,7 @@ inline CameraPerspective nextPerspective(CameraPerspective perspective) {
 // Resolves a camera from the eye toward the requested third-person offset.
 // A small multi-ray footprint prevents the camera center from slipping through
 // wall corners; returned coordinates remain in world space.
-glm::dvec3 resolveThirdPersonCamera(const World& world,
+glm::dvec3 resolveThirdPersonCamera(const IBlockView& world,
                                     const glm::dvec3& eye,
                                     const glm::vec3& lookDirection,
                                     CameraPerspective perspective,

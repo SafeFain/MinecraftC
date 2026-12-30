@@ -335,7 +335,7 @@ inline int run(const std::filesystem::path& assets) {
         require(predicate(),message);
     };
     const auto hasMaterial=[&](const LodTileKey& key,BlockTexture material,int y) {
-        return renderer.hasMaterial(client.worldState().lodSubmissions(),key,
+        return renderer.hasMaterial(client.worldPresentation().lodSubmissions(),key,
             client.playerState().getPosition(),material,float(y),float(y+1));
     };
     const auto saveColdEdit=[&](int x,int z,int y,BlockId block,int lx=0,int lz=0) {
@@ -343,9 +343,9 @@ inline int run(const std::filesystem::path& assets) {
             {{uint32_t((y-Config::WORLD_MIN_Y)*256+lx+lz*16),block}});
     };
     LodTileKey farKey{-4, 0, 0};
-    const auto selectedLod = client.worldState().selectedLodTiles();
+    const auto selectedLod = client.worldPresentation().selectedLodTiles();
     for (const auto& key : selectedLod) if (key.level == 0 && key.x < -2 && key.z == 0) { farKey = key; break; }
-    require(client.worldState().selectedLodTiles().size() <= Lan::MAX_LOD_SUBSCRIPTIONS,
+    require(client.worldPresentation().selectedLodTiles().size() <= Lan::MAX_LOD_SUBSCRIPTIONS,
             "replica LOD selection fits its bounded subscriptions");
     saveColdEdit(farKey.x, 0, 100, BlockId::DIAMOND_ORE);
     const auto coarse = std::find_if(selectedLod.begin(), selectedLod.end(), [](const LodTileKey& key) {
@@ -366,7 +366,7 @@ inline int run(const std::filesystem::path& assets) {
     // scenario; this case protects complete GameSession -> renderer delivery.
     waitLod([&]{return hasMaterial(*coarse,BlockTexture::DiamondOre,101);},
             "coarse cold edit must reach the rendered representative column");
-    const auto* oldCoarse=renderer.tile(client.worldState().lodSubmissions(),*coarse,client.playerState().getPosition());
+    const auto* oldCoarse=renderer.tile(client.worldPresentation().lodSubmissions(),*coarse,client.playerState().getPosition());
     require(oldCoarse!=nullptr,"coarse correction fixture has visible geometry");
     const auto previousCoarseHandle=oldCoarse->renderHandle;
     // A gameplay edit occurs after the host loads the saved column, not on an
@@ -376,7 +376,7 @@ inline int run(const std::filesystem::path& assets) {
     loadedCoarse->generated = true; loadedCoarse->lifecycle = Chunk::LifecycleState::Renderable;
     SessionScenario::world(host).setBlock(coarseX, 101, coarseZ, BlockId::AIR);
     waitLod([&]{
-        const auto* current=renderer.tile(client.worldState().lodSubmissions(),*coarse,client.playerState().getPosition());
+        const auto* current=renderer.tile(client.worldPresentation().lodSubmissions(),*coarse,client.playerState().getPosition());
         return current&&!(current->renderHandle==previousCoarseHandle)&&!hasMaterial(*coarse,BlockTexture::DiamondOre,101);
     },"removing a coarse representative edit must replace its old visible geometry");
     int bites = 0, explosions = 0, interactions = 0; float damage = 0;

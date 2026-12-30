@@ -1,12 +1,12 @@
 #pragma once
-#include "world/World.h"
+#include "world/WorldViews.h"
 #include "plugins/ContentQueries.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
 
 // A landing needs resident clear space and coverage of the entire foot rectangle.
-inline bool pluginSafeLanding(const World& world, const glm::dvec3& p) {
+inline bool pluginSafeLanding(const IBlockView& world, const glm::dvec3& p) {
     for (int axis=0;axis<3;++axis)
         if (!std::isfinite(p[axis]) || std::abs(p[axis])>30000000) return false;
     if (p.y<Config::WORLD_MIN_Y || p.y+Config::PLAYER_HEIGHT>=Config::WORLD_MAX_Y) return false;

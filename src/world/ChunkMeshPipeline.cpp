@@ -1,12 +1,12 @@
 #include "world/ChunkMeshPipeline.h"
 
-#include "renderer/ChunkMeshDevice.h"
+#include "world/MeshDevice.h"
 #include "threading/ThreadPool.h"
 #include "world/Chunk.h"
 #include "world/ChunkMesh.h"
 #include "world/ChunkMeshBuilder.h"
 #include "world/ChunkStore.h"
-#include "world/World.h"
+#include "world/WorldGenerator.h"
 
 #include <algorithm>
 #include <array>

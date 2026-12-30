@@ -11,8 +11,37 @@
 #include "Config.h"
 #include "world/Block.h"
 
+#include "game/GameRuleRegistry.h"
+#include "game/GameRules.h"
+#include "world/RedstoneScheduler.h"
+
 class ChunkStore;
-class World;
+
+class IFluidWorld {
+public:
+    struct FluidMutation {
+        glm::ivec3 position{0};
+        BlockId previous = BlockId::AIR;
+        BlockId current = BlockId::AIR;
+    };
+    virtual ~IFluidWorld() = default;
+    virtual BlockId getBlock(int, int, int) const = 0;
+    virtual void setBlock(int, int, int, BlockId) = 0;
+    virtual void setDerivedBlock(const glm::ivec3&, BlockId) = 0;
+    virtual bool generatedAt(int, int) const = 0;
+    virtual DimensionId dimension() const = 0;
+    virtual uint64_t terrainSeed() const = 0;
+    virtual const GameRuleSet& gameRules() const = 0;
+    virtual BlockUpdateScheduler& fluidTimers() = 0;
+    virtual void markFluidTimers(int, int) = 0;
+    virtual void touchTimerChunk(std::pair<int, int>) = 0;
+    virtual bool limitedSimulation() const = 0;
+    virtual void waitForBoundary(glm::ivec3, Redstone::EventKind, BlockId,
+                                 std::pair<int, int>, const Redstone::Event*) = 0;
+    virtual bool fluidBatchActive() const = 0;
+    virtual void beginFluidBatch(uint64_t) = 0;
+    virtual const std::vector<FluidMutation>& endFluidBatch() = 0;
+};
 
 struct FluidTickBudget {
     size_t maximumUpdates = Config::FLUID_UPDATES_PER_TICK;
@@ -35,11 +64,11 @@ struct FluidTickStats {
 // lava at the same coordinate as one task.
 class FluidScheduler {
 public:
-    explicit FluidScheduler(World& world) : m_world(world) {}
+    explicit FluidScheduler(IFluidWorld& world) : m_world(world) {}
     // Compatibility overload for integrations that used to pass the owning
     // ChunkStore.  Fluid scheduling now queries it through World, so the
     // second reference is intentionally not retained.
-    FluidScheduler(World& world, ChunkStore&) : m_world(world) {}
+    FluidScheduler(IFluidWorld& world, ChunkStore&) : m_world(world) {}
 
     // Advance the current world tick and process a bounded batch. Every key
     // exists in the heap at most once, so examined entries are live work.
@@ -84,7 +113,7 @@ private:
                   uint64_t tick);
     static uint64_t hash(uint64_t value);
 
-    World& m_world;
+    IFluidWorld& m_world;
     std::unordered_set<glm::ivec3, BlockPosHash> m_affectedSet;
     std::vector<glm::ivec3> m_affectedPositions;
     uint64_t m_currentWorldTick = 0;

@@ -148,7 +148,8 @@ public:
                                  RuntimeClock::Tick now = 0);
     void saveNow(const std::function<void()>& onError);
 
-    const World& worldState() const { return world(); }
+    const WorldBlocks& worldState() const { return world(); }
+    const WorldPresentation& worldPresentation() const { return world(); }
     const Player& playerState() const { return player; }
     const Player& presentedPlayer() const {
         return presentation.player(tickInProgress(), player);

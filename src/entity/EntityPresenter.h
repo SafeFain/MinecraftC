@@ -12,7 +12,7 @@
 #include <glm/glm.hpp>
 
 class IGameRenderer;
-class World;
+class ILightSampler;
 
 // Owns all entity model assets, animation instances and per-frame model
 // drawing. EntityManager only knows this through IEntityPresentation.
@@ -53,7 +53,7 @@ public:
     const Frame& frame() const { return m_frame; }
     void render(IGameRenderer& renderer, const glm::mat4& viewProjection,
                 const glm::dvec3& renderOrigin,
-                const World& world) const;
+                const ILightSampler& world) const;
 
     bool hasVisual(EntityType type) const override;
     void clearInstances() override;

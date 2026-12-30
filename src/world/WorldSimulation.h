@@ -8,22 +8,24 @@
 #include "game/Weather.h"
 #include "world/Block.h"
 
+class ThreadPool;
 class ChunkStore;
-class World;
+class WorldBlocks;
 class WorldPersistence;
 
 // Owns the deterministic survival/world simulation ticks: crop and sapling
 // growth over player edits, precipitation-driven snow accumulation and melt,
 // fire spread and aging, and TNT ignition reporting from fire spread. Block
 // access goes through
-// the owning World; override iteration uses the persistence component.
+// the owning WorldBlocks; override iteration uses the persistence component.
 class WorldSimulation {
     friend struct BlockBehaviorRegistry;
 public:
-    WorldSimulation(World& world, WorldPersistence& persistence,
+    WorldSimulation(WorldBlocks& world, WorldPersistence& persistence,
                     ChunkStore& chunks)
         : m_world(world), m_persistence(persistence), m_chunks(chunks) {}
 
+    void setThreadPool(ThreadPool* pool) { m_threadPool = pool; }
     void tickSurvival(const glm::dvec3& playerPosition, uint64_t tick,
                       bool raining = false);
     void tickSurvival(const std::vector<glm::dvec3>& playerPositions, uint64_t tick,
@@ -61,7 +63,8 @@ private:
     uint32_t m_draw=0, m_speed=0;
     uint64_t m_draws=0;
     std::vector<glm::dvec3> m_playerPositions;
-    World& m_world;
+    ThreadPool* m_threadPool = nullptr;
+    WorldBlocks& m_world;
     WorldPersistence& m_persistence;
     ChunkStore& m_chunks;
     std::unordered_map<glm::ivec3, uint8_t, BlockPosHash> m_fireAges;

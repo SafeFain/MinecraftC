@@ -6,7 +6,7 @@
 #include "game/SurvivalBlockLogic.h"
 #include "world/Chunk.h"
 #include "world/ChunkStore.h"
-#include "world/World.h"
+#include "world/WorldBlocks.h"
 #include "world/RedstoneBlocks.h"
 #include "world/WorldGenContext.h"
 #include "world/WorldPersistence.h"
@@ -46,7 +46,7 @@ bool WorldSimulation::stepRandomTicks(const std::vector<glm::dvec3>& players,
         // Chunk retirement and edit publication are main-thread operations.
         // The read lock pins a single revision during each count.
         std::vector<Chunk::CountResult> countsByChunk(missing.size());
-        ParallelRead::run(m_world.m_threadPool,missing.size(),1,[&](size_t i) {
+        ParallelRead::run(m_threadPool,missing.size(),1,[&](size_t i) {
             countsByChunk[i]=missing[i]->readSectionCounts();
         });
         for(size_t i=0;i<missing.size();++i)missing[i]->publishSectionCounts(countsByChunk[i]);
@@ -66,7 +66,7 @@ bool WorldSimulation::stepRandomTicks(const std::vector<glm::dvec3>& players,
         return WorldGenContext::hashPosition(domain,int(uint32_t(tick)),int(tick>>32),int(draw));
     };
     std::vector<std::future<std::vector<uint64_t>>> jobs;
-    auto* pool=m_world.m_threadPool;
+    auto* pool=m_threadPool;
     if (pool && pool->threadCount()>1 && m_speed>=1024 && budget>=4096 && pool->idle()) {
         size_t left=std::min<size_t>(budget,Config::RANDOM_TICK_DRAWS_PER_TICK);
         for (size_t i=m_section;i<m_sections.size() && left && jobs.size()<pool->threadCount();++i) {
@@ -113,7 +113,7 @@ bool WorldSimulation::stepRandomTicks(const std::vector<glm::dvec3>& players,
     return true;
 }
 
-void BlockBehaviorRegistry::onRandomTick(World& world,glm::ivec3 p,BlockId block,
+void BlockBehaviorRegistry::onRandomTick(WorldBlocks& world,glm::ivec3 p,BlockId block,
                                            uint64_t random,size_t& leafBudget,bool raining) {
     const auto behavior=randomBehavior(block);
     if(behavior==Random::None || world.pistonReserved(p) ||
@@ -352,7 +352,7 @@ bool WorldSimulation::growSapling(const glm::ivec3& p, BlockId sapling) {
     for (const auto& placement : placements) {
         const auto& q = placement.position;
         if (!Config::isValidWorldY(q.y)) return false;
-        const int cx = World::worldToChunkX(q.x), cz = World::worldToChunkZ(q.z);
+        const int cx = WorldBlocks::worldToChunkX(q.x), cz = WorldBlocks::worldToChunkZ(q.z);
         if (!m_chunks.isGenerated(cx, cz)) return false;
         const BlockId current = m_world.getBlock(q.x,q.y,q.z);
         const bool replaceable = current == BlockId::AIR || isSapling(current) ||

@@ -8,7 +8,7 @@
 #include <cmath>
 
 namespace {
-unsigned bookshelves(const World& world, glm::ivec3 position) {
+unsigned bookshelves(const IBlockView& world, glm::ivec3 position) {
     unsigned count = 0;
     for (int x = -2; x <= 2; ++x) for (int z = -2; z <= 2; ++z) {
         if (std::abs(x) != 2 && std::abs(z) != 2) continue;
@@ -68,7 +68,7 @@ uint64_t fingerprint(const BlockEntity& container) {
     if (container.rename) for (unsigned char value : *container.rename) { hash ^= value; hash *= 1099511628211ULL; }
     return hash;
 }
-bool reachable(const Player& owner, const World& world, glm::ivec3 position) {
+bool reachable(const Player& owner, const IActorWorld& world, glm::ivec3 position) {
     const float reach = owner.isSurvival() ? 3.0f : Config::REACH_DISTANCE;
     const auto hit = world.raycast(owner.getEyePosition(), owner.getForward(), reach);
     return hit && hit->blockPos == position;
@@ -189,7 +189,7 @@ void InventoryController::disconnect(Player& owner, DimensionSimulation& runtime
         runtime.entities.spawnItem(owner.getPosition() + glm::dvec3(0, .5, 0), stack);
 }
 
-BlockEntity* InventoryController::containerAt(World& world, const glm::ivec3& position) {
+BlockEntity* InventoryController::containerAt(IActorWorld& world, const glm::ivec3& position) {
     if (transaction.workstation && view.kind == InventoryWindowKind::Container && view.position == position)
         return &*transaction.workstation;
     return world.getBlockEntity(position);

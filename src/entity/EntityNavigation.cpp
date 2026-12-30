@@ -1,5 +1,6 @@
 #include "entity/EntityManager.h"
-#include "world/World.h"
+#include "world/WorldAccess.h"
+#include "world/Chunk.h"
 #include "player/Player.h"
 #include <algorithm>
 #include <cmath>
@@ -7,7 +8,7 @@
 GroundNavigation::Terrain EntityManager::navigationTerrain(
     std::map<std::pair<int,int>,uint64_t>* revisions, bool canOpenWoodDoors, bool canWalkOnLava) const {
     auto chunkAt=[this,revisions](int x,int z) -> const Chunk* {
-        const auto key=std::make_pair(World::worldToChunkX(x),World::worldToChunkZ(z));
+        const auto key=std::make_pair(ChunkCoordinates::worldToChunkX(x),ChunkCoordinates::worldToChunkZ(z));
         const auto found=m_aiChunks.find(key);
         if (found==m_aiChunks.end()) {
             if (revisions) revisions->emplace(key,0);
@@ -44,7 +45,7 @@ void EntityManager::prepareAiFrame(float dt) {
         if (chunk->generated.load()) m_aiChunks.emplace(std::make_pair(chunk->cx,chunk->cz),chunk);
     for(auto it=m_openedVillageDoors.begin();it!=m_openedVillageDoors.end();) {
         const auto [x,y,z]=it->first;
-        if(!m_aiChunks.count({World::worldToChunkX(x),World::worldToChunkZ(z)})) {++it;continue;}
+        if(!m_aiChunks.count({ChunkCoordinates::worldToChunkX(x),ChunkCoordinates::worldToChunkZ(z)})) {++it;continue;}
         DoorState door;
         if(!decodeDoor(m_world.getBlock(x,y,z),door) || !door.open) {
             it=m_openedVillageDoors.erase(it);continue;
@@ -231,12 +232,12 @@ void EntityManager::scheduleNavigation(const glm::dvec3& playerPosition) {
             } else {
                 if (request.purpose==NavigationPurpose::Move && entity->type==EntityType::Villager) {
                     if (ai.behavior==EntityBehavior::Work && entity->villager.hasWorkstation &&
-                        m_aiChunks.count({World::worldToChunkX(entity->villager.claimedWorkstation.x),World::worldToChunkZ(entity->villager.claimedWorkstation.z)})) {
+                        m_aiChunks.count({ChunkCoordinates::worldToChunkX(entity->villager.claimedWorkstation.x),ChunkCoordinates::worldToChunkZ(entity->villager.claimedWorkstation.z)})) {
                         const auto poi=entity->villager.claimedWorkstation;
                         ai.failedPois[{poi.x,poi.y,poi.z}]=m_aiTime+ai.retryDelay;
                         entity->villager.hasWorkstation=false;
                     } else if (ai.behavior==EntityBehavior::Sleep && entity->villager.hasBed &&
-                        m_aiChunks.count({World::worldToChunkX(entity->villager.claimedBed.x),World::worldToChunkZ(entity->villager.claimedBed.z)})) {
+                        m_aiChunks.count({ChunkCoordinates::worldToChunkX(entity->villager.claimedBed.x),ChunkCoordinates::worldToChunkZ(entity->villager.claimedBed.z)})) {
                         const auto poi=entity->villager.claimedBed;
                         ai.failedPois[{poi.x,poi.y,poi.z}]=m_aiTime+ai.retryDelay;
                         entity->villager.hasBed=false;
@@ -399,14 +400,14 @@ void EntityManager::openNavigationDoors(Entity& entity,const glm::dvec3& destina
     if(length>1.5)segment*=1.5/length;
     for(int dx=-2;dx<=2;++dx)for(int dz=-2;dz<=2;++dz)for(int dy=0;dy<=1;++dy) {
         const glm::ivec3 p=center+glm::ivec3(dx,dy,dz);
-        if(!m_aiChunks.count({World::worldToChunkX(p.x),World::worldToChunkZ(p.z)}))continue;
+        if(!m_aiChunks.count({ChunkCoordinates::worldToChunkX(p.x),ChunkCoordinates::worldToChunkZ(p.z)}))continue;
         DoorState door;
         if(!decodeDoor(m_world.getBlock(p.x,p.y,p.z),door) || door.upper ||
            !doorVillagerOpen(door) || door.open)continue;
         const glm::dvec2 relative(p.x+.5-entity.position.x,p.z+.5-entity.position.z);
         const double t=glm::clamp(glm::dot(relative,segment)/glm::dot(segment,segment),0.,1.);
         if(glm::length(relative-segment*t)>.65)continue;
-        const auto key=std::make_pair(World::worldToChunkX(p.x),World::worldToChunkZ(p.z));
+        const auto key=std::make_pair(ChunkCoordinates::worldToChunkX(p.x),ChunkCoordinates::worldToChunkZ(p.z));
         const auto chunk=m_aiChunks.find(key);
         const uint64_t before=chunk==m_aiChunks.end()?0:chunk->second->blockRevision();
         if(m_world.setDoorOpen(p,true,true)) {

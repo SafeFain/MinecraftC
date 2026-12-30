@@ -23,7 +23,7 @@
 
 class Chunk;
 class IChunkMeshDevice;
-class SaveStore;
+class IWorldStorage;
 class ThreadPool;
 class WorldGenerator;
 
@@ -89,7 +89,7 @@ public:
     LodTerrainSystem& operator=(const LodTerrainSystem&) = delete;
 
     void setThreadPool(ThreadPool* pool) { m_threadPool = pool; }
-    void setSaveStore(SaveStore* store);
+    void setSaveStore(IWorldStorage* store);
     void setTransientCacheRoot(const std::filesystem::path& root);
     void reset(WorldGenerator* generator);
     void configure(const LodSettings& settings);
@@ -168,7 +168,7 @@ private:
     size_t m_replicaBytes = 0;
     LodSettings m_settings;
     ThreadPool* m_threadPool = nullptr;
-    SaveStore* m_saveStore = nullptr;
+    IWorldStorage* m_saveStore = nullptr;
     WorldGenerator* m_generator = nullptr;
     IChunkMeshDevice* m_renderer = nullptr;
     std::filesystem::path m_cacheRoot;

@@ -1156,18 +1156,12 @@ ChunkLoadBundle SaveStore::loadChunkLoadBundle(
     int chunkX, int chunkZ, uint32_t generationVersion,uint64_t generationFingerprint) const {
     ChunkLoadBundle bundle;
     bundle.generated = loadGeneratedChunk(chunkX, chunkZ, generationVersion,generationFingerprint);
-    try { bundle.overrides = loadChunkOverrides(chunkX, chunkZ); }
-    catch (...) { bundle.overrides.clear(); }
-    try { bundle.blockEntities = loadBlockEntities(chunkX, chunkZ,&bundle.ticks); }
-    catch (...) { bundle.blockEntities.clear(); }
-    try { bundle.entities = loadChunkEntities(chunkX, chunkZ); }
-    catch (...) { bundle.entities.clear(); }
-    try {
-        bundle.entityPopulationVersion =
-            loadChunkEntityPopulationVersion(chunkX, chunkZ);
-    } catch (...) {
-        bundle.entityPopulationVersion = 0;
-    }
+    // Only generated terrain is disposable. A partial durable bundle could
+    // later overwrite player edits when the chunk is retired.
+    bundle.overrides = loadChunkOverrides(chunkX, chunkZ);
+    bundle.blockEntities = loadBlockEntities(chunkX, chunkZ, &bundle.ticks);
+    bundle.entities = loadChunkEntities(chunkX, chunkZ);
+    bundle.entityPopulationVersion = loadChunkEntityPopulationVersion(chunkX, chunkZ);
     return bundle;
 }
 
