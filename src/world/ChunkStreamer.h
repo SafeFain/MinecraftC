@@ -1,5 +1,9 @@
 #pragma once
+
+#include "threading/TaskGroup.h"
+#include <algorithm>
 #include <exception>
+#include <stdexcept>
 
 #include <atomic>
 #include <condition_variable>
@@ -27,40 +31,9 @@ class IWorldStorage;
 class ThreadPool;
 class WorldGenerator;
 
-// Transient handoff only. An empty vector means a completed negative query.
-struct ChunkEntityLoadData {
-    std::vector<EntityRecord> entities;
-    uint32_t populationVersion = 0;
-    std::optional<std::vector<VillageSpawnRequest>> villageSpawns;
-};
+#include "world/ChunkLifecycle.h"
 
-// Main-thread side effects of streaming. Methods ending in Unlocked require
-// the ChunkStore's unique lock, which ChunkStreamer holds during handoff.
-class IChunkStreamingWorld {
-public:
-    virtual ~IChunkStreamingWorld() = default;
-    virtual bool chunkPinned(int,int) const {return false;}
-    virtual void retireChunkUnlocked(Chunk& chunk, bool keepWarm) = 0;
-    virtual void installLoadedChunkDataUnlocked(
-        int cx, int cz, const std::vector<BlockOverride>& overrides,
-        const std::vector<PersistedBlockEntity>& entities,const std::vector<SavedBlockTick>& ticks) = 0;
-    virtual void forEachOverrideInChunkUnlocked(
-        int cx, int cz,
-        const std::function<void(uint32_t, BlockId)>& visitor) const = 0;
-    virtual bool overridesAppliedUnlocked(int cx, int cz) const = 0;
-    virtual void applySavedChunkDataUnlocked(int cx, int cz) = 0;
-    virtual void registerGeneratedBlockEntityUnlocked(
-        int cx, int cz, uint32_t localIndex, BlockId id,
-        StructureLootProfile lootProfile, uint64_t lootSeed,
-        const RegionGenerationData::PendingBlock* metadata = nullptr) = 0;
-    virtual void scheduleLoadedTorchesUnlocked(const Chunk& chunk) = 0;
-    virtual void markStreamingLightDirty() = 0;
-    virtual void scheduleStreamingFluid(const glm::ivec3& position) = 0;
-    virtual void rebuildStreamingLightingIfDirty() = 0;
-};
-
-// Streaming/generation progress counters. World exposes this as
-// World::GenerationProgress (a using alias) so existing callers keep working.
+// Streaming and generation progress counters.
 struct StreamingProgress {
     size_t completed = 0;
     size_t total = 0;
@@ -155,6 +128,16 @@ struct StreamingInterest {
 
 class ChunkStreamer {
 public:
+    struct PresentationStatus { bool busy = false, ready = false; };
+private:
+    std::function<PresentationStatus(const Chunk&)> m_status;
+    PresentationStatus status(const Chunk& chunk) const {
+        return m_status ? m_status(chunk) : PresentationStatus{};
+    }
+public:
+    void setPresentationStatus(std::function<PresentationStatus(const Chunk&)> query) {
+        m_status = std::move(query);
+    }
     ChunkStreamer(IChunkStreamingWorld& world, ChunkStore& chunks,
                   WorldGenerator& generator)
         : m_world(world), m_chunks(chunks), m_generator(generator) {}
@@ -162,8 +145,21 @@ public:
 
     // Called after worker drainage / reset when changing authority roles.
     void setExternalSnapshots(bool enabled) { m_externalSnapshots = enabled; }
+    void setRenderDistance(int distance) {
+        if (distance < 0 || distance > 16) throw std::invalid_argument("Invalid render distance");
+        m_renderDistance = distance;
+        m_interestsChanged = true;
+    }
+    int renderDistance() const {
+        return std::min(m_renderDistance ? *m_renderDistance : Config::RENDER_DISTANCE,
+                        m_renderDistanceLimit);
+    }
     void setRenderDistanceLimit(int limit) { m_renderDistanceLimit = limit; m_interestsChanged = true; }
-    void setThreadPool(ThreadPool* pool) { m_threadPool = pool; }
+    void waitForTasks() { m_tasks.wait(); }
+    void setThreadPool(ThreadPool* pool) {
+        if (m_threadPool != pool) waitForTasks();
+        m_threadPool = pool;
+    }
     void setSaveStore(IWorldStorage* store) { m_saveStore = store; }
 
     // The local render target remains independent of guest interests. All
@@ -195,8 +191,7 @@ public:
     StreamingProgress generationProgress() const;
     StreamingProgress loadingProgress() const;
     void persistGeneratedChunks();
-    std::optional<ChunkEntityLoadData>
-    takePrefetchedChunkEntities(int cx, int cz);
+    bool takePrefetchedChunkEntities(int cx, int cz, ChunkEntityLoadData& out);
     uint64_t streamingRevision() const { return m_streamingRevision; }
     bool streamingTargetReady() const {
         return m_visibleChunksVisited >= m_visibleChunkCount &&
@@ -227,6 +222,7 @@ private:
     IChunkStreamingWorld& m_world;
     ChunkStore& m_chunks;
     WorldGenerator& m_generator;
+    TaskGroup m_tasks;
     ThreadPool* m_threadPool = nullptr;
     IWorldStorage* m_saveStore = nullptr;
 
@@ -234,6 +230,7 @@ private:
     bool m_firstUpdate = true;
     bool m_localRenderEnabled = true;
     bool m_externalSnapshots = false;
+    std::optional<int> m_renderDistance;
     int m_renderDistanceLimit = std::numeric_limits<int>::max();
     std::vector<StreamingInterest> m_additionalInterests;
     bool m_interestsChanged = false;

@@ -6,7 +6,6 @@ set(MINECRAFTC_WORLD_TERRAIN
 set(MINECRAFTC_WORLD_SIMULATION_COMMON
     src/world/CaveGenerator.cpp
     src/world/Chunk.cpp
-    src/world/ChunkMesh.cpp
     src/world/ChunkStore.cpp
     src/world/NetherGenerator.cpp
     src/world/NetherPortal.cpp
@@ -16,19 +15,23 @@ set(MINECRAFTC_WORLD_SIMULATION_COMMON
     src/world/WorldPersistence.cpp)
 set(MINECRAFTC_WORLD_SIMULATION_WORLD
     src/world/BuiltinPortalGeneration.cpp
-    src/world/ChunkMeshPipeline.cpp
-    src/world/SurfaceClimate.cpp
-    src/world/SurfaceClimate.h
-    src/world/ChunkStreamer.cpp
     src/world/FluidScheduler.cpp
-    src/world/LodTerrainSystem.cpp
     src/world/NetherPortalWorld.cpp
     src/world/PluginGeneration.cpp
+    src/world/BlockTransaction.cpp
     src/world/RedstoneWorld.cpp
     src/world/StructureGenerator.cpp
     src/world/World.cpp
-    src/world/WorldBlocks.cpp
     src/world/WorldGenerator.cpp
     src/world/WorldLighting.cpp
-    src/world/WorldReplication.cpp
     src/world/WorldSimulation.cpp)
+
+set(MINECRAFTC_WORLD_RUNTIME
+    src/world/ChunkMesh.cpp
+    src/world/ChunkMeshPipeline.cpp
+    src/world/ChunkStreamer.cpp
+    src/world/LodTerrainSystem.cpp
+    src/world/SurfaceClimate.cpp
+    src/world/SurfaceClimate.h
+    src/world/WorldRuntime.cpp
+    src/world/WorldReplication.cpp)

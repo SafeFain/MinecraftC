@@ -1,3 +1,4 @@
+#include "world/ChunkMeshState.h"
 #include "renderer/NetherEnvironment.h"
 #include "plugins/Runtime.h"
 #include "app/GameScenePresenter.h"
@@ -147,7 +148,7 @@ void GameScenePresenter::render(
             visibleChunks.reserve(session.worldState().getActiveChunks().size());
         int rendered = 0;
         for (const auto* chunk : session.worldState().getActiveChunks()) {
-            const ChunkMesh& mesh = chunk->getMesh();
+            const ChunkMesh& mesh = session.worldPresentation().meshState(*chunk).getMesh();
             if (!mesh.gpuReady || mesh.indexCount == 0) continue;
 
             // Tighter AABB: use actual max block height instead of full chunk height
@@ -182,7 +183,7 @@ void GameScenePresenter::render(
         renderer.bindBlockShader();
         for (const auto& visible : visibleChunks) {
             renderer.renderChunk(
-                visible.chunk->getMesh(), visible.model, vp, false);
+                session.worldPresentation().meshState(*visible.chunk).getMesh(), visible.model, vp, false);
             ++rendered;
         }
 
@@ -194,7 +195,7 @@ void GameScenePresenter::render(
         renderer.beginTranslucent();
         for (const auto& visible : visibleChunks) {
             renderer.renderChunk(
-                visible.chunk->getMesh(), visible.model, vp, true);
+                session.worldPresentation().meshState(*visible.chunk).getMesh(), visible.model, vp, true);
         }
         renderer.endTranslucent();
 

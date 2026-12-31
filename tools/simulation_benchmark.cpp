@@ -1,5 +1,5 @@
 #include "world/RedstoneScheduler.h"
-#include "world/World.h"
+#include "world/WorldRuntime.h"
 #include "world/RedstoneBlocks.h"
 #include "world/BulkBlockEdit.h"
 #include "world/BiomeBlockLogic.h"
@@ -75,8 +75,8 @@ uint64_t timerRoundTrip() {
     return state.hash;
 }
 
-std::unique_ptr<World> benchmarkWorld() {
-    auto world=std::make_unique<World>();
+std::unique_ptr<WorldRuntime> benchmarkWorld() {
+    auto world=std::make_unique<WorldRuntime>();
     for (int cx=-4;cx<4;++cx) for (int cz=-4;cz<4;++cz) {
         auto* chunk=world->getChunk(cx,cz);
         chunk->generated=true;
@@ -84,7 +84,7 @@ std::unique_ptr<World> benchmarkWorld() {
     }
     const int previous=Config::RENDER_DISTANCE;
     Config::RENDER_DISTANCE=6;
-    world->update({.5,1,.5},0);
+    world->streaming.update({.5,1,.5},0);
     Config::RENDER_DISTANCE=previous;
     return world;
 }
@@ -122,13 +122,13 @@ void parallelBatchReplay() {
     }
 }
 
-void circuitTick(World& world,RedstoneWorkBudget budget) {
+void circuitTick(WorldRuntime& world,RedstoneWorkBudget budget) {
     size_t slices=0;
     while(!world.tickInteractiveBlocks([](const auto&){return false;},budget))
         if(++slices>1000000)throw std::logic_error("circuit failed to finish a logical tick");
 }
 
-uint8_t powerAt(World& world,glm::ivec3 p) {
+uint8_t powerAt(WorldRuntime& world,glm::ivec3 p) {
     const auto state=blockState(world.getBlock(p.x,p.y,p.z));
     if(!state)throw std::logic_error("circuit component disappeared");
     return state->power;
@@ -244,7 +244,7 @@ void checkDeviceQueue() {
     auto queued=benchmarkWorld(),reference=benchmarkWorld();
     const glm::ivec3 chest{-2,10,-8},comparator{0,10,-8},observer{-3,10,-8};
     const glm::ivec3 source{-2,10,0},torch{0,10,8},support{0,9,8};
-    const auto put=[](World& w,glm::ivec3 p,State state) {
+    const auto put=[](WorldRuntime& w,glm::ivec3 p,State state) {
         if(!w.placeRedstone(p,block(state)))throw std::logic_error("queue fixture failed");
     };
     for(auto* w:{queued.get(),reference.get()}) {
@@ -281,8 +281,8 @@ void checkDeviceQueue() {
         }
         circuitTick(*queued,{1,1});
         circuitTick(*reference,full);
-        const World& a=*queued;
-        const World& b=*reference;
+        const WorldRuntime& a=*queued;
+        const WorldRuntime& b=*reference;
         for(int x=-3;x<=2;++x)for(int z:{-8,0,8}) {
             const auto* left=a.getBlockEntity({x,10,z});
             const auto* right=b.getBlockEntity({x,10,z});
@@ -382,7 +382,7 @@ uint64_t canopyReplay(int width,bool report=false,ThreadPool* workers=nullptr) {
         world->setBlock(wx,0,wz,BlockId::WOOD);
         for(int y=1;y<=10;++y) {
             world->setBlock(wx,y,wz,BlockId::LEAVES);
-            BlockBehaviorRegistry::onRandomTick(*world,{wx,y,wz},BlockId::LEAVES,0,remaining);
+            world->simulation().onRandomTick({wx,y,wz},BlockId::LEAVES,0,remaining);
         }
     }
     if(remaining)throw std::logic_error("leaf selection failed");
@@ -431,10 +431,12 @@ void batchModeReplay() {
     single.setBlock({-1,10,0},BlockId::STONE);
     single.setBlock({0,10,0},BlockId::STONE);
     if(single.commit())throw std::logic_error("normal edit split a group");
+    size_t publications = 0;
+    world->setTransactionSink([&](auto){ ++publications; });
     auto group=world->beginBlockEditBatch(BlockEditMode::Atomic);
     group.setBlock({-1,10,0},BlockId::STONE);
     group.setBlock({0,10,0},BlockId::STONE);
-    if(!group.commit() || world->takeBlockTransactions().size()!=1)
+    if(!group.commit() || publications!=1)
         throw std::logic_error("atomic seam edit lost publication");
 }
 

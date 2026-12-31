@@ -3,8 +3,7 @@
 #include "plugins/ContentQueries.h"
 
 #include "Config.h"
-#include "debug/Log.h"
-#include "world/WorldStorage.h"
+#include "world/BlockStorage.h"
 #include "world/BlockEntityLogic.h"
 #include "world/Chunk.h"
 #include "world/ChunkStore.h"
@@ -138,8 +137,8 @@ void WorldPersistence::registerGeneratedBlockEntityUnlocked(
     entity.lootSeed=lootSeed;
     if(metadata){entity.lootKey=metadata->lootKey;entity.lootRevision=metadata->lootRevision;entity.structureKey=metadata->structureKey;entity.structureRevision=metadata->structureRevision;}
     if(!entity.lootKey.empty()) {
-        const auto& table=Plugins::content().extensions.loot.at(entity.lootKey);
-        for(size_t i=0;i<table.entries.size();++i){const auto& entry=table.entries[i];const uint64_t h=WorldGenContext::mix(lootSeed^(uint64_t(i)+1)*0x9E3779B97F4A7C15ULL);if(h%100>=entry.chance)continue;const auto amount=entry.minimum+((h>>8)%(entry.maximum-entry.minimum+1));if(!amount)continue;size_t slot=(h>>24)%entity.chest.size();for(size_t probe=0;probe<entity.chest.size();++probe){auto& target=entity.chest[(slot+probe)%entity.chest.size()];if(target.empty()){target={Plugins::resolveItem(entry.item),static_cast<uint8_t>(amount),0};break;}}}
+        const auto& table=m_chunks.content().extensions.loot.at(entity.lootKey);
+        for(size_t i=0;i<table.entries.size();++i){const auto& entry=table.entries[i];const uint64_t h=WorldGenContext::mix(lootSeed^(uint64_t(i)+1)*0x9E3779B97F4A7C15ULL);if(h%100>=entry.chance)continue;const auto amount=entry.minimum+((h>>8)%(entry.maximum-entry.minimum+1));if(!amount)continue;size_t slot=(h>>24)%entity.chest.size();for(size_t probe=0;probe<entity.chest.size();++probe){auto& target=entity.chest[(slot+probe)%entity.chest.size()];if(target.empty()){target={Plugins::resolveItem(entry.item, m_chunks.content()),static_cast<uint8_t>(amount),0};break;}}}
     } else populateGeneratedLoot(entity,lootProfile,lootSeed);
     if (entity.type == BlockEntityType::Chest && entity.lootKey.empty() && lootProfile != StructureLootProfile::None) {
         uint64_t random = WorldGenContext::mix(lootSeed ^ 0x454e43484c4f4f54ULL);
@@ -216,7 +215,7 @@ void WorldPersistence::installLoadedChunkDataUnlocked(
     auto& cached = m_blockOverrides[key];
     for (const auto& entry : overrides) {
         if (entry.localIndex >= static_cast<uint32_t>(Config::CHUNK_VOLUME) ||
-            !isValidBlockId(entry.block)) continue;
+            !isValidBlockId(entry.block, m_chunks.content())) continue;
         cached[entry.localIndex] = entry.block;
         if(entry.persistentLeaf)protectLeaf({cx*16+int(entry.localIndex%16),Config::WORLD_MIN_Y+int(entry.localIndex/256),cz*16+int(entry.localIndex/16%16)});
     }
@@ -404,7 +403,7 @@ void WorldPersistence::tickBlockEntities() {
             if(!chunk||!chunk->generated.load()||chunk->lifecycle==Chunk::LifecycleState::Warm)continue;
             bool changed = false;
             for (auto& [index, entity] : entities) {
-                if(tickFurnace(entity)) {
+                if(tickFurnace(entity, m_chunks.content())) {
                     changed=true;
                     if(m_containerChange)m_containerChange({key.first*16+int(index%16),Config::WORLD_MIN_Y+int(index/256),key.second*16+int(index/16%16)});
                 }

@@ -1,4 +1,7 @@
 #pragma once
+#include <functional>
+
+#include "threading/TaskGroup.h"
 
 #include "world/Block.h"
 #include "world/ChunkMesh.h"
@@ -73,22 +76,31 @@ std::vector<uint8_t> encodeLodTilePayload(const LodTileData& tile);
 bool decodeLodTilePayload(const std::vector<uint8_t>& payload,
                           LodTileData& tile);
 void refineLodColumn(LodColumn& approximate, const LodColumn& exact,
-                     int cellSize);
+                     int cellSize, const Plugins::ContentState& registry = Plugins::content());
 ChunkMesh buildLodTileMesh(const LodTileData& data, int cellSize,
                            int maximumSpans,
                            const LodExactNeighborTiles* neighbors = nullptr,
                            const LodNeighborEdges* edges = nullptr,
-                           bool sealTileEdges = false,bool skyLight = true);
+                           bool sealTileEdges = false,bool skyLight = true,
+                           const Plugins::ContentState& registry = Plugins::content());
 
 class LodTerrainSystem {
+    std::function<bool(const Chunk&)> m_nearMeshReady;
 public:
+    void setNearMeshReady(std::function<bool(const Chunk&)> ready) {
+        m_nearMeshReady = std::move(ready);
+    }
     LodTerrainSystem() = default;
     ~LodTerrainSystem();
 
     LodTerrainSystem(const LodTerrainSystem&) = delete;
     LodTerrainSystem& operator=(const LodTerrainSystem&) = delete;
 
-    void setThreadPool(ThreadPool* pool) { m_threadPool = pool; }
+    void waitForTasks() { m_tasks.wait(); }
+    void setThreadPool(ThreadPool* pool) {
+        if (m_threadPool != pool) waitForTasks();
+        m_threadPool = pool;
+    }
     void setSaveStore(IWorldStorage* store);
     void setTransientCacheRoot(const std::filesystem::path& root);
     void reset(WorldGenerator* generator);
@@ -167,6 +179,7 @@ private:
     std::unordered_map<LodTileKey, ReplicaColumns, LodTileKeyHash> m_replicaColumns;
     size_t m_replicaBytes = 0;
     LodSettings m_settings;
+    TaskGroup m_tasks;
     ThreadPool* m_threadPool = nullptr;
     IWorldStorage* m_saveStore = nullptr;
     WorldGenerator* m_generator = nullptr;

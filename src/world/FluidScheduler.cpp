@@ -252,7 +252,7 @@ void FluidScheduler::updateCell(const glm::ivec3& position, uint64_t tick) {
         }
         const glm::ivec3 below = position + DOWN;
         const BlockId belowBlock = m_world.getBlock(below.x, below.y, below.z);
-        const bool supported = isSolid(belowBlock) ||
+        const bool supported = isSolid(belowBlock, m_world.registry()) ||
             (isSame(belowBlock, lava) && isSource(belowBlock));
         const bool conversion = m_world.gameRules().boolean(lava
             ? GameRuleId::LavaSourceConversion : GameRuleId::WaterSourceConversion);
@@ -395,7 +395,7 @@ void FluidScheduler::randomTickLava(glm::ivec3 lavaPosition,uint64_t random) {
                 }
                 break;
             }
-            if (isSolid(block)) break;
+            if (isSolid(block, m_world.registry())) break;
         }
     } else {
         for (int attempt = 0; attempt < 3; ++attempt) {

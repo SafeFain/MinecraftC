@@ -1,15 +1,15 @@
 #include "world/NetherPortal.h"
-#include "world/WorldBlocks.h"
-#include "world/WorldStorage.h"
+#include "world/World.h"
+#include "world/BlockStorage.h"
 #include <queue>
 #include <set>
 #include <tuple>
 
-bool WorldBlocks::ignitePortal(const glm::ivec3& p) {
+bool World::ignitePortal(const glm::ivec3& p) {
     return NetherPortal::ignite(*this, p);
 }
 
-bool NetherPortal::ignite(WorldBlocks& world,const glm::ivec3& p) {
+bool NetherPortal::ignite(World& world,const glm::ivec3& p) {
     if(world.dimension()!=DimensionId::Overworld&&world.dimension()!=DimensionId::Nether)return false;
     bool missing=false;
     Read read=[&](glm::ivec3 q) {auto b=world.getLoadedBlock(q.x,q.y,q.z);if(!b)missing=true;return b.value_or(BlockId::AIR);};
@@ -28,7 +28,7 @@ bool NetherPortal::ignite(WorldBlocks& world,const glm::ivec3& p) {
     return false;
 }
 
-void NetherPortal::invalidateAround(WorldBlocks& world,const glm::ivec3& p) {
+void NetherPortal::invalidateAround(World& world,const glm::ivec3& p) {
     auto removal=world.beginBlockEditBatch();
     std::queue<glm::ivec3> queue;
     std::set<std::tuple<int,int,int>> visited;
@@ -48,7 +48,7 @@ void NetherPortal::invalidateAround(WorldBlocks& world,const glm::ivec3& p) {
 }
 
 
-void WorldBlocks::indexNetherPortal(const glm::ivec3& p) {if(m_saveStore)m_saveStore->indexNetherPortal(p);}
-std::vector<glm::ivec3> WorldBlocks::savedNetherPortalsNear(const glm::dvec3& p,int radius) const {
+void World::indexNetherPortal(const glm::ivec3& p) {if(m_saveStore)m_saveStore->indexNetherPortal(p);}
+std::vector<glm::ivec3> World::savedNetherPortalsNear(const glm::dvec3& p,int radius) const {
     return m_saveStore?m_saveStore->netherPortalsNear(p,radius):std::vector<glm::ivec3>{};
 }

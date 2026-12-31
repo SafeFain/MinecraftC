@@ -1,5 +1,7 @@
 #pragma once
 
+#include "world/ContentContext.h"
+
 #include <cstddef>
 #include <memory>
 #include <mutex>
@@ -21,7 +23,8 @@ class Chunk;
 // operations, never the locking ones.
 class ChunkStore {
 public:
-    ChunkStore() = default;
+    explicit ChunkStore(ContentContext content = {}) : m_content(std::move(content)) {}
+    const auto& content() const { return m_content.state(); }
 
     // Get or create the chunk at (cx, cz). Cache loading and generation are
     // deferred to ChunkStreamer; a fresh chunk starts all-AIR. The returned
@@ -75,6 +78,7 @@ public:
     }
 
 private:
+    ContentContext m_content;
     struct PairHash {
         size_t operator()(const std::pair<int, int>& p) const {
             // Shift through uint64_t: left-shifting a negative int64_t is UB.

@@ -6,10 +6,16 @@
 
 // Visibility of a piston transaction changes together for every touched mesh.
 class WorldPresentation {
-protected:
+    friend class WorldRuntime;
     ~WorldPresentation() = default;
     WorldPresentation(IMeshSource& source, ChunkStore& store)
-        : m_meshes(source, store), m_source(source), m_store(store) {}
+        : m_meshes(source, store), m_source(source), m_store(store) {
+        m_lod.setNearMeshReady([this](const Chunk& chunk) {
+            const auto& mesh = m_meshes.meshState(chunk).getMesh();
+            return mesh.indexCount == 0 || mesh.gpuReady;
+        });
+    }
+    std::set<std::pair<int, int>> m_atomicMeshes;
     ChunkMeshPipeline m_meshes;
     LodTerrainSystem m_lod;
 
@@ -18,6 +24,10 @@ private:
     ChunkStore& m_store;
 
 public:
+    const ChunkMeshState& meshState(const Chunk& chunk) const { return m_meshes.meshState(chunk); }
+    ChunkMeshState& prepareMesh(Chunk& chunk) { return m_meshes.prepareMesh(chunk); }
+    void queueAtomicChunkMesh(int cx, int cz) { m_atomicMeshes.emplace(cx, cz); }
+
     // Enqueue mesh builds for dirty chunks (async via thread pool)
     void enqueueMeshBuilds(
         int maxInFlight = Config::CHUNK_MESH_TASKS_IN_FLIGHT) {
@@ -31,9 +41,9 @@ public:
                                     Config::MESH_UPLOAD_BYTES_PER_FRAME) {
         if(!m_source.redstoneTickPending()) {
             m_meshes.processCompletedMeshes(renderer, maxUploads, maxUploadBytes);
-            if(renderer && !m_source.atomicMeshes().empty()) {
-                m_meshes.buildAtomicMeshes(renderer,m_source.atomicMeshes());
-                m_source.atomicMeshes().clear();
+            if(renderer && !m_atomicMeshes.empty()) {
+                m_meshes.buildAtomicMeshes(renderer,m_atomicMeshes);
+                m_atomicMeshes.clear();
             }
         }
     }
@@ -58,7 +68,7 @@ public:
     void configureLod(const LodSettings& settings) { m_lod.configure(settings); }
     void updateLod(const glm::dvec3& playerPosition,
                    bool allowRefinements = true) {
-        m_lod.update(playerPosition, Config::RENDER_DISTANCE,
+        m_lod.update(playerPosition, m_source.renderDistance(),
                      m_store.activeChunks(), allowRefinements);
     }
     bool lodCoverageReady() const { return m_lod.coverageReady(); }

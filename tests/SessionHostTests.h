@@ -82,7 +82,7 @@ inline void effects(bool saving) {
     chunk->generated = true;
     chunk->lifecycle = Chunk::LifecycleState::Renderable;
     // Redstone drives consumers only in the active simulation footprint.
-    world.update({8.5, 211, 8.5}, 1, glm::dvec3(0), 0);
+    world.streaming.update({8.5, 211, 8.5}, 1, glm::dvec3(0), 0);
     world.setBlock(3, 210, 3, BlockId::STONE);
     require(world.placePlayerBlock({3, 211, 3}, BlockId::TORCH), "support fixture failed");
     world.setBlock(3, 210, 3, BlockId::AIR);

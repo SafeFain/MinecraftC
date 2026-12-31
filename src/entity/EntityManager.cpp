@@ -199,11 +199,11 @@ void EntityManager::syncChunks() {
         std::optional<std::vector<VillageSpawnRequest>> prepared;
         if (m_loadedChunks.count(key)) {
             populationVersion = m_saveStore->loadChunkEntityPopulationVersion(key.first, key.second);
-        } else if (auto prefetched = m_world.takePrefetchedChunkEntities(
-                key.first, key.second)) {
-            loadEntities(prefetched->entities);
-            populationVersion = prefetched->populationVersion;
-            prepared = std::move(prefetched->villageSpawns);
+        } else if (ChunkEntityLoadData prefetched;
+                   m_world.takePrefetchedChunkEntities(key.first, key.second, prefetched)) {
+            loadEntities(prefetched.entities);
+            populationVersion = prefetched.populationVersion;
+            prepared = std::move(prefetched.villageSpawns);
         } else {
             loadEntities(m_saveStore->loadChunkEntities(key.first,key.second));
             populationVersion = m_saveStore->loadChunkEntityPopulationVersion(

@@ -178,7 +178,7 @@ minecraftc_add_engine_library(minecraftc_terrain ${MINECRAFTC_TERRAIN_SOURCES})
 target_include_directories(minecraftc_terrain SYSTEM PUBLIC external/FastNoiseLite)
 target_link_libraries(minecraftc_terrain PUBLIC glm::glm)
 
-minecraftc_add_engine_library(minecraftc_gameplay_rules
+minecraftc_add_engine_library(minecraftc_world_data
     src/game/InventoryInteraction.cpp
     src/game/InventoryModel.cpp
     src/game/InventoryTransaction.cpp
@@ -186,10 +186,14 @@ minecraftc_add_engine_library(minecraftc_gameplay_rules
     src/game/NetherProgression.cpp
     src/game/SurvivalRules.cpp
     src/world/Block.cpp
-    src/world/BlockTextureDefinitions.h
     src/world/BlockEntityLogic.cpp)
+target_link_libraries(minecraftc_world_data
+    PUBLIC minecraftc_sdk glm::glm PRIVATE minecraftc_content_registry)
+minecraftc_add_engine_library(minecraftc_gameplay_rules
+    src/world/BlockTextures.cpp
+    src/world/BlockTextureDefinitions.h)
 target_link_libraries(minecraftc_gameplay_rules
-    PUBLIC minecraftc_sdk glm::glm
+    PUBLIC minecraftc_world_data
     PRIVATE minecraftc_assets minecraftc_atlas_bindings minecraftc_content_registry)
 
 # Both simulation configurations reuse these sources, which are independent
@@ -229,36 +233,40 @@ minecraftc_enable_module_imports(minecraftc_world_base
     src/world/NetherStructures.cpp
     src/world/WorldPersistence.cpp)
 target_link_libraries(minecraftc_world_base
-    PUBLIC minecraftc_terrain minecraftc_gameplay_rules
-    PRIVATE minecraftc_content_registry minecraftc_json minecraftc_threading)
+    PUBLIC minecraftc_terrain minecraftc_world_data
+    PRIVATE minecraftc_content_registry minecraftc_json)
 
 minecraftc_add_engine_library(minecraftc_world_storage src/game/SaveStore.cpp)
 minecraftc_enable_module_imports(minecraftc_world_storage src/game/SaveStore.cpp)
 target_link_libraries(minecraftc_world_storage
-    PUBLIC minecraftc_gameplay_rules
+    PUBLIC minecraftc_world_data
     PRIVATE minecraftc_content_registry minecraftc_json minecraftc_platform)
 
 minecraftc_add_engine_library(minecraftc_world_core
     ${MINECRAFTC_WORLD_SIMULATION_WORLD}
-    src/world/World.h
-    src/world/WorldBlocks.h
-    src/world/WorldStreaming.h
-    src/world/WorldPresentation.h)
-minecraftc_enable_module_imports(minecraftc_world_core
-    src/world/ChunkStreamer.cpp
-    src/world/WorldBlocks.cpp)
+    src/world/World.h)
+minecraftc_enable_module_imports(minecraftc_world_core src/world/World.cpp)
 target_link_libraries(minecraftc_world_core
     PUBLIC minecraftc_world_base
+    PRIVATE minecraftc_content_registry minecraftc_json)
+minecraftc_add_engine_library(minecraftc_world_runtime
+    ${MINECRAFTC_WORLD_RUNTIME}
+    src/world/WorldRuntime.h
+    src/world/WorldStreaming.h
+    src/world/WorldPresentation.h)
+minecraftc_enable_module_imports(minecraftc_world_runtime src/world/ChunkStreamer.cpp)
+target_link_libraries(minecraftc_world_runtime
+    PUBLIC minecraftc_world_core minecraftc_gameplay_rules
     PRIVATE minecraftc_content_registry minecraftc_json minecraftc_log
             minecraftc_platform minecraftc_threading)
 
 minecraftc_add_engine_library(minecraftc_simulation_common ${MINECRAFTC_SIMULATION_COMMON_SOURCES})
 minecraftc_enable_module_imports(minecraftc_simulation_common src/game/WorldCatalog.cpp)
 minecraftc_link_simulation_dependencies(minecraftc_simulation_common)
-target_link_libraries(minecraftc_simulation_common PUBLIC minecraftc_world_base minecraftc_world_storage)
+target_link_libraries(minecraftc_simulation_common PUBLIC minecraftc_world_base minecraftc_world_storage minecraftc_gameplay_rules)
 minecraftc_add_engine_library(minecraftc_simulation ${MINECRAFTC_ACTOR_SOURCES})
 minecraftc_link_simulation_dependencies(minecraftc_simulation)
-target_link_libraries(minecraftc_simulation PUBLIC minecraftc_simulation_common minecraftc_world_core)
+target_link_libraries(minecraftc_simulation PUBLIC minecraftc_simulation_common minecraftc_world_runtime)
 
 set(MINECRAFTC_HEAVEN_SOURCES
     src/plugins/official_heaven/HeavenAmbient.cpp

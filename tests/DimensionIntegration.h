@@ -84,7 +84,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         check(session.switchDimension(rain,0)&&ready(),"enter rainland");session.respawn();check(session.activeDimension()==rain&&ready(),"default death stays in dimension");
         if(!session.openLanRoom(0,2,true))throw std::runtime_error("dimension LAN host starts: "+session.lanError());
         ScenarioSession client(root/"client"/"saves");client.configureLod({false,16,LodAggressiveness::PowerSaver,LodPrecision::Low});check(client.joinLanRoom("::1",session.lanPort(),0),"dimension LAN client connects");
-        double now=0;auto pump=[&]{now+=.005;session.pollLan(now);client.pollLan(now);SessionScenario::world(client).processCompletedGenerations();std::this_thread::sleep_for(std::chrono::milliseconds(1));};
+        double now=0;auto pump=[&]{now+=.005;session.pollLan(now);client.pollLan(now);SessionScenario::world(client).streaming.processCompletedGenerations();std::this_thread::sleep_for(std::chrono::milliseconds(1));};
         for(int i=0;i<1000&&!client.lanWorldReady();++i){pump();}
         check(client.lanWorldReady()&&!client.lanConnectionFailed(),"dimension LAN registry handshake");
         const auto roster=session.roomRoster();check(roster.size()==2,"guest joined");check(session.pluginTravel(roster.back().id,id),"host travels guest to plugin dimension");

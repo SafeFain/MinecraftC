@@ -4,18 +4,19 @@ set(module_layers_0 minecraftc_sdk minecraftc_json minecraftc_engine_policy
 set(module_layers_1 minecraftc_log minecraftc_image_decoder minecraftc_model_animation
     minecraftc_content_registry minecraftc_plugin_runtime minecraftc_atlas_bindings)
 set(module_layers_2 minecraftc_core minecraftc_threading minecraftc_animation_graph
-    minecraftc_gltf minecraftc_terrain minecraftc_gameplay_rules)
-set(module_layers_3 minecraftc_world_base minecraftc_world_storage minecraftc_platform_sdl minecraftc_session_ticks)
+    minecraftc_gltf minecraftc_terrain minecraftc_world_data)
+set(module_layers_3 minecraftc_gameplay_rules minecraftc_world_base minecraftc_world_storage minecraftc_platform_sdl minecraftc_session_ticks)
 set(module_layers_4 minecraftc_world_core minecraftc_simulation_common)
-set(module_layers_5 minecraftc_simulation minecraftc_heaven minecraftc_network
+set(module_layers_5 minecraftc_world_runtime)
+set(module_layers_6 minecraftc_simulation minecraftc_heaven minecraftc_network
     minecraftc_text minecraftc_render_data)
-set(module_layers_6 minecraftc_plugins minecraftc_scene minecraftc_render_vulkan minecraftc_session_lan)
-set(module_layers_7 minecraftc_ui)
-set(module_layers_8 minecraftc_app_session)
-set(module_layers_9 ${MINECRAFTC_APP_TARGET})
+set(module_layers_7 minecraftc_plugins minecraftc_scene minecraftc_render_vulkan minecraftc_session_lan)
+set(module_layers_8 minecraftc_ui)
+set(module_layers_9 minecraftc_app_session)
+set(module_layers_10 ${MINECRAFTC_APP_TARGET})
 
 set(module_manifest "")
-foreach(layer RANGE 0 9)
+foreach(layer RANGE 0 10)
     foreach(target IN LISTS module_layers_${layer})
         set(module_layer_${target} ${layer})
     endforeach()
@@ -125,13 +126,13 @@ minecraftc_header_boundary(src/plugins/AtlasPublication.h minecraftc_atlas_bindi
     src/plugins/PluginManager.cpp
     src/renderer/BlockAtlasData.cpp
     tests/AssetDefinitionTests.cpp)
-minecraftc_header_boundary(src/world/WorldBlocks.h minecraftc_world_core src/world/)
-minecraftc_header_boundary(src/world/WorldPresentation.h minecraftc_world_core src/world/World.h)
-minecraftc_header_boundary(src/world/WorldStreaming.h minecraftc_world_core src/world/World.h)
-minecraftc_header_boundary(src/world/World.h minecraftc_world_core
+minecraftc_header_boundary(src/world/World.h minecraftc_world_core src/world/ tests/)
+minecraftc_header_boundary(src/world/WorldPresentation.h minecraftc_world_runtime src/world/WorldRuntime.h)
+minecraftc_header_boundary(src/world/WorldStreaming.h minecraftc_world_runtime src/world/WorldRuntime.h)
+minecraftc_header_boundary(src/world/WorldRuntime.h minecraftc_world_runtime
     src/world/ src/app/DimensionSimulation.h src/app/GameSession.h tests/)
 minecraftc_header_boundary(src/world/BlockTextureDefinitions.h minecraftc_gameplay_rules
-    src/world/Block.cpp
+    src/world/BlockTextures.cpp
     src/renderer/BlockAtlasData.cpp)
 minecraftc_header_boundary(src/renderer/StartupAnimation.h minecraftc_render_vulkan
     src/renderer/backend/vulkan/

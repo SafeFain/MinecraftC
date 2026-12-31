@@ -30,8 +30,8 @@ for packaged resources. See [path lookup](building.md#assets-and-user-data).
 
 ## Opening a world
 
-Each dimension owns a [World](../src/world/World.h) that connects block state,
-streaming and presentation. Player and entity simulation borrow their own
+Each dimension owns a [WorldRuntime](../src/world/WorldRuntime.h) that adds
+streaming and presentation to [World](../src/world/World.h) simulation. Player and entity simulation borrow their own
 access interfaces. Entity rendering only receives a light sampler. The
 [world library guide](world-libraries.md) covers independent use and storage.
 

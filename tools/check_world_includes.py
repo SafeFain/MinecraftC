@@ -5,12 +5,16 @@ import re
 import sys
 
 
-def check(manifest):
-    root = Path(__file__).resolve().parents[1]
+def check(manifest, *, simulation=False, root=Path(__file__).resolve().parents[1]):
     source = root / "src"
     seen = set()
     forbidden = ("app/", "renderer/", "ui/", "audio/", "network/", "platform/sdl/",
                  "plugins/Runtime.h", "plugins/PluginManager.h", "SDL3/", "vulkan/")
+    if simulation:
+        forbidden += ("world/SurfaceClimate.h", "entity/EntityRecord.h", "game/ChunkSaveData.h", "world/WorldStorage.h",
+                      "platform/", "threading/", "debug/Log.h", "game/SaveStore.h",
+                      "world/WorldRuntime.h", "world/ChunkStreamer.h",
+                      "world/ChunkMesh", "world/MeshDevice.h", "world/LodTerrainSystem.h")
     directive = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]', re.MULTILINE)
 
     def visit(path, chain):
@@ -38,4 +42,4 @@ def check(manifest):
 
 
 if __name__ == "__main__":
-    check(sys.argv[1])
+    check(sys.argv[1], simulation="--simulation" in sys.argv[2:])

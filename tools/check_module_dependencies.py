@@ -37,6 +37,8 @@ DEFAULT_HEADERS = (
     "plugins/ContentQueries.h",
     "game/SaveStore.h",
     "world/World.h",
+    "world/WorldRuntime.h",
+    "world/WorldObservation.h",
     "entity/EntityRecord.h",
     "entity/EntityAttack.h",
     "entity/EntityPresentation.h",

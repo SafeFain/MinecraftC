@@ -2,7 +2,7 @@
 
 #include "entity/EntityManager.h"
 #include "game/Weather.h"
-#include "world/World.h"
+#include "world/WorldRuntime.h"
 #include "renderer/RenderEnvironment.h"
 #include <memory>
 
@@ -15,7 +15,7 @@ struct DimensionSimulation {
     DimensionSimulation();
     ~DimensionSimulation();
     std::unique_ptr<SaveStore> store;
-    World world;
+    WorldRuntime world;
     // Declared before entities so all entity presentation pointers are dead
     // before the presenter that owns their animation state.
     std::unique_ptr<EntityPresenter> presenter;

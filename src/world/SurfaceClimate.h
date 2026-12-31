@@ -8,6 +8,7 @@
 class WorldGenerator;
 class Chunk;
 struct ChunkMesh;
+struct ChunkMeshState;
 struct LodTileKey;
 
 // Transient, shared grid corners. Values are independent of the loaded ring.
@@ -33,5 +34,5 @@ struct SurfaceClimate {
     }
 };
 
-const SurfaceClimate* chunkClimate(Chunk& chunk, const WorldGenerator& generator);
+const SurfaceClimate* chunkClimate(ChunkMeshState& state, const Chunk& chunk, const WorldGenerator& generator);
 void applyLodClimate(ChunkMesh& mesh, const WorldGenerator& generator, const LodTileKey& key);

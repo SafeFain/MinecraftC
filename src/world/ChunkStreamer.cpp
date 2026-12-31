@@ -10,7 +10,7 @@
 #include "world/WorldStorage.h"
 #include "threading/ThreadPool.h"
 #include "world/Chunk.h"
-#include "world/ChunkMesh.h"
+#include "world/ChunkCoordinates.h"
 #include "world/ChunkStore.h"
 #include "world/FluidLogic.h"
 #include "world/WorldGenContext.h"
@@ -142,7 +142,7 @@ void ChunkStreamer::update(const glm::dvec3& playerPos, int loadBudgetOverride,
                            const glm::dvec3& playerVelocity,int simulationDistance) {
     if(simulationDistance < -1 || simulationDistance > 16)
         throw std::invalid_argument("Invalid simulation distance");
-    const int renderDistance = std::min(Config::RENDER_DISTANCE, m_renderDistanceLimit);
+    const int renderDistance = this->renderDistance();
     int pcx = worldToChunk(playerPos.x, Config::CHUNK_SIZE_X);
     int pcz = worldToChunk(playerPos.z, Config::CHUNK_SIZE_Z);
     m_centerChunkX = pcx;
@@ -272,7 +272,7 @@ void ChunkStreamer::update(const glm::dvec3& playerPos, int loadBudgetOverride,
                 if (m_warmChunkSet.count(packedChunkKey(key.first, key.second)) != 0)
                     return;
                 if(m_world.chunkPinned(key.first,key.second)) {cleanupRemaining=true;return;}
-                if (chunk->meshInProgress.load() ||
+                if (status(*chunk).busy ||
                     chunk->generationInProgress.load() ||
                     chunk->cacheReadInProgress.load() ||
                     chunk->baseCacheInProgress.load())
@@ -696,7 +696,7 @@ void ChunkStreamer::enqueueGeneration(bool loading) {
         }
 
         ++m_generationTasksInFlight;
-        m_threadPool->enqueuePriority([streamerPtr, genPtr, reg = std::move(reg), R, PADDING]() {
+        m_tasks.submit(*m_threadPool, [streamerPtr, genPtr, reg = std::move(reg), R, PADDING]() {
             Perf::Scope trace{"terrain.region"};
             struct Completion {
                 std::atomic<int>& count;
@@ -816,7 +816,7 @@ void ChunkStreamer::enqueueGeneration(bool loading) {
             ++m_generationTasksInFlight;
             ++scheduledTasks;
             const int distance2 = priorityDistance(cx, cz);
-            m_threadPool->enqueuePriority([streamerPtr, chunkPtr, genPtr, neighborQuery, blockSetter, structureSetter]() {
+            m_tasks.submit(*m_threadPool, [streamerPtr, chunkPtr, genPtr, neighborQuery, blockSetter, structureSetter]() {
                 Perf::Scope trace{"terrain.chunk"};
                 struct Completion {
                     std::atomic<int>& count;
@@ -976,7 +976,7 @@ void ChunkStreamer::processCompletedGenerations(bool rebuildLightingNow,
                 // one-voxel dependency footprint, including diagonals used by
                 // corner AO and smooth lighting.
                 for (const auto& offset :
-                     ChunkMesh::NEIGHBOR_DEPENDENCY_OFFSETS) {
+                     ChunkCoordinates::NEIGHBOR_DEPENDENCY_OFFSETS) {
                     Chunk* neighbor = store.findUnlocked(
                         key.first + offset[0], key.second + offset[1]);
                     if (neighbor != nullptr && neighbor->generated.load()) {
@@ -1008,7 +1008,7 @@ void ChunkStreamer::processCompletedGenerations(bool rebuildLightingNow,
                 generationStateChanged = true;
                 m_world.markStreamingLightDirty();
                 for (const auto& offset :
-                     ChunkMesh::NEIGHBOR_DEPENDENCY_OFFSETS) {
+                     ChunkCoordinates::NEIGHBOR_DEPENDENCY_OFFSETS) {
                     Chunk* neighbor = store.findUnlocked(
                         key.first + offset[0], key.second + offset[1]);
                     if (neighbor != nullptr && neighbor->generated.load())
@@ -1070,7 +1070,7 @@ StreamingProgress ChunkStreamer::generationProgress() const {
                 if (!chunk->cacheHit.load() && chunk->cacheChecked.load())
                     ++progress.cacheMisses;
                 if (chunk->lightingInitialized.load()) ++progress.lightingReady;
-                if (chunk->meshReady.load()) ++progress.meshReady;
+                if (status(*chunk).ready) ++progress.meshReady;
                 if (chunk->lifecycle.load() == Chunk::LifecycleState::Renderable)
                     ++progress.renderable;
             }
@@ -1092,12 +1092,12 @@ StreamingProgress ChunkStreamer::loadingProgress() const {
                 if (!chunk->cacheHit.load() && chunk->cacheChecked.load())
                     ++progress.cacheMisses;
                 if (chunk->lightingInitialized.load()) ++progress.lightingReady;
-                if (chunk->meshReady.load()) ++progress.meshReady;
+                if (status(*chunk).ready) ++progress.meshReady;
                 if (chunk->lifecycle.load() == Chunk::LifecycleState::Renderable)
                     ++progress.renderable;
             }
             if (chunk->generated.load() && !chunk->isDirty() &&
-                !chunk->meshInProgress.load() && !chunk->meshReady.load()) {
+                !status(*chunk).busy && !status(*chunk).ready) {
                 ++progress.completed;
             }
         }
@@ -1120,13 +1120,11 @@ void ChunkStreamer::persistGeneratedChunks() {
     drainCacheWrites();
 }
 
-std::optional<ChunkEntityLoadData>
-ChunkStreamer::takePrefetchedChunkEntities(int cx, int cz) {
-    const auto it = m_prefetchedEntities.find({cx, cz});
-    if (it == m_prefetchedEntities.end()) return std::nullopt;
-    auto result = std::move(it->second);
-    m_prefetchedEntities.erase(it);
-    return result;
+bool ChunkStreamer::takePrefetchedChunkEntities(int cx, int cz, ChunkEntityLoadData& out) {
+    auto entry = m_prefetchedEntities.extract({cx, cz});
+    if (!entry) return false;
+    out = std::move(entry.mapped());
+    return true;
 }
 
 void ChunkStreamer::waitForInitialGeneration(int maxWaitMs) {

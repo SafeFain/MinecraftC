@@ -2,7 +2,7 @@
 #include "network/LodProtocol.h"
 
 void GameSession::pollReplicaLod() {
-    replica.lod().poll(world().selectedLodTiles(), [&](const LodTileKey& key, uint64_t revision) {
+    replica.lod().poll(world().presentation.selectedLodTiles(), [&](const LodTileKey& key, uint64_t revision) {
         Lan::LodUpdate request;
         request.dimension = dimension;
         request.epoch = replica.epoch();

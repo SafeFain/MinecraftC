@@ -1111,7 +1111,7 @@ private:
                 detailed?stats.cpuRecordMs:-1,detailed?stats.cpuSubmitMs:-1,
                 double(Perf::level.load()),ms(report.start,end),
                 submission!=initialSubmission?double(submission):-1,
-                playing?double(m_session.worldState().queuedUpdates()):-1,
+                playing?double(m_session.worldDiagnostics().queuedUpdates()):-1,
                 playing?double(sim.debt):-1,playing?sim.mspt:-1,playing?sim.tps:-1,
                 playing?double(m_session.entityState().entities().size()):-1,
                 playing?double(m_session.entityState().aiStats().activeSearches):-1,

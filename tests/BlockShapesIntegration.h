@@ -132,7 +132,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         check(session.openLanRoom(0,2,true),"shape LAN host start");
         ScenarioSession client(root/"client"/"saves");client.configureLod({false,16,LodAggressiveness::PowerSaver,LodPrecision::Low});
         check(client.joinLanRoom("::1",session.lanPort(),0),"shape LAN client start");
-        double now=0;auto pump=[&]{now+=.005;session.pollLan(now);client.pollLan(now);SessionScenario::world(client).processCompletedGenerations();std::this_thread::sleep_for(std::chrono::milliseconds(1));};
+        double now=0;auto pump=[&]{now+=.005;session.pollLan(now);client.pollLan(now);SessionScenario::world(client).streaming.processCompletedGenerations();std::this_thread::sleep_for(std::chrono::milliseconds(1));};
         for(int i=0;i<1000&&!client.lanWorldReady();++i)pump();
         check(client.lanWorldReady()&&!client.lanConnectionFailed(),"shape LAN registry handshake");
         check(!client.pluginBlockInteraction(0,1,211,2,true,true),"replica accepted state mutation");

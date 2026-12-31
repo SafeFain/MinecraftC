@@ -31,8 +31,7 @@ public:
     bool idle() const { return pendingCount() == 0 && m_activeTasks.load() == 0; }
 
     // Block until both queued and currently executing work has completed.
-    // World/dimension resets use this as the ownership barrier before they
-    // destroy or reconstruct objects captured by worker tasks.
+    // For pool-wide shutdown. Component owners drain their own TaskGroup.
     void waitIdle() const;
 
     // Number of worker threads

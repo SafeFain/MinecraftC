@@ -126,7 +126,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         }
         client.configureLod({false,16,LodAggressiveness::PowerSaver,LodPrecision::Low});
         require(client.joinLanRoom("::1",host.lanPort(),now),"plugin-enabled client joins");
-        auto pump=[&]{now+=.005;host.pollLan(now);client.pollLan(now);SessionScenario::world(client).processCompletedGenerations();std::this_thread::sleep_for(std::chrono::milliseconds(1));};
+        auto pump=[&]{now+=.005;host.pollLan(now);client.pollLan(now);SessionScenario::world(client).streaming.processCompletedGenerations();std::this_thread::sleep_for(std::chrono::milliseconds(1));};
         for(int i=0;i<500&&!client.lanWorldReady();++i)pump();
         require(client.lanWorldReady(),"plugin bootstrap accepted");
         auto& guest=SessionScenario::guest(host,SessionScenario::replicaPeer(client));

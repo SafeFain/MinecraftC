@@ -6,6 +6,7 @@
 #include "game/SurvivalRules.h"
 #include "game/EnchantingRules.h"
 #include <cmath>
+#include <utility>
 
 namespace {
 unsigned bookshelves(const IBlockView& world, glm::ivec3 position) {
@@ -89,7 +90,7 @@ bool InventoryController::canOpen(const Player& owner,DimensionSimulation& runti
             if (!block) return false;
             if (!workstationTypeForBlock(*block)) {
                 const auto type = blockEntityTypeForBlock(*block);
-                if (!type || !isInventoryContainer(*type) || !runtime.world.getBlockEntity(position)) return false;
+                if (!type || !isInventoryContainer(*type) || !std::as_const(runtime.world).getBlockEntity(position)) return false;
             }
         }
     }
@@ -123,23 +124,29 @@ InventoryWindowView InventoryController::snapshot(Player& owner, DimensionSimula
         runtime.world.getLoadedBlock(view.position.x, view.position.y, view.position.z) != BlockId::CRAFTING_TABLE)
         close(owner, runtime);
     if (view.kind == InventoryWindowKind::Container) {
-        auto* container = transaction.workstation ? &*transaction.workstation : runtime.world.getBlockEntity(view.position);
+        const BlockEntity* container = transaction.workstation
+            ? &*transaction.workstation : std::as_const(runtime.world).getBlockEntity(view.position);
         if (transaction.workstation) {
             const auto block = runtime.world.getLoadedBlock(view.position.x, view.position.y, view.position.z);
             const auto type = block ? workstationTypeForBlock(*block) : std::nullopt;
             if (!type || *type != transaction.workstation->type) container = nullptr;
-            else refreshWorkstation(*container, owner, bookshelves(runtime.world, view.position));
+            else refreshWorkstation(*transaction.workstation, owner, bookshelves(runtime.world, view.position));
         }
         if (!container || !isInventoryContainer(container->type))
             close(owner, runtime);
-        else { if(container->type==BlockEntityType::SmithingTable)container->output=smithingResult(container->chest[0],container->chest[1],container->chest[2]);view.container = *container; view.containerRevision = fingerprint(*container); }
+        else {
+            view.container = *container;
+            if (container->type == BlockEntityType::SmithingTable)
+                view.container->output = smithingResult(container->chest[0], container->chest[1], container->chest[2]);
+            view.containerRevision = fingerprint(*view.container);
+        }
     }
     view.revision = fingerprint(owner.inventory(), transaction) ^ (uint64_t(owner.experience().level()) << 32) ^ uint64_t(owner.experience().points()) ^ owner.enchantmentSeed;
     view.cursor = transaction.cursor(); view.crafting = transaction.crafting();
     return view;
 }
 bool InventoryController::apply(Player& owner, DimensionSimulation& runtime, InventoryAction action) {
-    const auto current = snapshot(owner, runtime);
+    auto current = snapshot(owner, runtime);
     // Storage shortcuts work with no screen; cursor/crafting/container gestures
     // require the matching open window and every supplied revision to agree.
     if (owner.isSpectator() || owner.survivalStats().dead() || action.revision != current.revision) return false;
@@ -150,7 +157,9 @@ bool InventoryController::apply(Player& owner, DimensionSimulation& runtime, Inv
     context.creative = owner.gameMode() == GameMode::Creative;
     context.craftingTable = current.kind == InventoryWindowKind::CraftingTable;
     if (current.kind == InventoryWindowKind::Container) {
-        context.container = transaction.workstation ? &*transaction.workstation : runtime.world.getBlockEntity(current.position);
+        // Work against the window copy until the revision and action have
+        // both been accepted. Rejected gestures must not dirty the world.
+        context.container = transaction.workstation ? &*transaction.workstation : &current.container.value();
         context.containerRevision = current.containerRevision;
     }
     context.experience = &owner.experience(); context.enchantmentSeed = &owner.enchantmentSeed; context.randomState = &owner.m_equipmentRandom;
@@ -158,7 +167,7 @@ bool InventoryController::apply(Player& owner, DimensionSimulation& runtime, Inv
     action.revision = transaction.revision();
     const auto result = transaction.apply(owner.inventory(), action, context);
     if(result.containerChanged && context.container && !transaction.workstation)
-        runtime.world.notifyContainerChanged(current.position);
+        runtime.world.commitContainer(current.position, std::move(*context.container));
     if(!result.furnaceExperience.empty())runtime.entities.settleFurnaceExperience(owner.getPosition(),result.furnaceExperience);
     if (result.accepted) {
         if (action.operation == InventoryOperation::Enchant) runtime.world.recordWorkstationSound(current.position,0);

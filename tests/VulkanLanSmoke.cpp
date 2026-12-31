@@ -43,7 +43,7 @@ struct LanSmokeScenario {
             for (int lz = 0; lz < 16; ++lz) for (int lx = 0; lx < 16; ++lx) chunk->setBlock(lx,0,lz,BlockId::GRASS);
             chunk->generated = true; chunk->lifecycle = Chunk::LifecycleState::Renderable;
         }
-        world.update({.5,1.01,.5},0); entities.setNaturalSpawningEnabled(false);
+        world.streaming.update({.5,1.01,.5},0); entities.setNaturalSpawningEnabled(false);
         player.setPosition({.5,1.01,8.5}); player.setOrientation(180,0);
         session.inventory().slot(0) = {ItemId::DIAMOND_SWORD,1,0};
         WorldMetadata::PersistedEntity villager; villager.type = static_cast<uint8_t>(EntityType::Villager);
@@ -149,7 +149,7 @@ int main(int argc, char** argv) try {
                 require(timing.tps>0 && timing.tps<=20 && timing.p99>=timing.p95 &&
                         timing.p99>=timing.mspt,"invalid debug timing summary after streaming");
                 workers.waitIdle();
-                terrain.processCompletedMeshes(&renderer,64);
+                terrain.presentation.processCompletedMeshes(&renderer,64);
                 for (int z=-1;z<=1;++z) for(int x=-1;x<=1;++x)
                     terrain.setBlock(16*x+4,4,16*z+2,BlockId::WATER);
                 auto capture=[&](bool overlay) {

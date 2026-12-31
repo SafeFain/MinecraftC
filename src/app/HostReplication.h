@@ -4,10 +4,11 @@
 #include "network/StateProtocol.h"
 
 #include <functional>
+#include <set>
 
 class GuestRegistry;
 class Player;
-class WorldBlocks;
+class World;
 class WorldStreaming;
 struct DimensionSimulation;
 struct LanPlayerRuntime;
@@ -20,8 +21,8 @@ public:
     HostReplication(Lan::Host& transport, GuestRegistry& registry)
         : host(transport), guests(registry) {}
 
-    void observe(WorldBlocks& world, DimensionId id);
-    void clear() { journal.clear(); }
+    void observe(World& world, DimensionId id);
+    void clear() { journal.clear(); pending.clear(); }
     static void requestChunk(LanPlayerRuntime& guest, const Lan::Bytes& payload);
     static void beginTravel(LanPlayerRuntime& guest);
 
@@ -48,6 +49,8 @@ private:
     Lan::Host& host;
     GuestRegistry& guests;
     Lan::ChunkJournal journal;
+    using ChunkGroup = std::set<std::pair<int, int>>;
+    std::map<DimensionId, std::vector<ChunkGroup>> pending;
 
     void sendStates(const Frame& frame);
     void sendEntities(const Frame& frame);

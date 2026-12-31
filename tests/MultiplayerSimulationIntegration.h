@@ -37,7 +37,7 @@ inline void twoMechanicalReplicas(const std::filesystem::path& assets) {
             for(auto& peer:peers) {
                 peer->pollLan(now);
                 require(!peer->lanConnectionFailed(),"mechanical replica disconnected");
-                SessionScenario::world(*peer).processCompletedGenerations();
+                SessionScenario::world(*peer).streaming.processCompletedGenerations();
                 complete &= peer->lanWorldReady() && ready(*peer);
             }
             if(complete && host.lanGuestCount()==2)return;
@@ -303,32 +303,39 @@ inline int run(const std::filesystem::path& assets) {
                 "fire radius measures distance to any participant");
     }
     {
-        World world;
-        world.setLocalRenderEnabled(false);
-        world.setAdditionalStreamingInterests({{100, -100, 2}});
-        world.update({1600, 65, -1600}, 3);
+        WorldRuntime world;
+        world.streaming.setLocalRenderEnabled(false);
+        world.streaming.setAdditionalStreamingInterests({{100, -100, 2}});
+        world.streaming.update({1600, 65, -1600}, 3);
         require(world.getActiveChunks().empty() && world.getSimulationChunks().size() == 3,
                 "guest-only dimension allocates CPU terrain without a local render target");
     }
     {
-        World replica;
+        WorldRuntime replica;
         replica.setReplicaMode(true);
-        replica.update({.5, 65, .5}, 1);
-        replica.enqueueGeneration();
-        replica.processCompletedGenerations();
+        replica.streaming.update({.5, 65, .5}, 1);
+        replica.streaming.enqueueGeneration();
+        replica.streaming.processCompletedGenerations();
         require(!replica.getChunk(0, 0)->generated.load(), "replica never generates authoritative near terrain");
         std::vector<uint16_t> blocks(Config::CHUNK_VOLUME, static_cast<uint16_t>(BlockId::AIR));
         blocks[0] = static_cast<uint16_t>(BlockId::STONE);
-        require(!replica.installReplicaSnapshot(500, 500, blocks), "unsolicited snapshots cannot allocate remote terrain");
-        require(replica.installReplicaSnapshot(0, 0, blocks), "requested snapshot installs authoritative blocks");
-        replica.processCompletedGenerations();
+        require(!replica.replication.installReplicaSnapshot(500, 500, blocks), "unsolicited snapshots cannot allocate remote terrain");
+        require(replica.replication.installReplicaSnapshot(0, 0, blocks), "requested snapshot installs authoritative blocks");
+        replica.streaming.processCompletedGenerations();
         require(replica.getBlock(0, Config::WORLD_MIN_Y, 0) == BlockId::STONE &&
                 replica.getChunk(0, 0)->lightingInitialized.load(), "snapshot derives local light before meshing");
-        require(!replica.installReplicaEdits(0, 0, {{0, BlockId::GLASS}, {0, BlockId::STONE}}),
+        auto changed = blocks;
+        changed[0] = static_cast<uint16_t>(BlockId::GLASS);
+        const std::vector<uint16_t> truncated(1);
+        const WorldReplication::ReplicaColumn invalid[] = {{0, 0, changed}, {500, 500, truncated}};
+        require(!replica.replication.installReplicaBatch(1, invalid, {}) &&
+                replica.getBlock(0, Config::WORLD_MIN_Y, 0) == BlockId::STONE &&
+                !replica.findResidentChunk(500, 500), "failed companion must leave entire batch untouched");
+        require(!replica.replication.installReplicaEdits(0, 0, {{0, BlockId::GLASS}, {0, BlockId::STONE}}),
                 "duplicate delta indices reject atomically");
         require(replica.getBlock(0, Config::WORLD_MIN_Y, 0) == BlockId::STONE,
                 "rejected delta preserves terrain");
-        require(replica.installReplicaEdits(0, 0, {{0, BlockId::GLASS}}) &&
+        require(replica.replication.installReplicaEdits(0, 0, {{0, BlockId::GLASS}}) &&
                 replica.getBlock(0, Config::WORLD_MIN_Y, 0) == BlockId::GLASS,
                 "validated delta updates replica terrain");
         require(!replica.hasModifiedChunks(), "replica snapshots and deltas never create saved player edits");

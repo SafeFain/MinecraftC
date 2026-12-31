@@ -9,6 +9,8 @@
 #include <glm/glm.hpp>
 
 #include "Config.h"
+#include "world/ChunkCoordinates.h"
+#include "world/ContentContext.h"
 #include "world/MeshDevice.h"
 
 struct SurfaceClimate;
@@ -27,12 +29,8 @@ static_assert(sizeof(MeshVertex) == 44,
 struct ChunkMesh {
     // Mesh construction samples one voxel beyond each horizontal edge for
     // face visibility, smooth lighting, and ambient occlusion.
-    inline static constexpr std::array<std::array<int, 2>, 8>
-        NEIGHBOR_DEPENDENCY_OFFSETS{{
-            {{-1, -1}}, {{0, -1}}, {{1, -1}},
-            {{-1,  0}},             {{1,  0}},
-            {{-1,  1}}, {{0,  1}}, {{1,  1}}
-        }};
+    inline static constexpr auto NEIGHBOR_DEPENDENCY_OFFSETS =
+        ChunkCoordinates::NEIGHBOR_DEPENDENCY_OFFSETS;
 
     std::vector<MeshVertex> vertices;
     std::vector<unsigned int> indices;
@@ -95,7 +93,8 @@ struct ChunkMesh {
                const uint16_t* blocks,
                const int columnMaxY[Config::CHUNK_SIZE_X][Config::CHUNK_SIZE_Z],
                NeighborFunc&& getNeighbor, LightFunc&& getLight,
-               const SurfaceClimate* climate = nullptr);
+               const SurfaceClimate* climate = nullptr,
+               const Plugins::ContentState& registry = Plugins::content());
 
     void upload();
     void destroy();

@@ -24,6 +24,7 @@ public:
         BlockId previous = BlockId::AIR;
         BlockId current = BlockId::AIR;
     };
+    virtual const Plugins::ContentState& registry() const { return Plugins::content(); }
     virtual ~IFluidWorld() = default;
     virtual BlockId getBlock(int, int, int) const = 0;
     virtual void setBlock(int, int, int, BlockId) = 0;

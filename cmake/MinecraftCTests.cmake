@@ -10,6 +10,7 @@ if(BUILD_TESTING)
     minecraftc_add_engine_library(minecraftc_simulation_test
         ${MINECRAFTC_ACTOR_SOURCES}
         ${MINECRAFTC_WORLD_SIMULATION_WORLD}
+        ${MINECRAFTC_WORLD_RUNTIME}
         tests/HeavenGeneratorQueryAdapters.cpp
         tests/HeavenWorldQueryAdapters.cpp)
     minecraftc_link_simulation_dependencies(minecraftc_simulation_test)

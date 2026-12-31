@@ -75,7 +75,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         auto ready=[&]{RuntimeClock clock;for(int i=0;i<4000;++i){if(session.advanceLoading(&renderer,clock.now()))return true;std::this_thread::sleep_for(std::chrono::milliseconds(2));}return false;};
         check(ready()&&session.switchDimension(dim,0)&&ready()&&session.playerState().getPosition()==*spawn,"session enters sampled lower layer");
         auto& terrain=SessionScenario::world(session);
-        terrain.update({16.5,181,16.5});terrain.enqueueGeneration();terrain.waitForInitialGeneration(1500);terrain.processCompletedGenerations(false);
+        terrain.streaming.update({16.5,181,16.5});terrain.streaming.enqueueGeneration();terrain.streaming.waitForInitialGeneration(1500);terrain.streaming.processCompletedGenerations(false);
         const auto* loot=terrain.getBlockEntity({17,181,16});check(loot&&loot->lootSeed==0&&loot->structureKey==key,"streaming registers final chest metadata");
         check(!terrain.getBlockEntity({16,181,16}),"AIR overwrite leaves no ghost chest");
         check(session.switchDimension(DimensionId::Overworld,0)&&ready(),"leave sampled dimension");
@@ -107,7 +107,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         session.startWorld(world,false,0);check(ready()&&session.playerState().getPosition()==*spawn,"sampled dimension reload");
         check(session.openLanRoom(0,2,true),"policy LAN host");ScenarioSession client(root/"client/saves");client.configureLod({false,16,LodAggressiveness::PowerSaver,LodPrecision::Low});
         check(client.joinLanRoom("::1",session.lanPort(),0),"policy LAN join");double now=0;
-        auto pump=[&]{now+=.005;session.pollLan(now);client.pollLan(now);SessionScenario::world(client).processCompletedGenerations();std::this_thread::sleep_for(std::chrono::milliseconds(1));};
+        auto pump=[&]{now+=.005;session.pollLan(now);client.pollLan(now);SessionScenario::world(client).streaming.processCompletedGenerations();std::this_thread::sleep_for(std::chrono::milliseconds(1));};
         for(int i=0;i<1500&&!client.lanWorldReady()&&!client.lanConnectionFailed();++i)pump();
         if(!client.lanWorldReady())std::cerr<<SessionScenario::replicaLoadingDiagnostic(client)<<'\n';
         check(client.lanWorldReady(),"policy LAN handshake");

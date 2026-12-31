@@ -104,7 +104,7 @@ inline int run(const std::filesystem::path& assets) {
     auto pump = [&]() {
         now += .005;
         host.pollLan(now); client.pollLan(now);
-        SessionScenario::world(client).processCompletedGenerations();
+        SessionScenario::world(client).streaming.processCompletedGenerations();
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     };
     for (int i = 0; i < 500 && (!client.lanWorldReady() || !client.worldState().isGeneratedAt(0, 0)); ++i) pump();

@@ -472,7 +472,7 @@ struct ItemStack {
     }
 };
 
-const ItemProperties& getItemProps(ItemId id);
+const ItemProperties& getItemProps(ItemId id, const Plugins::ContentState& registry = Plugins::content());
 bool isValidItemId(ItemId id);
 const std::string& itemCommandName(ItemId id);
 std::optional<ItemId> itemFromCommandName(std::string_view name);

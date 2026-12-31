@@ -5,7 +5,8 @@
 #include <stdexcept>
 #include <bitset>
 
-Chunk::Chunk(int cx, int cz) : cx(cx), cz(cz) {
+Chunk::Chunk(int cx, int cz, ContentContext content)
+    : m_content(std::move(content)), cx(cx), cz(cz) {
     // blocks already zero-initialized (AIR)
     for (auto& column : m_columnMaxY)
         std::fill(std::begin(column), std::end(column), Config::WORLD_MIN_Y - 1);
@@ -26,7 +27,7 @@ void Chunk::loadRawBlocks(const std::vector<uint16_t>& blocks) {
     std::bitset<65536> checked;
     for (const uint16_t block : blocks) {
         if(checked.test(block))continue;
-        if (!isValidBlockId(static_cast<BlockId>(block)))
+        if (!isValidBlockId(static_cast<BlockId>(block), content()))
             throw std::runtime_error("Generated chunk has an invalid block ID");
         checked.set(block);
     }
@@ -61,9 +62,9 @@ BlockId Chunk::getBlock(int x, int y, int z) const {
 
 // Both the incremental section index and draw dispatch use the same
 // classification. Mature crops no longer keep a section active by themselves.
-BlockBehaviorRegistry::Random BlockBehaviorRegistry::randomBehavior(BlockId id) {
+BlockBehaviorRegistry::Random BlockBehaviorRegistry::randomBehavior(BlockId id, const Plugins::ContentState& registry) {
     if(id==BlockId::AIR)return Random::None;
-    if(isLeafBlock(id))return Random::Leaf;
+    if(isLeafBlock(id, registry))return Random::Leaf;
     if(isFarmland(id))return Random::Farmland;
     if(isSapling(id))return Random::Sapling;
     if(Redstone::litOre(id))return Random::LitOre;
@@ -74,8 +75,8 @@ BlockBehaviorRegistry::Random BlockBehaviorRegistry::randomBehavior(BlockId id) 
 }
 
 namespace {
-bool randomTickable(BlockId id) {
-    return BlockBehaviorRegistry::randomBehavior(id)!=BlockBehaviorRegistry::Random::None;
+bool randomTickable(BlockId id, const Plugins::ContentState& registry) {
+    return BlockBehaviorRegistry::randomBehavior(id, registry)!=BlockBehaviorRegistry::Random::None;
 }
 }
 
@@ -95,7 +96,7 @@ Chunk::CountResult Chunk::readSectionCounts() const {
     std::shared_lock lock(m_dataMutex);
     CountResult result{blockRevision(),{}};
     for(size_t i=0;i<m_blocks.size();++i)
-        if(randomTickable(static_cast<BlockId>(m_blocks[i])))++result.counts[i/4096];
+        if(randomTickable(static_cast<BlockId>(m_blocks[i]), content()))++result.counts[i/4096];
     return result;
 }
 
@@ -132,7 +133,7 @@ bool Chunk::installBlockBatch(BlockEditMode mode,std::span<const BlockEdit> writ
         throw std::invalid_argument("Live block edits require a world transaction");
     for(const auto& [p,id]:writes)
         if(p.x<0 || p.x>=Config::CHUNK_SIZE_X || p.z<0 || p.z>=Config::CHUNK_SIZE_Z ||
-           !Config::isValidWorldY(p.y) || !isValidBlockId(id))
+           !Config::isValidWorldY(p.y) || !isValidBlockId(id, content()))
             throw std::invalid_argument("Invalid chunk batch");
     std::unique_lock lock(m_dataMutex);
     bool changed=false;
@@ -155,8 +156,8 @@ void Chunk::writeBlockUnlocked(int x,int y,int z,BlockId id) {
     if (m_blocks[cell] != static_cast<uint16_t>(id)) {
         ++m_blockRevision;
         if (m_countsReady) {
-            if (randomTickable(static_cast<BlockId>(m_blocks[cell]))) --m_randomCounts[cell/4096];
-            if (randomTickable(id)) ++m_randomCounts[cell/4096];
+            if (randomTickable(static_cast<BlockId>(m_blocks[cell]), content())) --m_randomCounts[cell/4096];
+            if (randomTickable(id, content())) ++m_randomCounts[cell/4096];
         }
     }
     m_blocks[index(x, y, z)] = static_cast<uint16_t>(id);

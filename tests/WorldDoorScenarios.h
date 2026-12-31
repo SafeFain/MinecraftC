@@ -40,7 +40,7 @@ void testAttachmentMeshes() {
     }
 }
 
-void testAttachmentSupport(World& world) {
+void testAttachmentSupport(WorldRuntime& world) {
     const glm::ivec3 pos(2,212,3);
     const auto wall=BlockId::WALL_TORCH_EAST;
     require(!world.placePlayerBlock(pos,wall) && !world.placePlayerBlock(pos,BlockId::TORCH) &&
@@ -131,7 +131,7 @@ void testDoorsAndButtons() {
     // before cleanup. World destruction drains cache writes while its store
     // and thread pool are still alive.
     {
-        SaveStore store(root); ThreadPool pool(2); World world;
+        SaveStore store(root); ThreadPool pool(2); WorldRuntime world;
         world.setThreadPool(&pool); world.setSaveStore(&store);
         world.resetForNewSeed(1001); loadTarget(world); generateTarget(world,pool);
         for(int x=-2;x<=3;++x)for(int z=0;z<=4;++z)for(int y=210;y<=214;++y)
@@ -238,7 +238,7 @@ void testRedstoneCircuits() {
     const int oldDistance=Config::RENDER_DISTANCE;Config::RENDER_DISTANCE=1;
     const auto root=std::filesystem::temp_directory_path()/("minecraftc-redstone-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     {
-        SaveStore store(root);ThreadPool pool(2);World world;world.setThreadPool(&pool);world.setSaveStore(&store);
+        SaveStore store(root);ThreadPool pool(2);WorldRuntime world;world.setThreadPool(&pool);world.setSaveStore(&store);
         world.resetForNewSeed(1001);loadTarget(world);generateTarget(world,pool);
         for(int x=-12;x<=12;++x)for(int z=5;z<=11;++z) {
             world.setBlock(x,210,z,BlockId::STONE);
@@ -377,7 +377,7 @@ void testRedstoneCircuits() {
         drainWorkers(world,pool);world.resetForNewSeed(1001);loadTarget(world);generateTarget(world,pool);
         tick(4);
         size_t budget=2048;
-        BlockBehaviorRegistry::onRandomTick(world,{0,250,8},BlockId::LEAVES,5,budget);
+        world.simulation().onRandomTick({0,250,8},BlockId::LEAVES,5,budget);
         tick(1);
         require(world.getBlock(0,250,8)==BlockId::LEAVES,"piston journal lost leaf provenance");
 
@@ -401,7 +401,7 @@ void testRedstoneCircuits() {
     // Neither button release time nor component delay may elapse there.
     Config::RENDER_DISTANCE=0;
     {
-        SaveStore store(root/"warm");ThreadPool pool(2);World world;
+        SaveStore store(root/"warm");ThreadPool pool(2);WorldRuntime world;
         world.setThreadPool(&pool);world.setSaveStore(&store);world.resetForNewSeed(1001);
         loadTarget(world);generateTarget(world,pool);
         for(int x=5;x<=11;++x)for(int z=6;z<=11;++z) {
@@ -419,13 +419,13 @@ void testRedstoneCircuits() {
         tick(2);
         auto* origin=world.getChunk(0,0);
         for(int i=0;i<400 && origin->lifecycle.load()!=Chunk::LifecycleState::Warm;++i) {
-            world.update({16.5,64.0,.5},1);world.enqueueGeneration();world.processCompletedGenerations(false);
+            world.streaming.update({16.5,64.0,.5},1);world.streaming.enqueueGeneration();world.streaming.processCompletedGenerations(false);
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
         require(origin->lifecycle.load()==Chunk::LifecycleState::Warm,"circuit fixture did not retire warm");
         tick(40);
         require(world.getBlockEntity({8,221,10})->buttonRemaining==18,"warm button consumed release time");
-        world.update({.5,64.0,.5},1);world.enqueueGeneration();world.processCompletedGenerations(false);
+        world.streaming.update({.5,64.0,.5},1);world.streaming.enqueueGeneration();world.streaming.processCompletedGenerations(false);
         require(world.getChunk(0,0)==origin && origin->lifecycle.load()!=Chunk::LifecycleState::Warm,"warm circuit promotion");
         tick(5);require(Redstone::blockState(world.getBlock(8,221,8))->power==0,"warm repeater expired early");
         tick(1);require(Redstone::blockState(world.getBlock(8,221,8))->power==15,"warm repeater lost remaining delay");

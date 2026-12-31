@@ -14,12 +14,12 @@
 namespace {
 int cell(int x){const int q=x/16;return x%16<0?q-1:q;}
 template<class Changes,class Read,class Write>
-void reconcileStructureSupport(const Changes& changes,Read read,Write write) {
+void reconcileStructureSupport(const Plugins::ContentState& registry, const Changes& changes,Read read,Write write) {
     for(const auto& b:changes)for(int offset:{2,1,0,-1,-2}) {
         const int y=b.worldY+offset;
         if(!Config::isValidWorldY(y))continue;
         const auto id=read(b.worldX,y,b.worldZ);
-        const auto* behavior=Plugins::blockBehavior(id);
+        const auto* behavior=Plugins::blockBehavior(id, registry);
         if((isSemanticPlant(id)&&!supportsBiomePlant(id,read(b.worldX,y-1,b.worldZ)))||
            (behavior&&behavior->support==2&&read(b.worldX,y+1,b.worldZ)==BlockId::AIR))
             write(b.worldX,y,b.worldZ,BlockId::AIR);
@@ -28,7 +28,7 @@ void reconcileStructureSupport(const Changes& changes,Read read,Write write) {
 }
 std::optional<glm::dvec3> WorldGenerator::sampleDimensionSpawn() const {
     if(isNether())return glm::dvec3(m_nether.spawnBlock())+glm::dvec3(.5,.01,.5);
-    const auto& d=Plugins::dimensionContent(m_dimension);
+    const auto& d=Plugins::dimensionContent(m_dimension, content());
     if(!d.sampleSpawn)return {};
     MC_GenerationContext context{sizeof(MC_GenerationContext),static_cast<uint32_t>(m_dimension),m_seed,m_pluginConfig.parameters.c_str()};
     double p[3]{NAN,NAN,NAN};
@@ -39,7 +39,7 @@ std::optional<glm::dvec3> WorldGenerator::sampleDimensionSpawn() const {
     return glm::dvec3(p[0],p[1],p[2]);
 }
 SurfaceColumn WorldGenerator::pluginColumn(int x,int z) const {
-    const auto& g=Plugins::content().extensions.generators.at(m_pluginConfig.generator);
+    const auto& g=content().extensions.generators.at(m_pluginConfig.generator);
     MC_GenerationContext context{sizeof(MC_GenerationContext),static_cast<uint32_t>(m_dimension),m_seed,m_pluginConfig.parameters.c_str()};
     MC_SurfaceSample sample{sizeof(MC_SurfaceSample),g.height,g.water,static_cast<uint32_t>(Biome::PLAINS)};
     try{if(g.column&&g.column(&context,x,z,&sample,g.userdata))Plugins::failGeneration(g.key);}
@@ -63,7 +63,7 @@ std::vector<MC_GenerationLayer> WorldGenerator::sampleGenerationLayers(int x,int
         return layers;
     }
     if(customGenerator()) {
-        const auto& g=Plugins::content().extensions.generators.at(m_pluginConfig.generator);
+        const auto& g=content().extensions.generators.at(m_pluginConfig.generator);
         if(g.layers) {
             MC_GenerationContext context{sizeof(context),static_cast<uint32_t>(m_dimension),m_seed,m_pluginConfig.parameters.c_str()};
             std::array<MC_GenerationLayer,MC_MAX_GENERATION_LAYERS> layers{};uint32_t count=UINT32_MAX;
@@ -87,21 +87,21 @@ std::vector<MC_GenerationLayer> WorldGenerator::sampleGenerationLayers(int x,int
 }
 BlockId WorldGenerator::samplePluginBlock(int x,int y,int z) const {
     if(isNether())return m_nether.sample(x,y,z);
-    const auto& g=Plugins::content().extensions.generators.at(m_pluginConfig.generator);
+    const auto& g=content().extensions.generators.at(m_pluginConfig.generator);
     MC_GenerationContext context{sizeof(MC_GenerationContext),static_cast<uint32_t>(m_dimension),m_seed,m_pluginConfig.parameters.c_str()};
     uint16_t block=static_cast<uint16_t>(BlockId::AIR);
     try {
         if(g.voxel){if(g.voxel(&context,x,y,z,&block,g.userdata))Plugins::failGeneration(g.key);}
         else {const auto c=pluginColumn(x,z);block=y<c.height?g.fill:y==c.height?g.surface:y<=c.waterLevel?static_cast<uint16_t>(BlockId::WATER):0;}
     }catch(...){Plugins::failGeneration(g.key);}
-    if(!Plugins::validBlock(static_cast<BlockId>(block)))Plugins::failGeneration(g.key);
+    if(!Plugins::validBlock(static_cast<BlockId>(block), content()))Plugins::failGeneration(g.key);
     return static_cast<BlockId>(block);
 }
 void WorldGenerator::generatePluginChunk(Chunk& chunk) const {
     generatePluginChunks({&chunk});
 }
 void WorldGenerator::generatePluginChunks(const std::vector<Chunk*>& chunks) const {
-    const auto& g=Plugins::content().extensions.generators.at(m_pluginConfig.generator);
+    const auto& g=content().extensions.generators.at(m_pluginConfig.generator);
     std::vector<Chunk*> targets;
     for(auto* chunk:chunks)if(chunk)targets.push_back(chunk);
     if(targets.empty())return;
@@ -126,7 +126,7 @@ void WorldGenerator::generatePluginChunks(const std::vector<Chunk*>& chunks) con
         std::bitset<65536> checked;
         for(auto b:blocks) {
             if(checked.test(b))continue;
-            if(!Plugins::validBlock(static_cast<BlockId>(b)))Plugins::failGeneration(g.key);
+            if(!Plugins::validBlock(static_cast<BlockId>(b), content()))Plugins::failGeneration(g.key);
             checked.set(b);
         }
         return blocks;
@@ -148,6 +148,7 @@ void WorldGenerator::generatePluginChunks(const std::vector<Chunk*>& chunks) con
         std::unique_ptr<Chunk> chunk;
         if(spare.empty())chunk=std::make_unique<Chunk>(target->cx,target->cz);
         else {chunk=std::move(spare.back());spare.pop_back();chunk->cx=target->cx;chunk->cz=target->cz;}
+        chunk->m_content = m_content;
         if(g.batch) {
             const auto local=rectangle?std::vector<uint16_t>{}:sampleVolume(chunk->worldX(),chunk->worldZ(),16,16);
             if(!rectangle||targets.size()==1)
@@ -176,7 +177,7 @@ void WorldGenerator::generatePluginChunks(const std::vector<Chunk*>& chunks) con
     for(auto* chunk:targets){chunk->generated.store(true);chunk->generationInProgress.store(false);}
 }
 namespace {
-std::vector<MC_DecorationBlock> modifierBlocks(const Plugins::ModifierContent& m,
+std::vector<MC_DecorationBlock> modifierBlocks(const Plugins::ContentState& registry, const Plugins::ModifierContent& m,
     const MC_GenerationContext& context,int x,int z,int width,int depth) {
     std::vector<MC_DecorationBlock> result;
     const int radius=static_cast<int>(m.radius);
@@ -190,7 +191,7 @@ std::vector<MC_DecorationBlock> modifierBlocks(const Plugins::ModifierContent& m
             for(uint32_t i=0;i<count;++i) {
                 const auto& b=output[i];
                 if(std::abs(int64_t(b.x)-ax*16)>radius||std::abs(int64_t(b.z)-az*16)>radius||
-                   !Config::isValidWorldY(b.y)||!Plugins::validBlock(static_cast<BlockId>(b.block)))Plugins::failGeneration(m.key);
+                   !Config::isValidWorldY(b.y)||!Plugins::validBlock(static_cast<BlockId>(b.block), registry))Plugins::failGeneration(m.key);
                 if(b.x>=x&&b.x<x+width&&b.z>=z&&b.z<z+depth)result.push_back(b);
             }
         }
@@ -202,8 +203,8 @@ std::vector<MC_DecorationBlock> WorldGenerator::pluginModifierBlocks(int x,int z
     MC_GenerationContext context{sizeof(MC_GenerationContext),static_cast<uint32_t>(m_dimension),m_seed,m_pluginConfig.parameters.c_str()};
     // Canonical anchors and modifier order are independent of chunk/LOD batching.
     for(const auto& selected:m_pluginConfig.modifiers) {
-        const auto& m=Plugins::content().extensions.modifiers.at(selected.first);
-        const auto blocks=modifierBlocks(m,context,x,z,width,depth);
+        const auto& m=content().extensions.modifiers.at(selected.first);
+        const auto blocks=modifierBlocks(content(), m,context,x,z,width,depth);
         result.insert(result.end(),blocks.begin(),blocks.end());
     }
     if(includeStructures)for(const auto& b:pluginStructureBlocks(x,z,width,depth))result.push_back({b.worldX,b.worldY,b.worldZ,static_cast<uint16_t>(b.id)});
@@ -224,7 +225,7 @@ void WorldGenerator::applyPluginModifiers(Chunk& chunk) const {
     // Structural overwrites can remove a plant's substrate or a hanging
     // decoration's attachment. Reconcile only the touched neighborhoods.
     std::set<std::tuple<int,int,int>> cleared;
-    reconcileStructureSupport(chunk.pluginStructures,
+    reconcileStructureSupport(content(), chunk.pluginStructures,
         [&](int x,int y,int z) {
             if(!Config::isValidWorldY(y) || cleared.contains({x,y,z}))return BlockId::AIR;
             return static_cast<BlockId>(chunk.blockAt(x-chunk.worldX(),y,z-chunk.worldZ()));
@@ -248,7 +249,7 @@ std::array<uint16_t,Config::CHUNK_SIZE_Y> WorldGenerator::samplePluginColumnBloc
     for(const auto& b:pluginModifierBlocks(x,z,1,1,false))blocks[static_cast<size_t>(b.y-Config::WORLD_MIN_Y)]=b.block;
     const auto structures=pluginStructureBlocks(x,z,1,1);
     for(const auto& b:structures)blocks[static_cast<size_t>(b.worldY-Config::WORLD_MIN_Y)]=static_cast<uint16_t>(b.id);
-    reconcileStructureSupport(structures,
+    reconcileStructureSupport(content(), structures,
         [&](int,int y,int){return Config::isValidWorldY(y)?static_cast<BlockId>(blocks[static_cast<size_t>(y-Config::WORLD_MIN_Y)]):BlockId::AIR;},
         [&](int,int y,int,BlockId id){blocks[static_cast<size_t>(y-Config::WORLD_MIN_Y)]=static_cast<uint16_t>(id);});
     return blocks;
@@ -272,7 +273,7 @@ std::optional<PluginAnchor> candidate(const WorldGenerator& g,const Plugins::Str
 }
 bool accepted(const WorldGenerator& g,const Plugins::StructureContent& s,const PluginAnchor& a){
     // A total priority order resolves reservations without scheduling or recursion.
-    for(const auto& pair:Plugins::content().extensions.structures){const auto& other=pair.second;if(other.dimension!=s.dimension||other.placements)continue;const int radius=static_cast<int>(s.radius+other.radius);
+    for(const auto& pair:g.content().extensions.structures){const auto& other=pair.second;if(other.dimension!=s.dimension||other.placements)continue;const int radius=static_cast<int>(s.radius+other.radius);
         for(int cz=floorCell(a.z-radius,other.cell);cz<=floorCell(a.z+radius,other.cell);++cz)for(int cx=floorCell(a.x-radius,other.cell);cx<=floorCell(a.x+radius,other.cell);++cx){const auto b=candidate(g,other,cx,cz);if(!b||std::abs(int64_t(b->x)-a.x)>radius||std::abs(int64_t(b->z)-a.z)>radius)continue;if(other.key==s.key&&b->x==a.x&&b->z==a.z)continue;
             if(std::tie(b->variant,other.key,b->x,b->z)<std::tie(a.variant,s.key,a.x,a.z))return false;}}
     return true;
@@ -316,7 +317,7 @@ std::vector<RegionGenerationData::PendingBlock> WorldGenerator::pluginStructureB
     if(width<=0||depth<=0||int64_t(x)+width-1>30000000||int64_t(z)+depth-1>30000000||x< -30000000||z< -30000000)Plugins::failGeneration("structure bounds");
     struct Placement {const Plugins::StructureContent* structure;PluginAnchor anchor;int cx,cz;};
     std::vector<Placement> placements;bool v2=false;
-    for(const auto& pair:Plugins::content().extensions.structures){const auto& s=pair.second;
+    for(const auto& pair:content().extensions.structures){const auto& s=pair.second;
         if(s.dimension!=static_cast<uint32_t>(m_dimension)||(coarse&&s.omitCoarseLod))continue;
         v2=v2||s.placements;const int r=static_cast<int>(s.radius);
         for(int cz=floorCell(z-r,s.cell);cz<=floorCell(z+depth-1+r,s.cell);++cz)
@@ -351,8 +352,8 @@ std::vector<RegionGenerationData::PendingBlock> WorldGenerator::pluginStructureB
                     const std::string loot=b.loot?b.loot:"";
                     if(std::abs(int64_t(b.x))>s.radius||std::abs(int64_t(b.z))>s.radius||
                         (s.buildV2?(b.y<s.minY||b.y>s.maxY):(b.y<0||uint32_t(b.y)>=s.height))||
-                        !Plugins::validBlock(static_cast<BlockId>(b.block))||
-                        (!loot.empty()&&(b.block!=static_cast<uint16_t>(BlockId::CHEST)||!Plugins::content().extensions.loot.count(loot))))Plugins::failGeneration(s.key);
+                        !Plugins::validBlock(static_cast<BlockId>(b.block), content())||
+                        (!loot.empty()&&(b.block!=static_cast<uint16_t>(BlockId::CHEST)||!content().extensions.loot.count(loot))))Plugins::failGeneration(s.key);
                     const auto validateNamespace=[&](const std::string& k){if(!k.empty()&&std::find(s.namespaces.begin(),s.namespaces.end(),k.substr(0,k.find(':')))==s.namespaces.end())Plugins::failGeneration(s.key);};
                     if(!checkedNamespaces.test(b.block)){validateNamespace(Plugins::blockKey(static_cast<BlockId>(b.block)));checkedNamespaces.set(b.block);}
                     validateNamespace(loot);
@@ -369,7 +370,7 @@ std::vector<RegionGenerationData::PendingBlock> WorldGenerator::pluginStructureB
             RegionGenerationData::PendingBlock p;p.worldX=int(wx);p.worldY=int(wy);p.worldZ=int(wz);p.id=static_cast<BlockId>(b.id);p.overwrite=true;
             p.needsBlockEntity=p.id==BlockId::CHEST||p.id==BlockId::FURNACE;
             p.lootSeed=s.buildV2?b.lootSeed:WorldGenContext::hashPosition(a.variant,int(wx),p.worldY,int(wz));
-            p.lootKey=b.loot;if(!b.loot.empty())p.lootRevision=Plugins::content().extensions.loot.at(b.loot).revision;
+            p.lootKey=b.loot;if(!b.loot.empty())p.lootRevision=content().extensions.loot.at(b.loot).revision;
             p.structureKey=s.key;p.structureRevision=s.revision;result.push_back(std::move(p));
         }
     }
@@ -400,8 +401,8 @@ std::optional<MC_LocatedStructure> WorldGenerator::locatePluginStructure(const s
         MC_LocatedStructure result{};result.size=sizeof(result);result.dimension=0;
         for(int i=0;i<3;++i)result.anchor[i]=s->anchor[i];result.variant=s->seed;return result;
     }
-    const auto found=Plugins::content().extensions.structures.find(key);
-    if(found==Plugins::content().extensions.structures.end()||found->second.dimension!=static_cast<uint32_t>(m_dimension)||range>8192||std::abs(int64_t(x))>30000000||std::abs(int64_t(z))>30000000)return {};
+    const auto found=content().extensions.structures.find(key);
+    if(found==content().extensions.structures.end()||found->second.dimension!=static_cast<uint32_t>(m_dimension)||range>8192||std::abs(int64_t(x))>30000000||std::abs(int64_t(z))>30000000)return {};
     const auto& s=found->second;if(!s.placements&&!s.chance)return {};
     std::optional<MC_LocatedStructure> best;int64_t distance=int64_t(range)*range;
     const int originX=floorCell(x,s.cell),originZ=floorCell(z,s.cell),rings=static_cast<int>(range/s.cell)+2;
@@ -421,11 +422,11 @@ std::optional<MC_LocatedStructure> WorldGenerator::locatePluginStructure(const s
 }
 uint64_t WorldGenerator::pluginStructureFingerprint() const{
     uint64_t h=0;bool found=false;
-    for(const auto& pair:Plugins::content().extensions.structures)if(pair.second.dimension==static_cast<uint32_t>(m_dimension)){
+    for(const auto& pair:content().extensions.structures)if(pair.second.dimension==static_cast<uint32_t>(m_dimension)){
         if(!pair.second.chance&&!pair.second.build&&!pair.second.buildV2&&pair.second.blocks.empty())continue;
-        found=true;const auto description=Plugins::content().networkDescription.find("structure/"+pair.first);
+        found=true;const auto description=content().networkDescription.find("structure/"+pair.first);
         h=WorldGenContext::mix(h^keyHash(pair.first)^keyHash(pair.second.revision)^pair.second.domain^0x7374727563747631ULL);
-        if(description!=Plugins::content().networkDescription.end())h=WorldGenContext::mix(h^keyHash(description->second));
+        if(description!=content().networkDescription.end())h=WorldGenContext::mix(h^keyHash(description->second));
     }
     return found?(h?h:1):0;
 }
@@ -437,14 +438,14 @@ uint64_t WorldGenerator::lodSamplingFingerprint() const {
     if(customGenerator()||!m_pluginConfig.modifiers.empty())
         h=WorldGenContext::mix(h^0x6c6f6473616d7032ULL);
     if(customGenerator()) {
-        const auto& g=Plugins::content().extensions.generators.at(m_pluginConfig.generator);
+        const auto& g=content().extensions.generators.at(m_pluginConfig.generator);
         if(g.batch||g.terrainLod||g.decorationLod) {
             add(g.lodRevision);h=WorldGenContext::mix(h^uint64_t(bool(g.batch))^
                 (uint64_t(bool(g.terrainLod))<<1)^(uint64_t(bool(g.decorationLod))<<2));
         }
     }
     for(const auto& selected:m_pluginConfig.modifiers) {
-        const auto& m=Plugins::content().extensions.modifiers.at(selected.first);
+        const auto& m=content().extensions.modifiers.at(selected.first);
         if(m.decorationLod){add(m.key);add(m.lodRevision);h=WorldGenContext::mix(h^0x6c6f646d6f647632ULL);}
     }
     return h;
@@ -497,14 +498,14 @@ std::vector<MC_LodSpan> WorldGenerator::samplePluginLodColumn(int x,int z,int ce
         for(uint32_t i=0;i<count;++i) {
             const auto& s=out[i];
             if(s.bottom>s.top||!Config::isValidWorldY(s.bottom)||!Config::isValidWorldY(s.top)||
-                !Plugins::validBlock(static_cast<BlockId>(s.block))||
+                !Plugins::validBlock(static_cast<BlockId>(s.block), content())||
                 (terrain&&(!s.block||(i&&out[i-1].top>=s.bottom))))Plugins::failGeneration(key);
         }
         if(terrain)spans.assign(out.begin(),out.begin()+count);
         else for(uint32_t i=0;i<count;++i)overwrite(out[i]);
     };
     if(customGenerator()) {
-        const auto& g=Plugins::content().extensions.generators.at(m_pluginConfig.generator);
+        const auto& g=content().extensions.generators.at(m_pluginConfig.generator);
         spans.clear();
         if(g.terrainLod)callback(g.terrainLod,g.userdata,g.key,true);
         else {
@@ -518,13 +519,13 @@ std::vector<MC_LodSpan> WorldGenerator::samplePluginLodColumn(int x,int z,int ce
         if(g.decorationLod)callback(g.decorationLod,g.userdata,g.key,false);
     }
     for(const auto& selected:m_pluginConfig.modifiers) {
-        const auto& m=Plugins::content().extensions.modifiers.at(selected.first);
+        const auto& m=content().extensions.modifiers.at(selected.first);
         if(m.decorationLod)callback(m.decorationLod,m.userdata,m.key,false);
-        else for(const auto& b:modifierBlocks(m,context,wx,wz,1,1))overwrite({b.y,b.y,b.block});
+        else for(const auto& b:modifierBlocks(content(), m,context,wx,wz,1,1))overwrite({b.y,b.y,b.block});
     }
     const auto structures=pluginStructureBlocks(wx,wz,1,1,cellSize>1);
     for(const auto& b:structures)overwrite({b.worldY,b.worldY,static_cast<uint16_t>(b.id)});
-    if(cellSize==1)reconcileStructureSupport(structures,
+    if(cellSize==1)reconcileStructureSupport(content(), structures,
         [&](int,int y,int){for(const auto& s:spans)if(y>=s.bottom&&y<=s.top)return static_cast<BlockId>(s.block);return BlockId::AIR;},
         [&](int,int y,int,BlockId id){overwrite({y,y,static_cast<uint16_t>(id)});});
     return spans;

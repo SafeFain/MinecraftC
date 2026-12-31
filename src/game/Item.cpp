@@ -842,9 +842,9 @@ bool isValidItemId(ItemId id) {
     return (static_cast<size_t>(id) < itemCount && Plugins::availableItem(id)) || Plugins::pluginItem(id);
 }
 
-const ItemProperties& getItemProps(ItemId id) {
-    if (static_cast<size_t>(id)>=itemCount&&!Plugins::pluginItem(id)) throw std::out_of_range("Invalid serialized item id");
-    if (const auto* item = Plugins::pluginItem(id)) return item->properties;
+const ItemProperties& getItemProps(ItemId id, const Plugins::ContentState& registry) {
+    if (static_cast<size_t>(id)>=itemCount&&!Plugins::pluginItem(id, registry)) throw std::out_of_range("Invalid serialized item id");
+    if (const auto* item = Plugins::pluginItem(id, registry)) return item->properties;
     return REGISTRY[static_cast<size_t>(id)];
 }
 

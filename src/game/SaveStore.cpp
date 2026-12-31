@@ -99,9 +99,11 @@ void appendString(Bytes& bytes, const std::string& value) {
 
 class Reader {
 public:
+    const Plugins::ContentState& registry;
     explicit Reader(Bytes bytes, uint32_t version=0, bool inspection=false,
-                    bool recovery=false, std::vector<PluginCompatibilityIssue>* issues=nullptr)
-        : inspectOnly(inspection), recoverPlugins(recovery), report(issues), m_bytes(std::move(bytes)) {
+                    bool recovery=false, std::vector<PluginCompatibilityIssue>* issues=nullptr,
+                    const Plugins::ContentState& definitions = Plugins::content())
+        : registry(definitions), inspectOnly(inspection), recoverPlugins(recovery), report(issues), m_bytes(std::move(bytes)) {
         if (!version) return;
         const uint32_t requirementCount=read<uint32_t>();
         if (requirementCount>4096) throw std::runtime_error("Too many plugin requirements");
@@ -111,7 +113,7 @@ public:
             if (!Plugins::validKey(id+":test") || !pluginIds.insert(id).second) throw std::runtime_error("Invalid plugin requirement");
             requirements.emplace_back(id,fingerprint);
         }
-        auto expected=Plugins::content().requirements, saved=requirements;
+        auto expected=registry.requirements, saved=requirements;
         std::sort(expected.begin(),expected.end());std::sort(saved.begin(),saved.end());
         for (const auto& plugin:saved) {
             const auto it=std::find_if(expected.begin(),expected.end(),[&](const auto& p){return p.first==plugin.first;});
@@ -130,7 +132,7 @@ public:
                 const uint16_t raw=read<uint16_t>();const std::string key=readString();
                 if(raw<Plugins::FIRST_CONTENT_ID||raw==Plugins::INVALID_CONTENT_ID||!Plugins::validKey(key)||map.count(raw)||!keys.insert(key).second) throw std::runtime_error("Invalid plugin palette");
                 uint16_t resolved=Plugins::INVALID_CONTENT_ID;
-                try {resolved=blocks?static_cast<uint16_t>(Plugins::resolveBlock(key)):static_cast<uint16_t>(Plugins::resolveItem(key));}
+                try {resolved=blocks?static_cast<uint16_t>(Plugins::resolveBlock(key, registry)):static_cast<uint16_t>(Plugins::resolveItem(key, registry));}
                 catch(const std::exception&) {if(!inspection&&!recovery)throw;issue("missing_content",key,key,"");}
                 map.emplace(raw,resolved);
             }
@@ -160,7 +162,7 @@ public:
             resolved=it->second;
         }
         const bool available=resolved!=Plugins::INVALID_CONTENT_ID &&
-            (block?Plugins::availableBlock(static_cast<BlockId>(resolved)):Plugins::availableItem(static_cast<ItemId>(resolved)));
+            (block?Plugins::availableBlock(static_cast<BlockId>(resolved), registry):Plugins::availableItem(static_cast<ItemId>(resolved), registry));
         if(recoverPlugins && !available) {
             // Includes fixed reserved slots whose optional provider is absent.
             if(resolved!=Plugins::INVALID_CONTENT_ID)issue("missing_content",std::string(block?"minecraftc:block_":"minecraftc:item_")+std::to_string(raw),std::to_string(raw),"");
@@ -296,7 +298,7 @@ std::vector<uint16_t> decodeChunkRle(const Bytes& encoded, size_t expectedSize) 
 
 // Capture only main-thread simulation partitions. Worker-generated base
 // caches and independent piston journals keep their own publication rules.
-bool capturePartition(const std::filesystem::path& path,const Bytes& body);
+bool capturePartition(const std::filesystem::path& path,const Bytes& body, const Plugins::ContentState& registry);
 void recoverCheckpoint(const std::filesystem::path& root);
 struct Envelope { Bytes header; uint64_t hash=0; };
 Envelope encodeEnvelope(const Bytes& payload) {
@@ -311,10 +313,10 @@ Envelope encodeEnvelope(const Bytes& payload) {
 }
 void writeEnvelope(const std::filesystem::path& path,const Bytes& payload,const Envelope* prepared=nullptr);
 
-Bytes snapshotPalette() {
+Bytes snapshotPalette(const Plugins::ContentState& registry) {
     Bytes payload;
-    append(payload, static_cast<uint32_t>(Plugins::content().requirements.size()));
-    for(const auto& p:Plugins::content().requirements){appendString(payload,p.first);appendString(payload,p.second);}
+    append(payload, static_cast<uint32_t>(registry.requirements.size()));
+    for(const auto& p:registry.requirements){appendString(payload,p.first);appendString(payload,p.second);}
     // Reserved serialized slots retain their historical implicit identity.
     // Only launch-local allocations belong in the v21 remapping palettes.
     const auto palette=[&](const auto& entries) {
@@ -322,13 +324,13 @@ Bytes snapshotPalette() {
         append(payload,static_cast<uint32_t>(std::distance(first,entries.end())));
         for(auto entry=first;entry!=entries.end();++entry){append(payload,entry->first);appendString(payload,entry->second.key);}
     };
-    palette(Plugins::content().blocks);palette(Plugins::content().items);
+    palette(registry.blocks);palette(registry.items);
     return payload;
 }
 
-void writeAtomic(const std::filesystem::path& path, const Bytes& body) {
-    if(capturePartition(path,body))return;
-    auto payload=snapshotPalette();
+void writeAtomic(const std::filesystem::path& path, const Bytes& body, const Plugins::ContentState& registry) {
+    if(capturePartition(path,body,registry))return;
+    auto payload=snapshotPalette(registry);
     payload.insert(payload.end(),body.begin(),body.end());
     writeEnvelope(path,payload);
 }
@@ -386,9 +388,9 @@ CheckedBytes readChecked(const std::filesystem::path& path) {
     return {std::move(payload), version};
 }
 
-void appendStack(Bytes& payload, const ItemStack& stack) {
+void appendStack(const Plugins::ContentState& registry, Bytes& payload, const ItemStack& stack) {
     if (!EnchantingRules::validComponents(stack)) throw std::runtime_error("Invalid item components");
-    if(!Plugins::availableItem(stack.id))throw std::runtime_error("Cannot save unavailable item");
+    if(!Plugins::availableItem(stack.id, registry))throw std::runtime_error("Cannot save unavailable item");
     append(payload, static_cast<uint16_t>(stack.id));
     append(payload, stack.count);
     append(payload, stack.damage);
@@ -402,13 +404,13 @@ ItemStack readStack(Reader& reader) {
     stack.damage = reader.read<uint16_t>();
     stack.components = readItemComponents([&]() { return reader.read<uint8_t>(); });
     if(stack.count>64)throw std::runtime_error("Save contains invalid item count");
-    if (reader.inspectOnly && !isValidItemId(stack.id)) return stack;
-    if (!isValidItemId(stack.id)) throw std::runtime_error("Save contains invalid item id");
+    if (reader.inspectOnly && !Plugins::availableItem(stack.id, reader.registry)) return stack;
+    if (!Plugins::availableItem(stack.id, reader.registry)) throw std::runtime_error("Save contains invalid item id");
     if (stack.empty()) {
         if (!reader.recoverPlugins && !stack.components.empty()) throw std::runtime_error("Empty stack carries components");
         stack.clear();
     } else {
-        const auto& props = getItemProps(stack.id);
+        const auto& props = getItemProps(stack.id, reader.registry);
         if (stack.count > props.maxStack || stack.damage > props.maxDurability)
             throw std::runtime_error("Save contains invalid item stack");
     }
@@ -416,13 +418,13 @@ ItemStack readStack(Reader& reader) {
     return stack;
 }
 
-void appendEntity(Bytes& payload, const WorldMetadata::PersistedEntity& entity) {
+void appendEntity(const Plugins::ContentState& registry, Bytes& payload, const WorldMetadata::PersistedEntity& entity) {
     append(payload,static_cast<uint8_t>(entity.type<MC_BUILTIN_ENTITY_COUNT?entity.type:255));
     append(payload, entity.position);
     append(payload, entity.velocity);
     append(payload, entity.health);
     append(payload, entity.ageSeconds);
-    appendStack(payload, entity.item);
+    appendStack(registry, payload, entity.item);
     append(payload, entity.behaviorSeed);
     append(payload, entity.flags);
     append(payload, entity.projectileDamage);
@@ -439,7 +441,7 @@ void appendEntity(Bytes& payload, const WorldMetadata::PersistedEntity& entity) 
         (entity.villager.professionLocked ? 4 : 0)));
     append(payload, entity.villager.lastRestockDay);
     append(payload, entity.villager.restocksToday);
-    for(const auto& stack:entity.villager.food)appendStack(payload,stack);
+    for(const auto& stack:entity.villager.food)appendStack(registry, payload,stack);
     append(payload,entity.villager.growthSeconds);
     append(payload,entity.villager.breedingCooldown);
     append(payload,entity.villager.defenseCooldown);
@@ -447,7 +449,7 @@ void appendEntity(Bytes& payload, const WorldMetadata::PersistedEntity& entity) 
     for(auto value:entity.villager.demand)append(payload,value);
     append(payload,entity.villager.reputationDay);
     append(payload,entity.villager.tradesToday);
-    appendString(payload,Plugins::entityKey(entity.type));
+    appendString(payload,Plugins::entityKey(entity.type, registry));
     if(entity.pluginState.size()>MC_ENTITY_STATE_LIMIT)throw std::runtime_error("Entity state too large");
     Plugins::Json::parse(entity.pluginState);
     (void)FallingBlockState::decode(entity.pluginState);
@@ -527,12 +529,12 @@ WorldMetadata::PersistedEntity readEntity(Reader& reader) {
         (void)EnchantmentHitContext::read(entity.pluginState);
         const auto old=entity.type;
         if(!reader.inspectOnly) {
-            try {entity.type=Plugins::resolveEntity(key);}
+            try {entity.type=Plugins::resolveEntity(key, reader.registry);}
             catch(const std::exception&) {if(!reader.recoverPlugins)throw;entity.type=Plugins::INVALID_CONTENT_ID;reader.issue("missing_entity",key,key,"");}
         }
         if(old!=255 && key!="minecraftc:entity_"+std::to_string(old))throw std::runtime_error("Entity key mismatch");
         if(!reader.inspectOnly) {
-            const auto* e=Plugins::entityContent(entity.type);
+            const auto* e=Plugins::entityContent(entity.type, reader.registry);
             if(e && entity.pluginStateVersion!=e->stateVersion) {
                 if(!reader.recoverPlugins)throw std::runtime_error("Entity state version mismatch");
                 reader.issue("entity_revision",key,std::to_string(entity.pluginStateVersion),std::to_string(e->stateVersion));
@@ -556,7 +558,7 @@ WorldMetadata::PersistedEntity readEntity(Reader& reader) {
     if(!sim.valid())throw std::runtime_error("Invalid entity simulation state");
     if(!entity.experienceOrb.valid(entity.type==static_cast<uint16_t>(EntityType::ExperienceOrb)))
         throw std::runtime_error("Invalid experience orb");
-    if(!reader.inspectOnly&&!reader.recoverPlugins&&!Plugins::validEntity(entity.type))
+    if(!reader.inspectOnly&&!reader.recoverPlugins&&!Plugins::validEntity(entity.type, reader.registry))
         throw std::runtime_error("Save contains invalid entity type");
     return entity;
 }
@@ -567,7 +569,7 @@ static void validateTimerIdentity(const BlockEntity& value) {
         throw std::runtime_error("Invalid block entity timer identity");
 }
 
-void appendBlockEntity(Bytes& payload, const PersistedBlockEntity& entity) {
+void appendBlockEntity(const Plugins::ContentState& registry, Bytes& payload, const PersistedBlockEntity& entity) {
     append(payload, entity.localIndex);
     append(payload, static_cast<uint8_t>(entity.value.type));
     if(entity.value.type==BlockEntityType::Button || entity.value.type==BlockEntityType::Resource) {
@@ -576,14 +578,14 @@ void appendBlockEntity(Bytes& payload, const PersistedBlockEntity& entity) {
         append(payload,entity.value.timerGeneration);
     }
     if (entity.value.type == BlockEntityType::Chest) {
-        for (const auto& stack : entity.value.chest) appendStack(payload, stack);
+        for (const auto& stack : entity.value.chest) appendStack(registry, payload, stack);
         appendString(payload,entity.value.lootKey);appendString(payload,entity.value.lootRevision);
         appendString(payload,entity.value.structureKey);appendString(payload,entity.value.structureRevision);
         append(payload,entity.value.lootSeed);append(payload,static_cast<uint8_t>(entity.value.lootInitialized));
     } else if(entity.value.type==BlockEntityType::BrewingStand||entity.value.type==BlockEntityType::SmithingTable) {
         const int count=entity.value.type==BlockEntityType::BrewingStand?5:3;
-        for(int i=0;i<count;++i)appendStack(payload,entity.value.chest[i]);
-        if(entity.value.type==BlockEntityType::BrewingStand){appendStack(payload,entity.value.input);append(payload,entity.value.burnRemaining);append(payload,entity.value.cookProgress);}
+        for(int i=0;i<count;++i)appendStack(registry, payload,entity.value.chest[i]);
+        if(entity.value.type==BlockEntityType::BrewingStand){appendStack(registry, payload,entity.value.input);append(payload,entity.value.burnRemaining);append(payload,entity.value.cookProgress);}
     } else if(entity.value.type==BlockEntityType::Redstone) {
         Redstone::decodeSnapshot(entity.value.circuitState);
         append(payload,static_cast<uint8_t>(entity.value.circuitState.size()));
@@ -591,13 +593,13 @@ void appendBlockEntity(Bytes& payload, const PersistedBlockEntity& entity) {
     } else if(entity.value.type==BlockEntityType::Spawner) {
         append(payload,entity.value.burnRemaining);
     } else if (entity.value.type == BlockEntityType::Resource) {
-        append(payload,entity.value.resourceRemaining);appendString(payload,Plugins::blockKey(static_cast<BlockId>(entity.value.resourceBlock)));
+        append(payload,entity.value.resourceRemaining);appendString(payload,Plugins::blockKey(static_cast<BlockId>(entity.value.resourceBlock), registry));
     } else if (entity.value.type == BlockEntityType::Button) {
         append(payload, entity.value.buttonRemaining);
     } else {
-        appendStack(payload, entity.value.input);
-        appendStack(payload, entity.value.fuel);
-        appendStack(payload, entity.value.output);
+        appendStack(registry, payload, entity.value.input);
+        appendStack(registry, payload, entity.value.fuel);
+        appendStack(registry, payload, entity.value.output);
         append(payload, entity.value.burnRemaining);
         append(payload, entity.value.burnTotal);
         append(payload, entity.value.cookProgress);
@@ -629,9 +631,9 @@ PersistedBlockEntity readBlockEntity(Reader& reader) {
         for (auto& stack : entity.value.chest) stack = readStack(reader);
         {auto& e=entity.value;e.lootKey=reader.readString();e.lootRevision=reader.readString();e.structureKey=reader.readString();e.structureRevision=reader.readString();e.lootSeed=reader.read<uint64_t>();const auto flag=reader.read<uint8_t>();if(flag>1)throw std::runtime_error("Invalid loot flag");e.lootInitialized=flag;
             if((!e.lootKey.empty()&&!Plugins::validKey(e.lootKey))||(!e.structureKey.empty()&&!Plugins::validKey(e.structureKey)))throw std::runtime_error("Invalid loot/structure key");
-            if(!e.lootKey.empty()){const auto& tables=Plugins::content().extensions.loot;const auto found=tables.find(e.lootKey);if(!e.lootInitialized)throw std::runtime_error("Incompatible chest loot metadata");
+            if(!e.lootKey.empty()){const auto& tables=reader.registry.extensions.loot;const auto found=tables.find(e.lootKey);if(!e.lootInitialized)throw std::runtime_error("Incompatible chest loot metadata");
                 if(found==tables.end()||found->second.revision!=e.lootRevision){if(!reader.recoverPlugins)throw std::runtime_error("Incompatible chest loot metadata");reader.issue("loot_revision",e.lootKey,e.lootRevision,found==tables.end()?"":found->second.revision);e.lootKey.clear();e.lootRevision.clear();}}
-            if(!e.structureKey.empty()){const auto& structures=Plugins::content().extensions.structures;const auto found=structures.find(e.structureKey);if(found==structures.end()||found->second.revision!=e.structureRevision){if(!reader.recoverPlugins)throw std::runtime_error("Incompatible chest structure metadata");reader.issue("structure_revision",e.structureKey,e.structureRevision,found==structures.end()?"":found->second.revision);e.structureKey.clear();e.structureRevision.clear();}}}
+            if(!e.structureKey.empty()){const auto& structures=reader.registry.extensions.structures;const auto found=structures.find(e.structureKey);if(found==structures.end()||found->second.revision!=e.structureRevision){if(!reader.recoverPlugins)throw std::runtime_error("Incompatible chest structure metadata");reader.issue("structure_revision",e.structureKey,e.structureRevision,found==structures.end()?"":found->second.revision);e.structureKey.clear();e.structureRevision.clear();}}}
     } else if(entity.value.type==BlockEntityType::BrewingStand||entity.value.type==BlockEntityType::SmithingTable) {
         const int count=entity.value.type==BlockEntityType::BrewingStand?5:3;
         for(int i=0;i<count;++i)entity.value.chest[i]=readStack(reader);
@@ -651,7 +653,7 @@ PersistedBlockEntity readBlockEntity(Reader& reader) {
         Redstone::decodeSnapshot(entity.value.circuitState);
     } else if(entity.value.type==BlockEntityType::Spawner) {
         entity.value.burnRemaining=reader.read<uint16_t>();if(entity.value.burnRemaining>600)throw std::runtime_error("Invalid spawner timer");
-    } else if(entity.value.type==BlockEntityType::Resource){entity.value.resourceRemaining=reader.read<uint32_t>();const auto resourceKey=reader.readString();if(!Plugins::validKey(resourceKey))throw std::runtime_error("Invalid resource block key");try{entity.value.resourceBlock=static_cast<uint16_t>(Plugins::resolveBlock(resourceKey));}catch(const std::exception&){if(!reader.recoverPlugins)throw;entity.value.resourceBlock=0;reader.issue("missing_content",resourceKey,resourceKey,"");}if(entity.value.resourceRemaining>72000)throw std::runtime_error("Invalid resource timer");
+    } else if(entity.value.type==BlockEntityType::Resource){entity.value.resourceRemaining=reader.read<uint32_t>();const auto resourceKey=reader.readString();if(!Plugins::validKey(resourceKey))throw std::runtime_error("Invalid resource block key");try{entity.value.resourceBlock=static_cast<uint16_t>(Plugins::resolveBlock(resourceKey, reader.registry));}catch(const std::exception&){if(!reader.recoverPlugins)throw;entity.value.resourceBlock=0;reader.issue("missing_content",resourceKey,resourceKey,"");}if(entity.value.resourceRemaining>72000)throw std::runtime_error("Invalid resource timer");
     } else if (entity.value.type == BlockEntityType::Button) {
         entity.value.buttonRemaining = reader.read<uint16_t>();
     } else {
@@ -675,6 +677,11 @@ PersistedBlockEntity readBlockEntity(Reader& reader) {
 SaveStore::SaveStore(std::filesystem::path worldDirectory,SaveReadPolicy policy,
                      std::vector<PluginCompatibilityIssue>* issues)
     : m_worldDirectory(std::move(worldDirectory)),m_policy(policy),m_issues(issues) {}
+
+SaveStore::SaveStore(std::filesystem::path worldDirectory, ContentContext content)
+    : SaveStore(std::move(worldDirectory)) {
+    m_content = std::move(content);
+}
 
 bool SaveStore::exists() const {
     return std::filesystem::is_regular_file(m_worldDirectory / "level.bin");
@@ -724,11 +731,11 @@ void SaveStore::saveMetadata(const WorldMetadata& metadata) const {
     append(payload, metadata.hunger);
     append(payload, metadata.saturation);
     append(payload, metadata.exhaustion);
-    for (const auto& stack : metadata.inventory.storage()) appendStack(payload, stack);
-    for (const auto& stack : metadata.inventory.armor()) appendStack(payload, stack);
-    appendStack(payload, metadata.inventory.offhand());
+    for (const auto& stack : metadata.inventory.storage()) appendStack(m_content.state(), payload, stack);
+    for (const auto& stack : metadata.inventory.armor()) appendStack(m_content.state(), payload, stack);
+    appendStack(m_content.state(), payload, metadata.inventory.offhand());
     append(payload, static_cast<uint32_t>(metadata.entities.size()));
-    for (const auto& entity : metadata.entities) appendEntity(payload, entity);
+    for (const auto& entity : metadata.entities) appendEntity(m_content.state(), payload, entity);
     append(payload, static_cast<uint8_t>(metadata.worldType));
     append(payload, metadata.foodTickTimer);
     if(!validStatusEffects(metadata.effects))throw std::runtime_error("Invalid player effects");
@@ -760,14 +767,14 @@ void SaveStore::saveMetadata(const WorldMetadata& metadata) const {
         if (findGameRule(rule.name)) throw std::runtime_error("Unknown game rule conflicts with registry");
         appendRule(rule.name, rule.value);
     }
-    appendString(payload,Plugins::dimensionKey(metadata.activeDimension));
+    appendString(payload,Plugins::dimensionKey(metadata.activeDimension, m_content.state()));
     std::map<uint32_t,Plugins::GenerationConfig> generations;
-    for(const auto& entry:metadata.generation)if(Plugins::validDimension(entry.first))generations.emplace(entry);else if(!(entry.second==Plugins::GenerationConfig{}))throw std::runtime_error("Unknown saved dimension");
-    for(const auto& entry:Plugins::content().extensions.dimensions)if(!generations.count(entry.first))generations[entry.first]=entry.second.generation;
+    for(const auto& entry:metadata.generation)if(Plugins::validDimension(entry.first, m_content.state()))generations.emplace(entry);else if(!(entry.second==Plugins::GenerationConfig{}))throw std::runtime_error("Unknown saved dimension");
+    for(const auto& entry:m_content.state().extensions.dimensions)if(!generations.count(entry.first))generations[entry.first]=entry.second.generation;
     append(payload,static_cast<uint32_t>(generations.size()));
     for(const auto& entry:generations) {
-        const auto id=entry.first;const auto& definition=Plugins::dimensionContent(id);const auto& g=entry.second;
-        Plugins::validateGeneration(g,id);appendString(payload,definition.key);appendString(payload,definition.revision);
+        const auto id=entry.first;const auto& definition=Plugins::dimensionContent(id, m_content.state());const auto& g=entry.second;
+        Plugins::validateGeneration(g,id, m_content.state());appendString(payload,definition.key);appendString(payload,definition.revision);
         appendString(payload,g.generator);appendString(payload,g.revision);appendString(payload,g.parameters);
         append(payload,static_cast<uint16_t>(g.modifiers.size()));for(const auto& modifier:g.modifiers){appendString(payload,modifier.first);appendString(payload,modifier.second);}
         WorldMetadata::DimensionState state;
@@ -789,14 +796,14 @@ void SaveStore::saveMetadata(const WorldMetadata& metadata) const {
         append(payload,static_cast<uint8_t>(state.anchorSpawn.has_value()));if(state.anchorSpawn)append(payload,*state.anchorSpawn);
     }
     append(payload,static_cast<uint32_t>(metadata.timePolicies.size()));
-    for(const auto& entry:metadata.timePolicies){appendString(payload,Plugins::dimensionContent(entry.first).key);append(payload,entry.second.first);append(payload,entry.second.second);}
+    for(const auto& entry:metadata.timePolicies){appendString(payload,Plugins::dimensionContent(entry.first, m_content.state()).key);append(payload,entry.second.first);append(payload,entry.second.second);}
     append(payload,static_cast<uint32_t>(metadata.experience.level()));append(payload,metadata.experience.progress());
     append(payload,metadata.enchantmentSeed);
-    for (const auto& stack : metadata.heldItems) appendStack(payload,stack);
+    for (const auto& stack : metadata.heldItems) appendStack(m_content.state(), payload,stack);
     validateHostSimulation(metadata.hostSimulation);
     HostSimulationState::fields(metadata.hostSimulation,[&](const auto& value){append(payload,value);});
     for(const auto version:SIMULATION_FORMATS)append(payload,version);
-    writeAtomic(m_worldDirectory / "level.bin", payload);
+    writeAtomic(m_worldDirectory / "level.bin", payload, m_content.state());
 }
 
 WorldMetadata SaveStore::loadMetadata(bool inspection) const {
@@ -807,7 +814,7 @@ WorldMetadata SaveStore::loadMetadata(bool inspection) const {
         checked=readChecked(m_worldDirectory/"level.bin");
     }
     const bool recovery=m_policy==SaveReadPolicy::RecoverPlugins;
-    Reader reader(std::move(checked.payload), checked.version, inspection, recovery, m_issues);
+    Reader reader(std::move(checked.payload), checked.version, inspection, recovery, m_issues, m_content.state());
     WorldMetadata metadata;
     metadata.pluginRequirements = reader.requirements;
     metadata.pluginCompatibilityError = reader.compatibilityError;
@@ -835,7 +842,7 @@ WorldMetadata SaveStore::loadMetadata(bool inspection) const {
     metadata.entities.reserve(entityCount);
     for (uint32_t i = 0; i < entityCount; ++i) {
         auto entity=readEntity(reader);
-        if(!recovery || (Plugins::validEntity(entity.type) && !(entity.type==static_cast<uint16_t>(EntityType::Item) && entity.item.empty())))metadata.entities.push_back(std::move(entity));
+        if(!recovery || (Plugins::validEntity(entity.type, m_content.state()) && !(entity.type==static_cast<uint16_t>(EntityType::Item) && entity.item.empty())))metadata.entities.push_back(std::move(entity));
     }
     {
         const uint8_t rawWorldType = reader.read<uint8_t>();
@@ -886,26 +893,26 @@ WorldMetadata SaveStore::loadMetadata(bool inspection) const {
         if(!recovery)return;
         validateGenerationShape(g);
         if(!g.generator.empty()) {
-            const auto it=Plugins::content().extensions.generators.find(g.generator);
-            if(it==Plugins::content().extensions.generators.end()||it->second.dimension!=dimension) {
+            const auto it=m_content.state().extensions.generators.find(g.generator);
+            if(it==m_content.state().extensions.generators.end()||it->second.dimension!=dimension) {
                 reader.issue("missing_generator",g.generator,g.revision,"");
-                g=Plugins::dimensionContent(dimension).generation;
+                g=Plugins::dimensionContent(dimension, m_content.state()).generation;
             } else if(g.revision!=it->second.revision) {
                 reader.issue("generator_revision",g.generator,g.revision,it->second.revision);g.revision=it->second.revision;
             }
         }
         for(auto it=g.modifiers.begin();it!=g.modifiers.end();) {
-            const auto found=Plugins::content().extensions.modifiers.find(it->first);
-            if(found==Plugins::content().extensions.modifiers.end()||found->second.dimension!=dimension) {
+            const auto found=m_content.state().extensions.modifiers.find(it->first);
+            if(found==m_content.state().extensions.modifiers.end()||found->second.dimension!=dimension) {
                 reader.issue("missing_modifier",it->first,it->second,"");it=g.modifiers.erase(it);
             } else {if(it->second!=found->second.revision){reader.issue("modifier_revision",it->first,it->second,found->second.revision);it->second=found->second.revision;}++it;}
         }
-        Plugins::validateGeneration(g,dimension);
+        Plugins::validateGeneration(g,dimension, m_content.state());
     };
     {
         auto resolve=[&](const std::string& key,uint32_t fallback) {
             if(!Plugins::validKey(key))throw std::runtime_error("Invalid dimension key");
-            try{return Plugins::resolveDimension(key);}catch(const std::exception&){if(!inspection&&!recovery)throw;reader.issue("missing_dimension",key,key,"");return fallback;}
+            try{return Plugins::resolveDimension(key, m_content.state());}catch(const std::exception&){if(!inspection&&!recovery)throw;reader.issue("missing_dimension",key,key,"");return fallback;}
         };
         const auto activeKey=reader.readString();
         const auto count=reader.read<uint32_t>();if(count<1||count>1024)throw std::runtime_error("Invalid dimension count");
@@ -914,16 +921,16 @@ WorldMetadata SaveStore::loadMetadata(bool inspection) const {
             const auto key=reader.readString(),revision=reader.readString();if(!keys.insert(key).second)throw std::runtime_error("Duplicate saved dimension");
             const auto id=resolve(key,1024+index);
             metadata.savedDimensionKeys[id]=key;
-            if(Plugins::validDimension(id)&&revision!=Plugins::dimensionContent(id).revision){reader.issue("dimension_revision",key,revision,Plugins::dimensionContent(id).revision);if(!inspection&&!recovery)throw std::runtime_error(reader.compatibilityError);}
+            if(Plugins::validDimension(id, m_content.state())&&revision!=Plugins::dimensionContent(id, m_content.state()).revision){reader.issue("dimension_revision",key,revision,Plugins::dimensionContent(id, m_content.state()).revision);if(!inspection&&!recovery)throw std::runtime_error(reader.compatibilityError);}
             auto& g=metadata.generation[id];g.generator=reader.readString();g.revision=reader.readString();g.parameters=reader.readString();
             const auto modifiers=reader.read<uint16_t>();if(modifiers>64||g.parameters.size()>4096)throw std::runtime_error("Invalid saved generation configuration");
             for(uint16_t i=0;i<modifiers;++i){auto k=reader.readString(),r=reader.readString();g.modifiers.emplace_back(k,r);}
             validateGenerationShape(g);
-            if(!Plugins::validDimension(id)) {
-                if(!g.generator.empty()&&!Plugins::content().extensions.generators.count(g.generator))reader.issue("missing_generator",g.generator,g.revision,"");
-                for(const auto& modifier:g.modifiers)if(!Plugins::content().extensions.modifiers.count(modifier.first))reader.issue("missing_modifier",modifier.first,modifier.second,"");
+            if(!Plugins::validDimension(id, m_content.state())) {
+                if(!g.generator.empty()&&!m_content.state().extensions.generators.count(g.generator))reader.issue("missing_generator",g.generator,g.revision,"");
+                for(const auto& modifier:g.modifiers)if(!m_content.state().extensions.modifiers.count(modifier.first))reader.issue("missing_modifier",modifier.first,modifier.second,"");
             }
-            if(Plugins::validDimension(id)){repairGeneration(g,id);if(!inspection&&!recovery)Plugins::validateGeneration(g,id);}
+            if(Plugins::validDimension(id, m_content.state())){repairGeneration(g,id);if(!inspection&&!recovery)Plugins::validateGeneration(g,id, m_content.state());}
             auto& state=metadata.dimensions[id];state.playerPosition=reader.read<glm::dvec3>();state.safePlayerPosition=reader.read<glm::dvec3>();
             auto flag=[&]{const auto v=reader.read<uint8_t>();if(v>1)throw std::runtime_error("Invalid dimension flag");return v!=0;};
             state.hasSafePosition=flag();state.positioned=flag();state.worldTicks=reader.read<uint64_t>();state.dayPhase=reader.read<float>();
@@ -954,26 +961,26 @@ WorldMetadata SaveStore::loadMetadata(bool inspection) const {
         if(metadata.dimensions.count(1))metadata.heaven=metadata.dimensions.at(1);
         if(!keys.count(activeKey)||!keys.count("minecraftc:overworld"))throw std::runtime_error("Missing saved dimension state");
         metadata.activeDimension=static_cast<DimensionId>(resolve(activeKey,2048));
-        if(count!=Plugins::content().extensions.dimensions.size()){reader.issue("dimension_registry","dimensions",std::to_string(count),std::to_string(Plugins::content().extensions.dimensions.size()));if(!inspection&&!recovery)throw std::runtime_error(reader.compatibilityError);}
+        if(count!=m_content.state().extensions.dimensions.size()){reader.issue("dimension_registry","dimensions",std::to_string(count),std::to_string(m_content.state().extensions.dimensions.size()));if(!inspection&&!recovery)throw std::runtime_error(reader.compatibilityError);}
     }
-    {const auto count=reader.read<uint32_t>();if(count>1024)throw std::runtime_error("Too many time policies");for(uint32_t i=0;i<count;++i){const auto key=reader.readString();uint32_t id=1024+i;try{id=Plugins::resolveDimension(key);}catch(...){if(!inspection&&!recovery)throw;}const auto cycle=reader.read<uint32_t>(),advancing=reader.read<uint32_t>();if(cycle>86400000||advancing>2||!metadata.timePolicies.emplace(id,std::make_pair(cycle,advancing)).second)throw std::runtime_error("Invalid time policy");}}
+    {const auto count=reader.read<uint32_t>();if(count>1024)throw std::runtime_error("Too many time policies");for(uint32_t i=0;i<count;++i){const auto key=reader.readString();uint32_t id=1024+i;try{id=Plugins::resolveDimension(key, m_content.state());}catch(...){if(!inspection&&!recovery)throw;}const auto cycle=reader.read<uint32_t>(),advancing=reader.read<uint32_t>();if(cycle>86400000||advancing>2||!metadata.timePolicies.emplace(id,std::make_pair(cycle,advancing)).second)throw std::runtime_error("Invalid time policy");}}
     if(recovery) {
-        for(auto& entry:metadata.generation)if(Plugins::validDimension(entry.first))repairGeneration(entry.second,entry.first);
+        for(auto& entry:metadata.generation)if(Plugins::validDimension(entry.first, m_content.state()))repairGeneration(entry.second,entry.first);
         for(auto it=metadata.generation.begin();it!=metadata.generation.end();) {
-            if(!Plugins::validDimension(it->first)){metadata.dimensions.erase(it->first);metadata.timePolicies.erase(it->first);it=metadata.generation.erase(it);}else ++it;
+            if(!Plugins::validDimension(it->first, m_content.state())){metadata.dimensions.erase(it->first);metadata.timePolicies.erase(it->first);it=metadata.generation.erase(it);}else ++it;
         }
-        for(const auto& entry:Plugins::content().extensions.dimensions) {
+        for(const auto& entry:m_content.state().extensions.dimensions) {
             if(!metadata.generation.count(entry.first)) {reader.issue("extra_dimension",entry.second.key,"",entry.second.revision);metadata.generation[entry.first]=entry.second.generation;}
         }
-        for(auto it=metadata.timePolicies.begin();it!=metadata.timePolicies.end();)if(!Plugins::validDimension(it->first))it=metadata.timePolicies.erase(it);else ++it;
-        if(!Plugins::validDimension(metadata.activeDimension)) {
+        for(auto it=metadata.timePolicies.begin();it!=metadata.timePolicies.end();)if(!Plugins::validDimension(it->first, m_content.state()))it=metadata.timePolicies.erase(it);else ++it;
+        if(!Plugins::validDimension(metadata.activeDimension, m_content.state())) {
             metadata.needsRecoverySpawn=true;
             metadata.activeDimension=DimensionId::Overworld;
             const auto found=metadata.dimensions.find(0);
             if(found!=metadata.dimensions.end()&&found->second.hasSafePosition)metadata.playerPosition=found->second.safePlayerPosition;
             else metadata.playerPosition=glm::dvec3(metadata.worldSpawn)+glm::dvec3(.5,.01,.5);
         }
-        if(!Plugins::validDimension(1))metadata.heaven={};
+        if(!Plugins::validDimension(1, m_content.state()))metadata.heaven={};
     }
     if(!reader.compatibilityError.empty())metadata.pluginCompatibilityError=reader.compatibilityError;
     {const auto level=reader.read<uint32_t>();const auto progress=reader.read<double>();
@@ -1025,13 +1032,13 @@ void SaveStore::saveChunkOverrides(
     append(payload, static_cast<uint32_t>(overrides.size()));
     for (const auto& entry : overrides) {
         if (entry.localIndex >= static_cast<uint32_t>(Config::CHUNK_VOLUME) ||
-            !isValidBlockId(entry.block))
+            !Plugins::availableBlock(entry.block, m_content.state()))
             throw std::runtime_error("Invalid block override");
         append(payload, entry.localIndex);
         append(payload, static_cast<uint16_t>(entry.block));
         append(payload,static_cast<uint8_t>(entry.persistentLeaf));
     }
-    writeAtomic(chunkPath(chunkX, chunkZ), payload);
+    writeAtomic(chunkPath(chunkX, chunkZ), payload, m_content.state());
 }
 
 std::vector<BlockOverride> SaveStore::loadChunkOverrides(int chunkX, int chunkZ) const {
@@ -1053,7 +1060,7 @@ std::vector<BlockOverride> SaveStore::loadChunkOverrides(int chunkX, int chunkZ)
     };
     if (!std::filesystem::exists(path)) return overlay({});
     CheckedBytes checked = readChecked(path);
-    Reader reader(std::move(checked.payload), checked.version, false, m_policy==SaveReadPolicy::RecoverPlugins, m_issues);
+    Reader reader(std::move(checked.payload), checked.version, false, m_policy==SaveReadPolicy::RecoverPlugins, m_issues, m_content.state());
     if (reader.read<int32_t>() != chunkX || reader.read<int32_t>() != chunkZ)
         throw std::runtime_error("Chunk save coordinate mismatch");
     const uint32_t count = reader.read<uint32_t>();
@@ -1067,7 +1074,7 @@ std::vector<BlockOverride> SaveStore::loadChunkOverrides(int chunkX, int chunkZ)
         entry.block=static_cast<BlockId>(reader.contentId(reader.read<uint16_t>(),true));
         constexpr auto limit=static_cast<uint32_t>(Config::CHUNK_VOLUME);
         if (entry.localIndex >= limit ||
-            !isValidBlockId(entry.block))
+            !Plugins::availableBlock(entry.block, m_content.state()))
             throw std::runtime_error("Invalid block override");
         const auto persistent=reader.read<uint8_t>();
         if(persistent>1)throw std::runtime_error("Invalid leaf flag");
@@ -1084,7 +1091,7 @@ void SaveStore::saveGeneratedChunk(
     if (blocks.size() != static_cast<size_t>(Config::CHUNK_VOLUME))
         throw std::runtime_error("Invalid generated chunk size");
     for (const uint16_t block : blocks)
-        if (!isValidBlockId(static_cast<BlockId>(block)))
+        if (!Plugins::availableBlock(static_cast<BlockId>(block), m_content.state()))
             throw std::runtime_error("Invalid generated block ID");
     Bytes payload;
     payload.reserve(sizeof(int32_t) * 2 + sizeof(uint32_t) * 2 + blocks.size() * sizeof(uint16_t));
@@ -1105,7 +1112,7 @@ void SaveStore::saveGeneratedChunk(
         append(payload, static_cast<uint32_t>(blocks.size() * sizeof(uint16_t)));
         for (const uint16_t block : blocks) append(payload, block);
     }
-    writeAtomic(generatedChunkPath(chunkX, chunkZ), payload);
+    writeAtomic(generatedChunkPath(chunkX, chunkZ), payload, m_content.state());
 }
 
 std::optional<std::vector<uint16_t>> SaveStore::loadGeneratedChunk(
@@ -1114,7 +1121,7 @@ std::optional<std::vector<uint16_t>> SaveStore::loadGeneratedChunk(
     if (!std::filesystem::exists(path)) return std::nullopt;
     try {
         CheckedBytes checked = readChecked(path);
-        Reader reader(std::move(checked.payload), checked.version, false, m_policy==SaveReadPolicy::RecoverPlugins, m_issues);
+        Reader reader(std::move(checked.payload), checked.version, false, m_policy==SaveReadPolicy::RecoverPlugins, m_issues, m_content.state());
         if (reader.read<int32_t>() != chunkX || reader.read<int32_t>() != chunkZ ||
             reader.read<uint32_t>() != generationVersion)
             return std::nullopt;
@@ -1143,7 +1150,7 @@ std::optional<std::vector<uint16_t>> SaveStore::loadGeneratedChunk(
         }
         for (uint16_t& block : blocks) {
             block = reader.contentId(block, true);
-            if (!isValidBlockId(static_cast<BlockId>(block))) return std::nullopt;
+            if (!Plugins::availableBlock(static_cast<BlockId>(block), m_content.state())) return std::nullopt;
         }
         if (!reader.finished()) return std::nullopt;
         return blocks;
@@ -1183,11 +1190,11 @@ void SaveStore::writePistonJournal(const std::filesystem::path& path,const std::
         append(bytes,motion.id);append(bytes,Redstone::vector(motion.base));
         append(bytes,Redstone::encode(motion.piston));append(bytes,uint8_t(motion.extending));append(bytes,motion.age);
         append(bytes,static_cast<uint8_t>(motion.moves.size()));
-        for(const auto& move:motion.moves) {append(bytes,Redstone::vector(move.from));append(bytes,Redstone::vector(move.to));appendString(bytes,Plugins::blockKey(static_cast<BlockId>(move.block)));append(bytes,uint8_t(move.persistentLeaf));}
+        for(const auto& move:motion.moves) {append(bytes,Redstone::vector(move.from));append(bytes,Redstone::vector(move.to));appendString(bytes,Plugins::blockKey(static_cast<BlockId>(move.block), m_content.state()));append(bytes,uint8_t(move.persistentLeaf));}
         append(bytes,uint8_t(motion.destroyed.has_value()));if(motion.destroyed)append(bytes,Redstone::vector(*motion.destroyed));
         append(bytes,static_cast<uint8_t>(motion.additionalDestroy.size()));for(const auto p:motion.additionalDestroy)append(bytes,Redstone::vector(p));
     }
-    writeAtomic(path,bytes);
+    writeAtomic(path,bytes, m_content.state());
 }
 std::vector<Redstone::PistonMotion> SaveStore::loadPistonMotions() const {
     std::lock_guard<std::mutex> lock(*m_pistonMutex);
@@ -1216,7 +1223,7 @@ std::vector<Redstone::PistonMotion> SaveStore::loadPistonMotions() const {
 }
 std::vector<Redstone::PistonMotion> SaveStore::readPistonJournal(const std::filesystem::path& path) const {
     if(!std::filesystem::exists(path))return {};
-    auto checked=readChecked(path);Reader reader(std::move(checked.payload),checked.version,false,m_policy==SaveReadPolicy::RecoverPlugins,m_issues);
+    auto checked=readChecked(path);Reader reader(std::move(checked.payload),checked.version,false,m_policy==SaveReadPolicy::RecoverPlugins,m_issues, m_content.state());
     const auto schema=reader.read<uint8_t>();if(schema!=2)throw std::runtime_error("Unsupported piston journal");
     const auto count=reader.read<uint32_t>();if(count>4096)throw std::runtime_error("Too many piston transactions");
     std::vector<Redstone::PistonMotion> result;std::set<uint64_t> ids;
@@ -1229,7 +1236,7 @@ std::vector<Redstone::PistonMotion> SaveStore::readPistonJournal(const std::file
         for(unsigned j=0;j<moves;++j) {
             Redstone::Move move;move.from=Redstone::position(reader.read<glm::ivec3>());move.to=Redstone::position(reader.read<glm::ivec3>());
             const auto key=reader.readString();
-            try {move.block=static_cast<uint16_t>(Plugins::resolveBlock(key));}
+            try {move.block=static_cast<uint16_t>(Plugins::resolveBlock(key, m_content.state()));}
             catch(const std::exception&) {
                 if(!reader.recoverPlugins)throw;
                 reader.issue("missing_content",key,key,"");
@@ -1286,7 +1293,7 @@ void SaveStore::saveBlockEntities(
     append(payload, static_cast<int32_t>(chunkX));
     append(payload, static_cast<int32_t>(chunkZ));
     append(payload, static_cast<uint32_t>(entities.size()));
-    for (const auto& entity : entities) appendBlockEntity(payload, entity);
+    for (const auto& entity : entities) appendBlockEntity(m_content.state(), payload, entity);
     if(ticks.size()>Config::CHUNK_VOLUME)throw std::runtime_error("Too many block ticks");
     SavedTickValidator validator(ticks.size());
     append(payload,static_cast<uint32_t>(ticks.size()));
@@ -1297,7 +1304,7 @@ void SaveStore::saveBlockEntities(
         append(payload,static_cast<uint8_t>(tick.support));
         append(payload,tick.sequence);append(payload,tick.generation);
     }
-    writeAtomic(blockEntityPath(chunkX, chunkZ), payload);
+    writeAtomic(blockEntityPath(chunkX, chunkZ), payload, m_content.state());
 }
 
 std::vector<PersistedBlockEntity> SaveStore::loadBlockEntities(
@@ -1305,7 +1312,7 @@ std::vector<PersistedBlockEntity> SaveStore::loadBlockEntities(
     const auto path = blockEntityPath(chunkX, chunkZ);
     if (!std::filesystem::exists(path)) return {};
     CheckedBytes checked = readChecked(path);
-    Reader reader(std::move(checked.payload), checked.version, false, m_policy==SaveReadPolicy::RecoverPlugins, m_issues);
+    Reader reader(std::move(checked.payload), checked.version, false, m_policy==SaveReadPolicy::RecoverPlugins, m_issues, m_content.state());
     if (reader.read<int32_t>() != chunkX || reader.read<int32_t>() != chunkZ)
         throw std::runtime_error("Block entity coordinate mismatch");
     const uint32_t count = reader.read<uint32_t>();
@@ -1343,8 +1350,8 @@ void SaveStore::saveChunkEntities(
     append(payload, static_cast<int32_t>(chunkX));
     append(payload, static_cast<int32_t>(chunkZ));
     append(payload, static_cast<uint32_t>(entities.size()));
-    for (const auto& entity : entities) appendEntity(payload, entity);
-    writeAtomic(entityPath(chunkX, chunkZ), payload);
+    for (const auto& entity : entities) appendEntity(m_content.state(), payload, entity);
+    writeAtomic(entityPath(chunkX, chunkZ), payload, m_content.state());
 }
 
 std::vector<WorldMetadata::PersistedEntity> SaveStore::loadChunkEntities(
@@ -1352,7 +1359,7 @@ std::vector<WorldMetadata::PersistedEntity> SaveStore::loadChunkEntities(
     const auto path = entityPath(chunkX, chunkZ);
     if (!std::filesystem::exists(path)) return {};
     CheckedBytes checked = readChecked(path);
-    Reader reader(std::move(checked.payload), checked.version, false, m_policy==SaveReadPolicy::RecoverPlugins, m_issues);
+    Reader reader(std::move(checked.payload), checked.version, false, m_policy==SaveReadPolicy::RecoverPlugins, m_issues, m_content.state());
     if (reader.read<int32_t>() != chunkX || reader.read<int32_t>() != chunkZ)
         throw std::runtime_error("Entity chunk coordinate mismatch");
     const uint32_t count = reader.read<uint32_t>();
@@ -1361,7 +1368,7 @@ std::vector<WorldMetadata::PersistedEntity> SaveStore::loadChunkEntities(
     result.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
         auto entity=readEntity(reader);
-        if(m_policy!=SaveReadPolicy::RecoverPlugins || (Plugins::validEntity(entity.type) && !(entity.type==static_cast<uint16_t>(EntityType::Item) && entity.item.empty())))result.push_back(std::move(entity));
+        if(m_policy!=SaveReadPolicy::RecoverPlugins || (Plugins::validEntity(entity.type, m_content.state()) && !(entity.type==static_cast<uint16_t>(EntityType::Item) && entity.item.empty())))result.push_back(std::move(entity));
     }
     if (!reader.finished()) throw std::runtime_error("Unexpected chunk entity data");
     return result;
@@ -1373,7 +1380,7 @@ void SaveStore::saveChunkEntityPopulationVersion(
     append(payload, static_cast<int32_t>(chunkX));
     append(payload, static_cast<int32_t>(chunkZ));
     append(payload, version);
-    writeAtomic(entityPopulationPath(chunkX, chunkZ), payload);
+    writeAtomic(entityPopulationPath(chunkX, chunkZ), payload, m_content.state());
 }
 
 uint32_t SaveStore::loadChunkEntityPopulationVersion(
@@ -1381,7 +1388,7 @@ uint32_t SaveStore::loadChunkEntityPopulationVersion(
     const auto path = entityPopulationPath(chunkX, chunkZ);
     if (!std::filesystem::exists(path)) return 0;
     CheckedBytes checked = readChecked(path);
-    Reader reader(std::move(checked.payload), checked.version, false, m_policy==SaveReadPolicy::RecoverPlugins, m_issues);
+    Reader reader(std::move(checked.payload), checked.version, false, m_policy==SaveReadPolicy::RecoverPlugins, m_issues, m_content.state());
     if (reader.read<int32_t>() != chunkX || reader.read<int32_t>() != chunkZ)
         throw std::runtime_error("Entity population coordinate mismatch");
     const uint32_t version = reader.read<uint32_t>();
@@ -1440,6 +1447,8 @@ DurableFile durableFile(const std::filesystem::path& relative) {
     return {parent,kind,std::stoi(match[2]),std::stoi(match[3])};
 }
 struct Checkpoint {
+    Bytes palette;
+    const Plugins::ContentState* registry = nullptr;
     std::filesystem::path root;
     std::map<std::filesystem::path,Bytes> files;
     decltype(files)::iterator cursor;
@@ -1452,11 +1461,17 @@ struct Checkpoint {
 thread_local Checkpoint* capturing=nullptr;
 thread_local std::vector<std::weak_ptr<Checkpoint>> outstanding;
 
-bool capturePartition(const std::filesystem::path& path,const Bytes& body) {
+bool capturePartition(const std::filesystem::path& path,const Bytes& body, const Plugins::ContentState& registry) {
     if (path.extension()!=".bin" || path.parent_path().filename()=="generated")return false;
     if (capturing) {
         const auto relative=path.lexically_relative(capturing->root);
         if (relative.empty() || *relative.begin()==".." || !durableFile(relative).kind)return false;
+        if (!capturing->registry) {
+            capturing->registry = &registry;
+            capturing->palette = snapshotPalette(registry);
+        } else if (capturing->registry != &registry) {
+            throw std::logic_error("Checkpoint mixes world content registries");
+        }
         capturing->files[relative]=body;
         return true;
     }
@@ -1619,7 +1634,7 @@ std::function<bool()> captureSimulationCheckpoint(const std::filesystem::path& r
     if(!state->files.count("level.bin"))throw std::logic_error("Missing checkpoint metadata");
     // Freeze registry data once. Each encoder owns one detached byte buffer,
     // never a live entity, plugin callback, filesystem handle or world.
-    const auto palette=snapshotPalette();
+    const auto& palette=state->palette;
     std::vector<Bytes*> inputs;
     for(auto& file:state->files)inputs.push_back(&file.second);
     state->envelopes.resize(inputs.size());
@@ -1883,5 +1898,5 @@ void SaveStore::indexNetherPortal(const glm::ivec3& origin) const {
     if(entries.size()>=16384)throw std::runtime_error("Portal index exceeds chunk capacity");
     entries.push_back(origin);std::sort(entries.begin(),entries.end(),[](const auto& a,const auto& b){return std::tie(a.x,a.y,a.z)<std::tie(b.x,b.y,b.z);});
     Bytes body;append(body,int32_t(x));append(body,int32_t(z));append(body,uint32_t(entries.size()));for(const auto& p:entries)append(body,p);
-    writeAtomic(m_worldDirectory/"portals"/("p."+std::to_string(x)+"."+std::to_string(z)+".bin"),body);
+    writeAtomic(m_worldDirectory/"portals"/("p."+std::to_string(x)+"."+std::to_string(z)+".bin"),body,m_content.state());
 }

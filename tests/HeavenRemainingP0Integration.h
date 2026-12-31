@@ -53,11 +53,11 @@ inline void checkSnapshot(const std::filesystem::path& root, const SaveSnapshot&
     for (const auto& [key, entry] : after)
         if (!before.contains(key)) throw std::runtime_error(context + "added " + key);
 }
-inline void solid(World& world,int x,int y,int z,BlockId id){
+inline void solid(WorldRuntime& world,int x,int y,int z,BlockId id){
     auto* c=world.getChunk(HeavenPolicy::floorDiv(x,16),HeavenPolicy::floorDiv(z,16));
     c->setBlock((x%16+16)%16,y,(z%16+16)%16,id);c->generated=true;c->lifecycle=Chunk::LifecycleState::Renderable;
 }
-inline void landing(World& world,glm::dvec3 p){
+inline void landing(WorldRuntime& world,glm::dvec3 p){
     const auto q=glm::ivec3(glm::floor(p));
     for(int z=q.z-1;z<=q.z+1;++z)for(int x=q.x-1;x<=q.x+1;++x){solid(world,x,q.y-1,z,BlockId::STONE);solid(world,x,q.y,z,BlockId::AIR);solid(world,x,q.y+1,z,BlockId::AIR);}
 }
@@ -199,7 +199,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         session.configureLod({false,16,LodAggressiveness::PowerSaver,LodPrecision::Low});session.startWorld(id,true,0);SessionScenario::prepareLanScene(session);
         ScenarioSession client(root/"off-client/saves");client.configureLod({false,16,LodAggressiveness::PowerSaver,LodPrecision::Low});
         check(session.openLanRoom(0,2,true)&&client.joinLanRoom("::1",session.lanPort(),0),"single-dimension LAN failed to start");
-        double now=0;for(int i=0;i<600&&!client.lanWorldReady();++i){now+=.005;session.pollLan(now);client.pollLan(now);SessionScenario::world(client).processCompletedGenerations();std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+        double now=0;for(int i=0;i<600&&!client.lanWorldReady();++i){now+=.005;session.pollLan(now);client.pollLan(now);SessionScenario::world(client).streaming.processCompletedGenerations();std::this_thread::sleep_for(std::chrono::milliseconds(1));}
         check(client.lanWorldReady(),"single-dimension LAN did not become ready");
         session.closeLanRoom();SessionScenario::disconnectReplica(client);session.abortPluginWorld();Config::RENDER_DISTANCE=distance;
         plugins.shutdown();

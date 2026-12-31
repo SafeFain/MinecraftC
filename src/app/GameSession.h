@@ -25,7 +25,7 @@
 #include "player/Player.h"
 #include "plugins/Runtime.h"
 #include "threading/ThreadPool.h"
-#include "world/World.h"
+#include "world/WorldRuntime.h"
 
 #include <filesystem>
 #include <functional>
@@ -148,8 +148,9 @@ public:
                                  RuntimeClock::Tick now = 0);
     void saveNow(const std::function<void()>& onError);
 
-    const WorldBlocks& worldState() const { return world(); }
-    const WorldPresentation& worldPresentation() const { return world(); }
+    const IWorldScene& worldState() const { return world(); }
+    const IWorldDiagnostics& worldDiagnostics() const { return world(); }
+    const WorldPresentation& worldPresentation() const { return world().presentation; }
     const Player& playerState() const { return player; }
     const Player& presentedPlayer() const {
         return presentation.player(tickInProgress(), player);
@@ -346,8 +347,8 @@ private:
     DimensionSimulation& simulation(DimensionId id) { return dimensions.at(id); }
     DimensionSimulation& simulation() { return dimensions.at(dimension); }
     const DimensionSimulation& simulation() const { return dimensions.at(dimension); }
-    World& world() { return simulation().world; }
-    const World& world() const { return simulation().world; }
+    WorldRuntime& world() { return simulation().world; }
+    const WorldRuntime& world() const { return simulation().world; }
     EntityManager& entities() { return simulation().entities; }
     const EntityManager& entities() const { return simulation().entities; }
     DayNightCycle& dayNightCycle() { return simulation().daylight; }

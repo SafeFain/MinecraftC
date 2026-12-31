@@ -30,7 +30,7 @@ bool GameSession::joinLanRoom(const std::string& address, uint16_t port, double 
 void GameSession::closeReplica() {
     if (!replicaLodRoot.empty()) {
         threadPool.waitIdle();
-        for (auto [id, runtime] : dimensions.ordered()) runtime.world.setReplicaLodCache({});
+        for (auto [id, runtime] : dimensions.ordered()) runtime.world.presentation.setReplicaLodCache({});
         std::error_code error;
         std::filesystem::remove_all(replicaLodRoot, error);
         if (error) LOG_WARN("Could not remove transient LAN LOD cache: " << error.message());
@@ -39,7 +39,7 @@ void GameSession::closeReplica() {
     player.setRoomPlayerId(0);player.clearPluginCooldowns();
     lanClient.close(); lanJoining = false; replicaWorldInfo = replicaOwnerState = false;
     replica.reset();
-    for (auto [id, runtime] : dimensions.ordered()) runtime.world.clearReplicaLod();
+    for (auto [id, runtime] : dimensions.ordered()) runtime.world.presentation.clearReplicaLod();
     replicaInput = {}; replicaLastInputSent = -1;
     presentation.clearEvents();
     replicaRoster.clear(); replicaOthers.clear(); replicaFishing = {}; chat.reset();
@@ -72,7 +72,7 @@ void GameSession::applyReplicaState(const Lan::AuthorityState& state) {
         player.bindWorld(world(), &entities()); player.setAuthority(false);player.setRoomPlayerId(lanClient.peerId());
         updateLanInterests();
         replica.begin(state.epoch);
-        world().clearReplicaLod();
+        world().presentation.clearReplicaLod();
         resetTransientState(false, state.tick, RuntimeClock{}.now());
         loadingReason = dimension != DimensionId::Overworld ? LoadingReason::Dimension : LoadingReason::World;
         player.setOrientation(state.self.yaw, state.self.pitch);
@@ -110,7 +110,7 @@ void GameSession::applyReplicaState(const Lan::AuthorityState& state) {
 }
 
 namespace {
-void applyTerrain(WorldBlocks& world, WorldPresentation& presentation, ReplicaStream& stream, const ReplicaStream::Range& range) {
+void applyTerrain(WorldReplication& replication, WorldPresentation& presentation, ReplicaStream& stream, const ReplicaStream::Range& range) {
     for (int count = 0; count < 2; ++count) {
         auto message = stream.take();
         if (!message) break;
@@ -121,26 +121,20 @@ void applyTerrain(WorldBlocks& world, WorldPresentation& presentation, ReplicaSt
                 presentation.applyReplicaLod(update.key, update.revision, update.columns);
             });
         } else if (message->type == Lan::MessageType::BlockTransaction) {
-            const auto transaction = stream.assemble(message->payload);
+            auto transaction = stream.assemble(message->payload);
             if (!transaction || transaction->dimension != range.dimension) continue;
-            // Reserve companion chunks outside the radius before publishing any
-            // part of a motion. Mesh submission waits for the whole transaction.
-            for (const auto& chunk : transaction->chunks) {
-                auto* target = world.getChunk(chunk.address.x, chunk.address.z);
-                if (target->lifecycle.load() == Chunk::LifecycleState::Warm)
-                    target->lifecycle = Chunk::LifecycleState::Requested;
-            }
-            for (const auto& chunk : transaction->chunks) {
-                if (!world.installReplicaSnapshot(chunk.address.x, chunk.address.z, chunk.blocks))
-                    throw Lan::ProtocolError("Failed atomic transaction snapshot");
-                world.queueAtomicChunkMesh(chunk.address.x, chunk.address.z);
+            std::vector<WorldReplication::ReplicaColumn> columns;
+            columns.reserve(transaction->chunks.size());
+            for (const auto& chunk : transaction->chunks)
+                columns.push_back({chunk.address.x, chunk.address.z, chunk.blocks});
+            if (!replication.installReplicaBatch(transaction->tick, columns, std::move(transaction->motions)))
+                throw Lan::ProtocolError("Invalid transaction snapshot");
+            for (const auto& chunk : transaction->chunks)
                 stream.installed(chunk.address, chunk.revision);
-            }
-            world.installReplicaMotions(transaction->tick, transaction->motions);
         } else if (message->type == Lan::MessageType::ChunkSnapshot) {
             const auto snapshot = Lan::decodeChunkSnapshot(message->payload);
             if (!range.contains(snapshot.address) || stream.revision(snapshot.address) >= snapshot.revision) continue;
-            if (world.installReplicaSnapshot(snapshot.address.x, snapshot.address.z, snapshot.blocks))
+            if (replication.installReplicaSnapshot(snapshot.address.x, snapshot.address.z, snapshot.blocks))
                 stream.installed(snapshot.address, snapshot.revision);
             else stream.invalidate(snapshot.address);
         } else {
@@ -151,7 +145,7 @@ void applyTerrain(WorldBlocks& world, WorldPresentation& presentation, ReplicaSt
             if (previous == delta.base) {
                 std::vector<std::pair<uint32_t, BlockId>> edits;
                 for (const auto& edit : delta.edits) edits.emplace_back(edit.index, static_cast<BlockId>(edit.block));
-                if (world.installReplicaEdits(delta.address.x, delta.address.z, edits)) {
+                if (replication.installReplicaEdits(delta.address.x, delta.address.z, edits)) {
                     stream.installed(delta.address, delta.revision);
                     continue;
                 }
@@ -211,11 +205,11 @@ void GameSession::pollReplica(double now) {
         }
         if (lanClient.state() == Lan::Client::State::Failed) { lanFailure = lanClient.error(); return; }
         if (!lanWorldReady()) return;
-        world().update(player.getPosition());
+        world().streaming.update(player.getPosition());
         const int cx = World::worldToChunkX(player.getPosition().x), cz = World::worldToChunkZ(player.getPosition().z);
         const int radius = std::clamp(Config::RENDER_DISTANCE, 2, 16);
         const ReplicaStream::Range range{dimension, cx, cz, radius};
-        applyTerrain(world(), world(), replica, range);
+        applyTerrain(world().replication, world().presentation, replica, range);
         size_t requested = 0;
         for (const auto* chunk : world().getActiveChunks()) {
             Lan::ChunkAddress address{dimension, chunk->cx, chunk->cz};
@@ -246,10 +240,10 @@ void GameSession::updateReplica(float dt, IGameRenderer* renderer, const Feedbac
         if (feedback.playerDeathMessage) feedback.playerDeathMessage();
     }
     if (!playerDead) { replicaDeathNotified = false; player.update(dt); }
-    world().update(player.getPosition(), 0, glm::dvec3(player.velocity()));
-    world().processCompletedGenerations(); world().enqueueMeshBuilds();
-    world().processCompletedMeshes(renderer, Config::MESH_UPLOADS_PER_FRAME);
-    world().updateLod(player.getPosition()); world().processCompletedLod(renderer);
+    world().streaming.update(player.getPosition(), 0, glm::dvec3(player.velocity()));
+    world().streaming.processCompletedGenerations(); world().presentation.enqueueMeshBuilds();
+    world().presentation.processCompletedMeshes(renderer, Config::MESH_UPLOADS_PER_FRAME);
+    world().presentation.updateLod(player.getPosition()); world().presentation.processCompletedLod(renderer);
     entities().advanceReplicaPresentation(dt);
     presentation.update(simulation(), player.getPosition(), dt, metadata().seed);
 }

@@ -1,15 +1,9 @@
-#ifdef MINECRAFTC_WORLD_ONLY
 #include "world/WorldContent.h"
 #include "plugins/ContentQueries.h"
 
-#include <atomic>
 #include <set>
 
 namespace {
-// Built-in property tables query content during static initialization.
-// They must not consume the caller's one startup publication.
-constinit std::atomic<const Plugins::ContentState*> published{nullptr};
-
 template<class Map>
 void validateKeys(const Map& entries) {
     std::set<std::string> keys;
@@ -25,7 +19,7 @@ void validateId(uint16_t id, bool reserved) {
 }
 }
 
-void installWorldContent(WorldContent data) {
+WorldContentSnapshot freezeWorldContent(WorldContent data) {
     auto state = std::make_unique<Plugins::ContentState>();
     std::set<std::string> plugins;
     for (const auto& [key, fingerprint] : data.requirements) {
@@ -79,13 +73,12 @@ void installWorldContent(WorldContent data) {
     ext.generators = std::move(data.generators);
     state->frozen = true;
     state->revision = 1;
-    static const std::unique_ptr<const Plugins::ContentState> snapshot = std::move(state);
-    if (state) throw std::logic_error("World content is already installed");
-    published.store(snapshot.get(), std::memory_order_release);
+    return state;
 }
 
+#ifdef MINECRAFTC_WORLD_ONLY
 const Plugins::ContentState& Plugins::content() {
-    if (const auto* state = published.load(std::memory_order_acquire)) return *state;
+    // Only built-ins are process-independent. Extensions belong to a snapshot.
     static const ContentState defaults = [] {
         ContentState state;
         state.frozen = true;

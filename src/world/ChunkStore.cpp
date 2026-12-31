@@ -19,7 +19,7 @@ Chunk* ChunkStore::get(int cx, int cz) {
     auto it = m_chunks.find(key);
     if (it != m_chunks.end()) return it->second.get();
 
-    auto chunk = std::make_unique<Chunk>(cx, cz);
+    auto chunk = std::make_unique<Chunk>(cx, cz, m_content);
     // Cache probing/loading is asynchronous in ChunkStreamer.  Keeping this
     // constructor path allocation-only removes filesystem latency from the
     // main thread and makes a cache miss indistinguishable from a new chunk.

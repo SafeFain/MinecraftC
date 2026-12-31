@@ -115,6 +115,7 @@ void GameSession::closeLanRoom() {
     hostEvents.clear();
     dimensions.forEach([](DimensionId, DimensionSimulation& runtime) {
         runtime.world.setBlockMutationCallback({});
+        runtime.world.setTransactionSink({});
     });
     replication.clear();
     while (const auto id = guests.nextAfter(0)) removeLanPlayer(id);
@@ -210,8 +211,8 @@ void GameSession::updateLanInterests() {
     }
     dimensions.forEach([&](DimensionId id, DimensionSimulation& runtime) {
         runtime.entities.setPvpPlayers(hostingLan() && lanPvp, occupants(id));
-        runtime.world.setLocalRenderEnabled(id == dimension);
-        replication.updateInterests(id, runtime.world, anchor);
+        runtime.world.streaming.setLocalRenderEnabled(id == dimension);
+        replication.updateInterests(id, runtime.world.streaming, anchor);
     });
 }
 

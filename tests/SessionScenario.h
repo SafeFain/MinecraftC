@@ -62,7 +62,7 @@ struct SessionScenario {
     static DimensionSimulation& runtime(GameSession& s,DimensionId id) {
         s.prepareDimension(id);return *context(s)->dimensions.at(id);
     }
-    static World& world(GameSession& s) {return context(s)->dimensions.at(s.activeDimension())->world;}
+    static WorldRuntime& world(GameSession& s) {return context(s)->dimensions.at(s.activeDimension())->world;}
     static Player& player(GameSession& s) {
         if(s.worldLoadingPending()&&s.hasWorldStore())complete(s);
         uint32_t dimension=0;auto* actor=s.pluginActor(s.joiningLan()?s.playerState().roomPlayerId():0,dimension);
@@ -79,7 +79,7 @@ struct SessionScenario {
         if(!s.worldLoadingPending())return;
         const int distance=Config::RENDER_DISTANCE;Config::RENDER_DISTANCE=0;
         world(s).setThreadPool(&context(s)->workers);
-        world(s).update(s.playerState().getPosition(),16);
+        world(s).streaming.update(s.playerState().getPosition(),16);
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(30);
         RuntimeClock clock;bool ready=false;
         do {ready=s.advanceLoading(&context(s)->renderer,clock.now());
@@ -137,7 +137,7 @@ struct SessionScenario {
         if (s.simulationStats().debt) throw std::runtime_error("LAN simulation ticks did not commit");
     }
     static void waitLanWorkers(GameSession& s) {context(s)->workers.waitIdle();}
-    static void processCompletedGenerations(GameSession& s) {world(s).processCompletedGenerations();}
+    static void processCompletedGenerations(GameSession& s) {world(s).streaming.processCompletedGenerations();}
     static bool backgroundWorkIdle(const GameSession& s) {return context(s)->workers.idle();}
     static bool terrainReady(const GameSession& s) {return !s.worldLoadingPending();}
     static bool newWorldLoading(const GameSession& s) {return s.loadingSnapshot().newWorld;}
@@ -188,14 +188,14 @@ struct SessionScenario {
         player(s).survivalStats().damage(10000);s.updatePlaying(0,nullptr,{});
         if(!s.isPlayerDead()&&!s.metadata().gameRules.boolean(GameRuleId::ImmediateRespawn))throw std::runtime_error("lethal damage did not enter death state");
     }
-    static World& netherFlat(GameSession& s,DimensionId d) {
+    static WorldRuntime& netherFlat(GameSession& s,DimensionId d) {
         auto& model=runtime(s,d);context(s)->workers.waitIdle();model.world.setThreadPool(nullptr);model.entities.setNaturalSpawningEnabled(false);
         for(int z=-2;z<=2;++z)for(int x=-2;x<=2;++x) {
             auto* c=model.world.getChunk(x,z);
             for(int bz=0;bz<16;++bz)for(int bx=0;bx<16;++bx)for(int y=64;y<74;++y)c->setBlock(bx,y,bz,y==64?BlockId::OBSIDIAN:BlockId::AIR);
             c->generated=true;c->lifecycle=Chunk::LifecycleState::Renderable;
         }
-        model.world.setAdditionalStreamingInterests({{0,0,2}});model.world.update({.5,65.01,.5},0);return model.world;
+        model.world.streaming.setAdditionalStreamingInterests({{0,0,2}});model.world.streaming.update({.5,65.01,.5},0);return model.world;
     }
     static void flatRuleScene(GameSession& s) {
         ensureWorld(s);metadata(s,[](auto& value){value.worldSpawn={0,0,0};});
@@ -205,7 +205,7 @@ struct SessionScenario {
             for(int x=0;x<16;++x)for(int z=0;z<16;++z)chunk->setBlock(x,0,z,BlockId::STONE);
             chunk->generated=true;chunk->lifecycle=Chunk::LifecycleState::Renderable;
         }
-        world(s).update({.5,1.01,.5},0);player(s).configureRules(GameMode::Survival,Difficulty::Normal);
+        world(s).streaming.update({.5,1.01,.5},0);player(s).configureRules(GameMode::Survival,Difficulty::Normal);
         player(s).setPosition({.5,1.01,.5});entities(s).setNaturalSpawningEnabled(false);
     }
     static void prepareLanScene(GameSession& s) {flatRuleScene(s);}
@@ -215,7 +215,7 @@ struct SessionScenario {
         complete(s);context(s)->workers.waitIdle();world(s).setThreadPool(nullptr);
         player(s).configureRules(GameMode::Survival,Difficulty::Normal);entities(s).setNaturalSpawningEnabled(false);
     }
-    static World& pluginDimension(GameSession& s,DimensionId id) {
+    static WorldRuntime& pluginDimension(GameSession& s,DimensionId id) {
         auto& model=runtime(s,id);context(s)->workers.waitIdle();model.world.setThreadPool(nullptr);
         for(int x=-1;x<=1;++x)for(int z=-1;z<=1;++z){auto* c=model.world.getChunk(x,z);c->generated=true;c->lifecycle=Chunk::LifecycleState::Renderable;}
         return model.world;
@@ -227,7 +227,7 @@ struct SessionScenario {
     }
     static void pluginHostLoading(GameSession& s,bool loading) {setTerrainReady(s,!loading);}
     static void fishingPond(GameSession& s,GameMode mode) {
-        ensureWorld(s);context(s)->workers.waitIdle();world(s).setThreadPool(nullptr);world(s).update({8.5,65,1.5},1);
+        ensureWorld(s);context(s)->workers.waitIdle();world(s).setThreadPool(nullptr);world(s).streaming.update({8.5,65,1.5},1);
         auto* c=world(s).getChunk(0,0);c->generated=true;c->lifecycle=Chunk::LifecycleState::Renderable;
         for(int z=0;z<16;++z)for(int x=0;x<16;++x){c->setBlock(x,62,z,BlockId::STONE);c->setBlock(x,63,z,BlockId::WATER);c->setBlock(x,64,z,BlockId::WATER);}
         player(s).setPosition({8.5,65,1.5});player(s).configureRules(mode,Difficulty::Peaceful);

@@ -78,7 +78,7 @@ Bytes encodeTile(const LodTileData& tile) {
     return payload;
 }
 
-bool decodeTile(const Bytes& payload, LodTileData& tile) {
+bool decodeTile(const Bytes& payload, LodTileData& tile, const Plugins::ContentState& registry) {
     size_t cursor = 0;
     for (LodColumn& column : tile.columns) {
         uint8_t exact = 0;
@@ -96,7 +96,7 @@ bool decodeTile(const Bytes& payload, LodTileData& tile) {
                 !read(payload, cursor, span.top) ||
                 !read(payload, cursor, block) ||
                 span.bottom > span.top ||
-                !isValidBlockId(static_cast<BlockId>(block)))
+                !isValidBlockId(static_cast<BlockId>(block), registry))
                 return false;
             span.block = static_cast<BlockId>(block);
             column.spans.push_back(span);
@@ -122,7 +122,7 @@ bool writeTileFile(const std::filesystem::path& path, const LodTileKey& key,
     append<uint32_t>(file, generator.generationVersion());
     append<uint64_t>(file,cacheSamplingIdentity(generator,exact));
     append<uint8_t>(file, static_cast<uint8_t>(generator.worldType()));
-    const auto dimensionKey=Plugins::dimensionKey(generator.dimension());
+    const auto dimensionKey=Plugins::dimensionKey(generator.dimension(), generator.content());
     append<uint64_t>(file,checksum(Bytes(dimensionKey.begin(),dimensionKey.end())));
     append<int32_t>(file, key.x);
     append<int32_t>(file, key.z);
@@ -169,12 +169,12 @@ bool readTileFile(const std::filesystem::path& path, const LodTileKey& expected,
     if (revision != CACHE_REVISION || seed != generator.getSeed() ||
         generation != generator.generationVersion() || generationFingerprint!=cacheSamplingIdentity(generator,exact) ||
         worldType != static_cast<uint8_t>(generator.worldType()) ||
-        dimension != ([&]{const auto key=Plugins::dimensionKey(generator.dimension());return checksum(Bytes(key.begin(),key.end()));}()) ||
+        dimension != ([&]{const auto key=Plugins::dimensionKey(generator.dimension(), generator.content());return checksum(Bytes(key.begin(),key.end()));}()) ||
         x != expected.x || z != expected.z || level != expected.level ||
         cursor + size != file.size())
         return false;
     Bytes payload(file.begin() + static_cast<std::ptrdiff_t>(cursor), file.end());
-    return checksum(payload) == expectedHash && decodeTile(payload, tile);
+    return checksum(payload) == expectedHash && decodeTile(payload, tile, generator.content());
 }
 
 std::filesystem::path tilePath(const std::filesystem::path& root,
@@ -231,8 +231,8 @@ bool isLodTreeFoliage(BlockId block) {
            block == BlockId::CACTUS_BLOCK;
 }
 
-bool isFineLodDecoration(BlockId block) {
-    if(const auto* custom=Plugins::pluginBlock(block))
+bool isFineLodDecoration(BlockId block, const Plugins::ContentState& registry) {
+    if(const auto* custom=Plugins::pluginBlock(block, registry))
         return custom->properties.shape==RenderShape::Cross||custom->properties.shape==RenderShape::CeilingCross;
     return block == BlockId::STARFLOWER || block == BlockId::CLOUD_BLOOM ||
            block == BlockId::GLOWSHROOM ||
@@ -287,22 +287,22 @@ void overlayExactChunks(LodTileData& tile, const LodTileKey& key,
                 if (localX >= 0 && localX < Config::CHUNK_SIZE_X &&
                     localZ >= 0 && localZ < Config::CHUNK_SIZE_Z)
                     refineLodColumn(tile.at(tx, tz),
-                        exact.at(localX, localZ), cellSize);
+                        exact.at(localX, localZ), cellSize, generator.content());
             }
         }
     }
 }
 
-bool lodSideOccluded(BlockId source, BlockId cover) {
+bool lodSideOccluded(BlockId source, BlockId cover, const Plugins::ContentState& registry) {
     if (isFluid(source)) {
         return (isWater(source) && isWater(cover)) ||
-            (isLava(source) && isLava(cover)) || isSolid(cover);
+            (isLava(source) && isLava(cover)) || isSolid(cover, registry);
     }
-    return !shouldRenderCubeFace(source, cover);
+    return !shouldRenderCubeFace(source, cover, registry);
 }
 
 void appendVisibleIntervals(const LodSpan& source, const LodColumn* neighbor,
-                            std::vector<std::pair<int, int>>& result) {
+                            std::vector<std::pair<int, int>>& result, const Plugins::ContentState& registry) {
     result.clear();
     result.push_back({source.bottom, source.top});
     if (!neighbor) return;
@@ -310,7 +310,7 @@ void appendVisibleIntervals(const LodSpan& source, const LodColumn* neighbor,
         // Water is translucent: it cannot hide the opaque bank behind it.
         // Match the exact chunk mesher's cube/fluid face rules instead of
         // treating every neighboring span as an opaque occluder.
-        if (!lodSideOccluded(source.block, cover.block)) continue;
+        if (!lodSideOccluded(source.block, cover.block, registry)) continue;
         std::vector<std::pair<int, int>> next;
         for (const auto& interval : result) {
             if (cover.top < interval.first || cover.bottom > interval.second) {
@@ -327,13 +327,12 @@ void appendVisibleIntervals(const LodSpan& source, const LodColumn* neighbor,
     }
 }
 
-void emitFace(ChunkMesh& mesh, std::vector<unsigned int>& opaque,
+void emitFace(const Plugins::ContentState& registry, ChunkMesh& mesh, std::vector<unsigned int>& opaque,
               std::vector<unsigned int>& translucent, FaceDir face,
               const glm::vec3& minimum, const glm::vec3& maximum,
               BlockId block, float faceOffset = 0.0f) {
-    const BlockProperties& properties = getBlockProps(block);
-    const BlockTexture texture = getFaceTexture(block, face);
-    const float tile = static_cast<float>(getAtlasTextureIndex(texture)) + 15.0f / 512.0f;
+    const BlockProperties& properties = getBlockProps(block, registry);
+    const float tile = static_cast<float>(getFaceTextureIndex(block, face, registry)) + 15.0f / 512.0f;
     std::vector<unsigned int>& indices = properties.layer == RenderLayer::Translucent
         ? translucent : opaque;
     const unsigned int base = static_cast<unsigned int>(mesh.vertices.size());
@@ -353,7 +352,7 @@ void emitFace(ChunkMesh& mesh, std::vector<unsigned int>& opaque,
             localIndex = static_cast<int>(mesh.vertices.size() - base);
             mesh.vertices.push_back({position.x, position.y, position.z,
                 1.0f, 1.0f, 0.0f, properties.alpha, u, v, tile,
-                blockFaceRenderData(block, face) + faceOffset});
+                blockFaceRenderData(block, face, registry) + faceOffset});
         }
         indices.push_back(base + static_cast<unsigned int>(localIndex));
     }
@@ -373,7 +372,7 @@ std::vector<uint8_t> encodeLodTilePayload(const LodTileData& tile) {
 
 bool decodeLodTilePayload(const std::vector<uint8_t>& payload,
                           LodTileData& tile) {
-    return decodeTile(payload, tile);
+    return decodeTile(payload, tile, Plugins::content());
 }
 
 namespace {
@@ -562,7 +561,7 @@ LodTileData extractExactLodChunk(const std::vector<uint16_t>& blocks) {
 }
 
 void refineLodColumn(LodColumn& approximate, const LodColumn& exact,
-                     int cellSize) {
+                     int cellSize, const Plugins::ContentState& registry) {
     // Fine approximate cells deliberately recover narrow water that their
     // center sample misses. A later exact center-column extraction must not
     // erase that sub-cell coverage, otherwise exploration alternates the same
@@ -578,7 +577,7 @@ void refineLodColumn(LodColumn& approximate, const LodColumn& exact,
         const int surfaceY = approximate.spans.front().top;
         for (const LodSpan& span : exact.spans) {
             if (span.bottom <= surfaceY && span.top >= surfaceY &&
-                getBlockProps(span.block).solid) {
+                getBlockProps(span.block, registry).solid) {
                 approximate.spans.front().block = span.block;
                 break;
             }
@@ -684,7 +683,7 @@ BlockId exactColumnBlock(const LodColumn& column, int y) {
 
 ChunkMesh buildExactLodTileMesh(const LodTileData& data,
                                 const LodExactNeighborTiles* neighbors,
-                                bool sealTileEdges) {
+                                bool sealTileEdges, const Plugins::ContentState& registry) {
     std::vector<uint16_t> blocks(static_cast<size_t>(Config::CHUNK_VOLUME), 0);
     int columnMaxY[Config::CHUNK_SIZE_X][Config::CHUNK_SIZE_Z];
     for (auto& column : columnMaxY)
@@ -738,7 +737,7 @@ ChunkMesh buildExactLodTileMesh(const LodTileData& data,
     auto fixedLodLight = [](int, int, int) -> LightSample { return {15, 0}; };
 
     ChunkMesh mesh;
-    mesh.build(0, 0, blocks.data(), columnMaxY, neighborBlock, fixedLodLight);
+    mesh.build(0, 0, blocks.data(), columnMaxY, neighborBlock, fixedLodLight, nullptr, registry);
     // LOD is never submitted to the shadow pass.  The shared builder reuses
     // opaque vertices for shadow indices, so trimming the unused tail retains
     // every visible index without changing geometry.
@@ -769,11 +768,11 @@ ChunkMesh buildExactLodTileMesh(const LodTileData& data,
                     if (!Config::isValidWorldY(y)) return BlockId::AIR;
                     const BlockId block = static_cast<BlockId>(
                         blocks[static_cast<size_t>(index(x, y, z))]);
-                    if (getBlockProps(block).shape != RenderShape::Cube &&
+                    if (getBlockProps(block, registry).shape != RenderShape::Cube &&
                         !isFluid(block))
                         return BlockId::AIR;
                     const BlockId cover = neighborBlock(neighborX, y, neighborZ);
-                    return lodSideOccluded(block, cover)
+                    return lodSideOccluded(block, cover, registry)
                         ? block : BlockId::AIR;
                 };
                 for (int y = Config::WORLD_MIN_Y; y < Config::WORLD_MAX_Y;) {
@@ -792,7 +791,7 @@ ChunkMesh buildExactLodTileMesh(const LodTileData& data,
                     else if (side == 1) minimum.z = maximum.z;
                     else if (side == 2) minimum.x = maximum.x;
                     else maximum.x = minimum.x;
-                    emitFace(mesh, opaque, translucent, faces[side],
+                    emitFace(registry, mesh, opaque, translucent, faces[side],
                         minimum, maximum, block, 64.0f);
                     ++y;
                 }
@@ -816,9 +815,10 @@ ChunkMesh buildLodTileMesh(const LodTileData& data, int cellSize,
                            int maximumSpans,
                            const LodExactNeighborTiles* neighbors,
                            const LodNeighborEdges* edges,
-                           bool sealTileEdges,bool skyLight) {
+                           bool sealTileEdges,bool skyLight,
+                           const Plugins::ContentState& registry) {
     if (cellSize == 1 && isFullyExact(data)) {
-        auto mesh=buildExactLodTileMesh(data, neighbors, sealTileEdges);
+        auto mesh=buildExactLodTileMesh(data, neighbors, sealTileEdges, registry);
         if(!skyLight)for(auto& vertex:mesh.vertices)vertex.skyLight=0;
         return mesh;
     }
@@ -835,11 +835,11 @@ ChunkMesh buildLodTileMesh(const LodTileData& data, int cellSize,
                 ? column.spans.size() - static_cast<size_t>(maximumSpans) : 0;
             for (size_t spanIndex = 0; spanIndex < column.spans.size(); ++spanIndex) {
                 const LodSpan& span = column.spans[spanIndex];
-                const BlockProperties& properties = getBlockProps(span.block);
+                const BlockProperties& properties = getBlockProps(span.block, registry);
                 if (spanIndex < first && !properties.solid &&
                     !isFluid(span.block)) continue;
                 if (cellSize > 1 && !properties.solid && !isFluid(span.block) &&
-                    !(cellSize <= 2 && isFineLodDecoration(span.block)))
+                    !(cellSize <= 2 && isFineLodDecoration(span.block, registry)))
                     continue;
                 const float x0 = static_cast<float>(x * cellSize);
                 const float x1 = static_cast<float>((x + 1) * cellSize);
@@ -852,7 +852,7 @@ ChunkMesh buildLodTileMesh(const LodTileData& data, int cellSize,
                     ? static_cast<float>(span.top) +
                         fluidSurfaceHeight(span.block) - 0.001f
                     : static_cast<float>(span.top + 1);
-                emitFace(mesh, opaque, translucent, FaceDir::TOP,
+                emitFace(registry, mesh, opaque, translucent, FaceDir::TOP,
                     {x0, spanTop, z0}, {x1, spanTop, z1}, span.block);
                 // A single approximate ground span has no visible underside.
                 // Exact columns and floating multi-span terrain still retain
@@ -865,12 +865,12 @@ ChunkMesh buildLodTileMesh(const LodTileData& data, int cellSize,
                     isLodTreeFoliage(column.spans.back().block);
                 const bool coveredBelow = spanIndex > 0 &&
                     column.spans[spanIndex - 1].top + 1 >= span.bottom &&
-                    getBlockProps(column.spans[spanIndex - 1].block).solid;
+                    getBlockProps(column.spans[spanIndex - 1].block, registry).solid;
                 if (!isFluid(span.block) && (column.exact ||
                     (column.spans.size() > 1 &&
                      (!hasTreeOverlay || spanIndex + 1 == column.spans.size()))) &&
                     !coveredBelow) {
-                    emitFace(mesh, opaque, translucent, FaceDir::BOTTOM,
+                    emitFace(registry, mesh, opaque, translucent, FaceDir::BOTTOM,
                         {x0, static_cast<float>(span.bottom), z0},
                         {x1, static_cast<float>(span.bottom), z1}, span.block);
                 }
@@ -891,7 +891,7 @@ ChunkMesh buildLodTileMesh(const LodTileData& data, int cellSize,
                     const bool tileEdge = nx < 0 || nx >= LodTileData::SIDE ||
                         nz < 0 || nz >= LodTileData::SIDE;
                     if (!neighbor && isFluid(span.block)) intervals.clear();
-                    else appendVisibleIntervals(span, neighbor, intervals);
+                    else appendVisibleIntervals(span, neighbor, intervals, registry);
                     auto emitInterval = [&](const std::pair<int, int>& interval,
                                             float faceOffset) {
                         glm::vec3 minimum{x0, static_cast<float>(interval.first), z0};
@@ -902,7 +902,7 @@ ChunkMesh buildLodTileMesh(const LodTileData& data, int cellSize,
                         else if (side.face == FaceDir::BACK) minimum.z = maximum.z;
                         else if (side.face == FaceDir::RIGHT) minimum.x = maximum.x;
                         else maximum.x = minimum.x;
-                        emitFace(mesh, opaque, translucent, side.face,
+                        emitFace(registry, mesh, opaque, translucent, side.face,
                                  minimum, maximum, span.block, faceOffset);
                     };
                     for (const auto& interval : intervals)
@@ -940,7 +940,7 @@ uint64_t LodTerrainSystem::packedChunkKey(int cx, int cz) {
 }
 
 LodTerrainSystem::~LodTerrainSystem() {
-    if (m_threadPool) m_threadPool->waitIdle();
+    waitForTasks();
     releaseGpuMeshes();
 }
 
@@ -959,14 +959,14 @@ void LodTerrainSystem::setSaveStore(IWorldStorage* store) {
 
 void LodTerrainSystem::setTransientCacheRoot(const std::filesystem::path& root) {
     if (m_saveStore) return;
-    if (m_threadPool) m_threadPool->waitIdle();
+    waitForTasks();
     m_cacheRoot = root;
     m_exactColumnsByX.clear(); m_scannedCacheRoot.clear();
     if (!root.empty()) scanExactCache();
 }
 
 void LodTerrainSystem::reset(WorldGenerator* generator) {
-    if (m_threadPool) m_threadPool->waitIdle();
+    waitForTasks();
     releaseGpuMeshes();
     m_tiles.clear();
     m_desired.clear();
@@ -1334,7 +1334,7 @@ void LodTerrainSystem::observeExactChunks(const std::vector<Chunk*>& activeChunk
             }
         };
         try {
-            m_threadPool->enqueuePriority(std::move(task), 1000);
+            m_tasks.submit(*m_threadPool, std::move(task), 1000);
         } catch (...) {
             --m_tasksInFlight;
             m_exactRevisions.erase(packed);
@@ -1439,7 +1439,7 @@ void LodTerrainSystem::enqueueRequests(bool allowRefinements) {
                             }
                             ChunkMesh mesh = buildLodTileMesh(
                                 data, 1 << key.level, spanLimit, neighborPointer,
-                                edgePointer, true, !generator->isNether());
+                                edgePointer, true, !generator->isNether(), generator->content());
                             applyLodClimate(mesh, *generator, key);
                             // A neighbor callback fault must not leave a newly
                             // written tile from an incomplete sampling request.
@@ -1456,7 +1456,7 @@ void LodTerrainSystem::enqueueRequests(bool allowRefinements) {
                         }
                     };
                     try {
-                        m_threadPool->enqueuePriority(std::move(task),
+                        m_tasks.submit(*m_threadPool, std::move(task),
                             100 - static_cast<int>(
                                 std::min(request.distance2, 1000000.0f)));
                     } catch (...) {
@@ -1521,10 +1521,9 @@ void LodTerrainSystem::update(const glm::dvec3& playerPosition,
         const int64_t dx = static_cast<int64_t>(chunk->cx) - cx;
         const int64_t dz = static_cast<int64_t>(chunk->cz) - cz;
         if (dx * dx + dz * dz > nearDistance2) continue;
-        const ChunkMesh& mesh = chunk->getMesh();
         const bool renderable =
             chunk->lifecycle.load() == Chunk::LifecycleState::Renderable &&
-            (mesh.indexCount == 0 || mesh.gpuReady);
+            (!m_nearMeshReady || m_nearMeshReady(*chunk));
         if (renderable)
             nearFallbackChunks.erase(packedChunkKey(chunk->cx, chunk->cz));
     }
@@ -1790,7 +1789,8 @@ void LodTerrainSystem::releaseGpuMeshes(bool retainCpuGeometry) {
                     edgePointer = &edges;
                 }
                 tile->mesh = buildLodTileMesh(tile->data, 1 << key.level,
-                    spanLimit, neighborPointer, edgePointer, true,!m_generator||!m_generator->isNether());
+                    spanLimit, neighborPointer, edgePointer, true,!m_generator||!m_generator->isNether(),
+                    m_generator ? m_generator->content() : Plugins::content());
                 if (m_generator) applyLodClimate(tile->mesh, *m_generator, key);
             }
             m_cpuBytes += tile->data.memoryBytes() + tile->mesh.uploadBytes();

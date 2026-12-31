@@ -1,31 +1,47 @@
 #pragma once
 
+#include <span>
+
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <unordered_map>
 #include <vector>
 
 #include "game/Weather.h"
-#include "world/Block.h"
+#include "game/GameRules.h"
+#include "world/BlockEdit.h"
+#include "world/WorldViews.h"
+#include "game/GameRuleRegistry.h"
 
-class ThreadPool;
-class ChunkStore;
-class WorldBlocks;
-class WorldPersistence;
+#include "world/SimulationExecutor.h"
+class Chunk;
 
-// Owns the deterministic survival/world simulation ticks: crop and sapling
-// growth over player edits, precipitation-driven snow accumulation and melt,
-// fire spread and aging, and TNT ignition reporting from fire spread. Block
-// access goes through
-// the owning WorldBlocks; override iteration uses the persistence component.
-class WorldSimulation {
-    friend struct BlockBehaviorRegistry;
+class ISimulationWorld : public virtual IBlockView {
 public:
-    WorldSimulation(WorldBlocks& world, WorldPersistence& persistence,
-                    ChunkStore& chunks)
-        : m_world(world), m_persistence(persistence), m_chunks(chunks) {}
+    virtual const Plugins::ContentState& registry() const = 0;
+    virtual DimensionId dimension() const = 0;
+    virtual uint64_t terrainSeed() const = 0;
+    virtual const GameRuleSet& gameRules() const = 0;
+    virtual std::span<const Chunk* const> getSimulationChunks() const = 0;
+    virtual bool pistonReserved(const glm::ivec3&) const = 0;
+    virtual uint8_t getSkyLight(int,int,int) const = 0;
+    virtual uint8_t getBlockLight(int,int,int) const = 0;
+    virtual bool hasSkyAccess(int,int,int) const = 0;
+    virtual int getSurfaceY(int,int) const = 0;
+    virtual PrecipitationType precipitationAt(int,int,int) const = 0;
+    virtual void setBlock(int,int,int,BlockId) = 0;
+    virtual void randomTickLava(glm::ivec3,uint64_t) = 0;
+    virtual bool scheduleLeaf(glm::ivec3,BlockId) = 0;
+    virtual bool commitGrowth(const std::vector<BlockEdit>&) = 0;
+    virtual std::vector<glm::ivec3> activeFires(uint64_t,size_t) const = 0;
+};
 
-    void setThreadPool(ThreadPool* pool) { m_threadPool = pool; }
+class WorldSimulation {
+public:
+    explicit WorldSimulation(ISimulationWorld& world) : m_world(world) {}
+    void onRandomTick(glm::ivec3,BlockId,uint64_t,size_t&,bool raining = false);
+
+    void setExecutor(const SimulationExecutor& executor) { m_executor = executor; }
     void tickSurvival(const glm::dvec3& playerPosition, uint64_t tick,
                       bool raining = false);
     void tickSurvival(const std::vector<glm::dvec3>& playerPositions, uint64_t tick,
@@ -63,10 +79,8 @@ private:
     uint32_t m_draw=0, m_speed=0;
     uint64_t m_draws=0;
     std::vector<glm::dvec3> m_playerPositions;
-    ThreadPool* m_threadPool = nullptr;
-    WorldBlocks& m_world;
-    WorldPersistence& m_persistence;
-    ChunkStore& m_chunks;
+    SimulationExecutor m_executor;
+    ISimulationWorld& m_world;
     std::unordered_map<glm::ivec3, uint8_t, BlockPosHash> m_fireAges;
     std::vector<glm::ivec3> m_tntIgnitions;
 };

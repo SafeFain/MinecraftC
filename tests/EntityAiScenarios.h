@@ -3,7 +3,7 @@
 #include "entity/EntityManager.h"
 #include "entity/EntityPresenter.h"
 #include "player/Player.h"
-#include "world/World.h"
+#include "world/WorldRuntime.h"
 #include "game/WorldCatalog.h"
 #include "world/WorldGenContext.h"
 #include <algorithm>
@@ -16,7 +16,7 @@ namespace EntityAiScenarios {
 // internal null fallback.
 enum class PresentationMode { Real, Null, Unset };
 struct Scene {
-    World world;
+    WorldRuntime world;
     Player player{world};
     EntityPresenter presenter;
     NullEntityPresentation nullPresenter;
@@ -32,7 +32,7 @@ struct Scene {
         }
         const int previous=Config::RENDER_DISTANCE;
         Config::RENDER_DISTANCE=3;
-        world.update({0.5,1.0,0.5},0);
+        world.streaming.update({0.5,1.0,0.5},0);
         Config::RENDER_DISTANCE=previous;
         player.setPosition({0.5,1,0.5});
         player.configureRules(GameMode::Survival,Difficulty::Normal);

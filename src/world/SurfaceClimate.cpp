@@ -1,5 +1,6 @@
 #include "world/SurfaceClimate.h"
-#include "world/Chunk.h"
+#include "world/ChunkMesh.h"
+#include "world/ChunkMeshState.h"
 #include "world/LodTileKey.h"
 #include "world/WorldGenerator.h"
 
@@ -30,12 +31,12 @@ SurfaceClimate sample(const WorldGenerator& generator, int x, int z, int size) {
 }
 }
 
-const SurfaceClimate* chunkClimate(Chunk& chunk, const WorldGenerator& generator) {
+const SurfaceClimate* chunkClimate(ChunkMeshState& state, const Chunk& chunk, const WorldGenerator& generator) {
     if (!enabled(generator)) return nullptr;
-    std::call_once(chunk.climateReady, [&] {
-        chunk.surfaceClimate = sample(generator, chunk.worldX(), chunk.worldZ(), Config::CHUNK_SIZE_X);
+    std::call_once(state.climateReady, [&] {
+        state.surfaceClimate = sample(generator, chunk.worldX(), chunk.worldZ(), Config::CHUNK_SIZE_X);
     });
-    return &chunk.surfaceClimate;
+    return &state.surfaceClimate;
 }
 
 void applyLodClimate(ChunkMesh& mesh, const WorldGenerator& generator, const LodTileKey& key) {

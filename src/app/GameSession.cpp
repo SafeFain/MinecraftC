@@ -65,10 +65,10 @@ const EntityPresenter* GameSession::entityPresenter() const {
 void GameSession::invalidateGpuMeshes() {
     // Atlas reload updates the base texture definitions used by CPU mesh workers.
     threadPool.waitIdle();
-    for (auto [id, runtime] : dimensions.ordered()) runtime.world.invalidateGpuMeshes();
+    for (auto [id, runtime] : dimensions.ordered()) runtime.world.presentation.invalidateGpuMeshes();
 }
 void GameSession::restoreGpuMeshes(IGameRenderer* renderer) {
-    world().restoreGpuMeshes(renderer);
+    world().presentation.restoreGpuMeshes(renderer);
 }
 void GameSession::emitBlockBreak(const glm::ivec3& position, BlockId block) {
     presentation.blockBreak(position, block);

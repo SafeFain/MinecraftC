@@ -43,8 +43,8 @@ bool GameSession::enterDimension(DimensionId target,RuntimeClock::Tick loadingSt
     sleepState = SleepVisualState::Awake;
     player.setSleepingVisual(false, 0.0f);
     updateLanInterests();
-    world().update(player.getPosition());
-    world().enqueueGeneration();
+    world().streaming.update(player.getPosition());
+    world().streaming.enqueueGeneration();
     saveMetadata();
     return true;
 }
@@ -91,5 +91,5 @@ DimensionId GameSession::deathDimension(DimensionId source) const {
 
 std::optional<glm::dvec3> GameSession::dimensionLanding(DimensionId target,std::optional<glm::dvec3> preferred,std::optional<glm::ivec3> bed) {
     auto& destination = ensureDimension(target).world;
-    return DimensionManager::landing(destination, destination, target, metadata().worldSpawn, preferred, bed);
+    return DimensionManager::landing(destination, destination.streaming, target, metadata().worldSpawn, preferred, bed);
 }

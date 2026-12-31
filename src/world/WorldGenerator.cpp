@@ -14,16 +14,17 @@
 #include <limits>
 
 namespace {
-uint64_t dimensionSeed(uint64_t seed,DimensionId dimension) {
-    const auto domain=Plugins::dimensionContent(dimension).seedDomain;
+uint64_t dimensionSeed(uint64_t seed, DimensionId dimension, const Plugins::ContentState& registry) {
+    const auto domain=Plugins::dimensionContent(dimension, registry).seedDomain;
     return domain?WorldGenContext(seed).derive(domain):seed;
 }
 } // namespace
 
 WorldGenerator::WorldGenerator(
-    uint64_t seed, WorldType worldType, DimensionId dimension,Plugins::GenerationConfig config)
-    : m_pluginConfig(std::move(config))
-    , m_seed(dimensionSeed(seed, dimension))
+    uint64_t seed, WorldType worldType, DimensionId dimension,Plugins::GenerationConfig config, ContentContext definitions)
+    : m_content(std::move(definitions))
+    , m_pluginConfig(std::move(config))
+    , m_seed(dimensionSeed(seed, dimension, content()))
     , m_worldType(worldType)
     , m_dimension(dimension)
     , m_nether(m_seed)
@@ -34,8 +35,8 @@ WorldGenerator::WorldGenerator(
     , m_oreGenerator(m_noise, m_seed)
     , m_structureGenerator(m_seed, m_heightPipeline)
 {
-    if(dimension!=DimensionId::Overworld&&m_pluginConfig==Plugins::GenerationConfig{})m_pluginConfig=Plugins::dimensionContent(dimension).generation;
-    Plugins::validateGeneration(m_pluginConfig,static_cast<uint32_t>(dimension));
+    if(dimension!=DimensionId::Overworld&&m_pluginConfig==Plugins::GenerationConfig{})m_pluginConfig=Plugins::dimensionContent(dimension, content()).generation;
+    Plugins::validateGeneration(m_pluginConfig,static_cast<uint32_t>(dimension), content());
 
 }
 

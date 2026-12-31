@@ -3,14 +3,17 @@
 #include "world/ChunkStreamer.h"
 
 class WorldStreaming {
-protected:
+    friend class WorldRuntime;
     ~WorldStreaming() = default;
-    WorldStreaming(IChunkStreamingWorld& callbacks, ChunkStore& store, WorldGenerator& generator)
-        : m_streamer(callbacks, store, generator) {}
-    virtual void prepareWindow(int simulationDistance) = 0;
+    WorldStreaming(IChunkStreamingWorld& callbacks, ChunkStore& store, WorldGenerator& generator,
+                   std::function<void(int)> prepare)
+        : prepareWindow(std::move(prepare)), m_streamer(callbacks, store, generator) {}
+    std::function<void(int)> prepareWindow;
     ChunkStreamer m_streamer;
 
 public:
+    void setRenderDistance(int distance) { m_streamer.setRenderDistance(distance); }
+    int renderDistance() const { return m_streamer.renderDistance(); }
     void setLocalRenderEnabled(bool enabled) { m_streamer.setLocalRenderEnabled(enabled); }
     void setAdditionalStreamingInterests(std::vector<StreamingInterest> interests) {
         m_streamer.setAdditionalInterests(std::move(interests));

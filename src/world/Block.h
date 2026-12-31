@@ -1,4 +1,6 @@
 #pragma once
+
+#include "world/ContentContext.h"
 #include "world/NetherContent.h"
 #include "world/RedstoneContent.h"
 #include "world/RedstoneNativeState.h"
@@ -380,8 +382,8 @@ struct BlockProperties {
 
 // Lighting is deliberately independent from render transparency.  For
 // example, leaves and water transmit light but attenuate it.
-uint8_t getLightEmission(BlockId id);
-uint8_t getLightDampening(BlockId id);
+uint8_t getLightEmission(BlockId id, const Plugins::ContentState& registry = Plugins::content());
+uint8_t getLightDampening(BlockId id, const Plugins::ContentState& registry = Plugins::content());
 
 // Material tiles in the dynamically sized shared block atlas.
 enum class BlockTexture : uint16_t {
@@ -505,27 +507,28 @@ enum class BlockTexture : uint16_t {
 extern const std::array<BlockProperties, static_cast<size_t>(BlockId::COUNT)> BLOCK_TABLE;
 
 // Quick lookup
-const BlockProperties& getBlockProps(BlockId id);
-bool isValidBlockId(BlockId id);
+const BlockProperties& getBlockProps(BlockId id, const Plugins::ContentState& registry = Plugins::content());
+bool isValidBlockId(BlockId id, const Plugins::ContentState& registry = Plugins::content());
 
-uint32_t blockSemanticTags(BlockId id);
-bool isLeafBlock(BlockId id);
+uint32_t blockSemanticTags(BlockId id, const Plugins::ContentState& registry = Plugins::content());
+bool isLeafBlock(BlockId id, const Plugins::ContentState& registry = Plugins::content());
 bool isSemanticPlant(BlockId id);
 bool hasNaturalRockTag(BlockId id);
 std::optional<bool> semanticPlantSupport(BlockId plant, BlockId soil);
 
 // Face data uses additive bands so shaders can retain leaf lighting while
 // distinguishing foliage that must preserve its authored cutout silhouette.
-inline float blockFaceRenderData(BlockId id, FaceDir face) {
+inline float blockFaceRenderData(BlockId id, FaceDir face,
+                                 const Plugins::ContentState& registry = Plugins::content()) {
     constexpr float LEAF_FACE_OFFSET = 16.0f;
     constexpr float ALWAYS_CUTOUT_LEAF_FACE_OFFSET = 32.0f;
     if (id == BlockId::JUNGLE_LEAVES)
         return static_cast<float>(face) + ALWAYS_CUTOUT_LEAF_FACE_OFFSET;
-    return static_cast<float>(face) + (isLeafBlock(id) ? LEAF_FACE_OFFSET : 0.0f);
+    return static_cast<float>(face) + (isLeafBlock(id, registry) ? LEAF_FACE_OFFSET : 0.0f);
 }
 
-inline bool isSolid(BlockId id) {
-    return getBlockProps(id).solid;
+inline bool isSolid(BlockId id, const Plugins::ContentState& registry = Plugins::content()) {
+    return getBlockProps(id, registry).solid;
 }
 
 bool isBed(BlockId id);
@@ -544,10 +547,10 @@ BlockId slabBlock(ArchitecturalMaterial material, BlockHalf half);
 BlockId stairBlock(ArchitecturalMaterial material, BlockHalf half,
                    BedDirection direction);
 BlockId architecturalBaseBlock(ArchitecturalMaterial material);
-BlockCollisionBoxes blockCollisionBoxes(BlockId id);
+BlockCollisionBoxes blockCollisionBoxes(BlockId id, const Plugins::ContentState& registry = Plugins::content());
 float blockCollisionHeight(BlockId id);
-inline bool isFullCollisionBlock(BlockId id) {
-    const BlockCollisionBoxes boxes = blockCollisionBoxes(id);
+inline bool isFullCollisionBlock(BlockId id, const Plugins::ContentState& registry = Plugins::content()) {
+    const BlockCollisionBoxes boxes = blockCollisionBoxes(id, registry);
     if (boxes.count != 1) return false;
     const BlockCollisionBox& box = boxes.boxes[0];
     return box.min.x <= 0.0f && box.min.y <= 0.0f && box.min.z <= 0.0f &&
@@ -559,7 +562,8 @@ bool pointInsideBlockCollision(BlockId id, const glm::vec3& localPosition);
 BlockTexture getFaceTexture(BlockId id, FaceDir face);
 uint16_t getAtlasTextureIndex(BlockTexture texture);
 const std::vector<uint8_t>& naturalSurfaceTypes();
-uint16_t getFaceTextureIndex(BlockId id, FaceDir face);
+uint16_t getFaceTextureIndex(BlockId id, FaceDir face,
+                             const Plugins::ContentState& registry = Plugins::content());
 const char* getBlockTextureAssetName(BlockTexture texture);
 bool loadTextureAssetDefinitions(
     const std::filesystem::path& atlasMetadataPath,
@@ -596,7 +600,8 @@ bool isSunflower(BlockId id);
 uint8_t fireEncouragement(BlockId id);
 uint8_t burnOdds(BlockId id);
 inline bool isFlammable(BlockId id) { return fireEncouragement(id) > 0; }
-bool shouldRenderCubeFace(BlockId current, BlockId neighbor);
+bool shouldRenderCubeFace(BlockId current, BlockId neighbor,
+                          const Plugins::ContentState& registry = Plugins::content());
 
 // ── Face direction offset vectors ─────────────────────────────────────
 

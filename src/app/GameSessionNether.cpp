@@ -51,8 +51,8 @@ bool GameSession::useRespawnAnchor(uint64_t id,const glm::ivec3& p) {
 GameSession::AnchorRespawnResult GameSession::consumeAnchorRespawn(const glm::ivec3& p) {
     auto& terrain=ensureDimension(DimensionId::Nether).world;
     updateLanInterests();
-    terrain.update(glm::dvec3(p));terrain.enqueueGeneration(true);
-    terrain.processCompletedGenerations(false);
+    terrain.streaming.update(glm::dvec3(p));terrain.streaming.enqueueGeneration(true);
+    terrain.streaming.processCompletedGenerations(false);
     // A missing chunk is a loading state, never evidence that a saved anchor
     // was destroyed. Callers retain their spawn and retry on later frames.
     const auto block=terrain.getLoadedBlock(p.x,p.y,p.z);
@@ -93,8 +93,8 @@ std::optional<glm::dvec3> GameSession::preparePortalLanding(
         for(auto [peer, guest] : guests.ordered())if(guest.profile.dimension==target) {
             const auto p=guest.player.getPosition();interests.push_back({World::worldToChunkX(p.x),World::worldToChunkZ(p.z),guest.radius});
         }
-        terrain.setAdditionalStreamingInterests(std::move(interests));
-        terrain.update(point);terrain.enqueueGeneration(true);terrain.waitForInitialGeneration(1500);terrain.processCompletedGenerations(false);
+        terrain.streaming.setAdditionalStreamingInterests(std::move(interests));
+        terrain.streaming.update(point);terrain.streaming.enqueueGeneration(true);terrain.streaming.waitForInitialGeneration(1500);terrain.streaming.processCompletedGenerations(false);
     };
     glm::dvec3 center=desired;
     constexpr double landingBorder=30000000.0-32;

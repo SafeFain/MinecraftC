@@ -1,11 +1,12 @@
 #pragma once
+#include "world/ChunkMeshState.h"
 #include "world/NetherPortal.h"
 #include "plugins/ContentQueries.h"
 #include "plugins/ContentMutation.h"
 
 namespace NetherSessionIntegration {
 inline void check(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
-inline void frame(World& world,glm::ivec3 origin,bool alongZ=false,int width=2,int height=3) {
+inline void frame(WorldRuntime& world,glm::ivec3 origin,bool alongZ=false,int width=2,int height=3) {
     NetherPortalFrame gate{origin,width,height,alongZ};
     for(int v=-1;v<=height;++v)for(int u=-1;u<=width;++u) {
         const auto p=gate.at(u,v);world.setBlock(p.x,p.y,p.z,(v==-1||v==height||u==-1||u==width)?BlockId::OBSIDIAN:BlockId::AIR);
@@ -115,9 +116,10 @@ inline int run() {
         // poll. Its stale result still needs consuming before retirement.
         auto* pending = ow.getChunk(5,5);
         pending->generated = true;
-        pending->pendingMeshRevision = pending->dataRevision() + 1;
-        pending->meshInProgress = true;
-        pending->meshReady = true;
+        auto& stale = ow.presentation.prepareMesh(*pending);
+        stale.pendingMeshRevision = pending->dataRevision() + 1;
+        stale.meshInProgress = true;
+        stale.meshReady = true;
         check(SessionScenario::tickPortals(session,.05f)&&session.activeDimension()==DimensionId::Overworld,"creative immediate return");
         SessionScenario::netherReady(session);
         check(ow.chunkState(5,5)==World::QueryState::Unloaded,"return must retire the stale prefetch");
@@ -163,20 +165,20 @@ inline int run() {
         // cold chunk beyond the initial five-chunk landing window.
         std::vector<StreamingInterest> staging;
         for(int i=0;i<9;++i)staging.push_back({i,0,2});
-        nether.setAdditionalStreamingInterests(staging);
+        nether.streaming.setAdditionalStreamingInterests(staging);
         staging.push_back({9,0,2});bool bounded=false;
-        try{nether.setAdditionalStreamingInterests(staging);}catch(const std::invalid_argument&){bounded=true;}
+        try{nether.streaming.setAdditionalStreamingInterests(staging);}catch(const std::invalid_argument&){bounded=true;}
         check(bounded,"portal staging interests are not bounded");
-        nether.setAdditionalStreamingInterests({{-2,-2,2}});
+        nether.streaming.setAdditionalStreamingInterests({{-2,-2,2}});
         for(int z=-4;z<=0;++z)for(int x=-4;x<=0;++x) {
             auto* c=nether.getChunk(x,z);
             for(int bz=0;bz<16;++bz)for(int bx=0;bx<16;++bx)for(int y=64;y<=69;++y)c->setBlock(bx,y,bz,y==64?BlockId::OBSIDIAN:BlockId::AIR);
             c->generated=true;c->lifecycle=Chunk::LifecycleState::Renderable;
         }
-        nether.update({-20.5,65,-29.5},0);
+        nether.streaming.update({-20.5,65,-29.5},0);
         for(int x=-37;x<=-15;++x)nether.setBlock(x,64,-30,BlockId::AIR);
         frame(nether,{-36,65,-30},false,21,3);nether.flushModifiedChunks();
-        nether.setAdditionalStreamingInterests({});nether.update({2000.5,65,2000.5},0);
+        nether.streaming.setAdditionalStreamingInterests({});nether.streaming.update({2000.5,65,2000.5},0);
         SessionScenario::restoreNetherWorkers(session);
         std::optional<glm::dvec3> wide;
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(20);

@@ -9,7 +9,7 @@
 
 namespace GameRuleIntegration {
 inline void check(bool value,const char* message) { if (!value) throw std::runtime_error(message); }
-inline void rule(World& world, GameRuleId id, GameRuleValue value) {
+inline void rule(WorldRuntime& world, GameRuleId id, GameRuleValue value) {
     GameRuleSet rules=world.gameRules(); check(rules.set(id,value),"test rule invalid"); world.setGameRules(rules);
 }
 inline int run(const std::filesystem::path& assets,const std::filesystem::path& replayDirectory) {
@@ -240,7 +240,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         Chunk* chunk=scene.world.getChunk(key.first,key.second);chunk->generated=true;
         for(const auto& request:requests)scene.block(static_cast<int>(std::floor(request.position.x)),
             static_cast<int>(std::floor(request.position.y))-1,static_cast<int>(std::floor(request.position.z)),BlockId::STONE);
-        scene.world.update(requests.front().position,0);
+        scene.world.streaming.update(requests.front().position,0);
         SaveStore store(root/"population");
         WorldMetadata::PersistedEntity cow; cow.type=static_cast<uint8_t>(EntityType::Cow); cow.health=10;
         cow.position=requests.front().position+glm::dvec3(0,4,0);store.saveChunkEntities(key.first,key.second,{cow});
@@ -267,7 +267,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
               w.queryState(0,Config::WORLD_MAX_Y,1)==World::QueryState::OutsideWorld,
               "chunk availability classification");
         size_t boundaryBudget=2048;
-        BlockBehaviorRegistry::onRandomTick(w,{-1,3,1},BlockId::LEAVES,0,boundaryBudget);
+        w.simulation().onRandomTick({-1,3,1},BlockId::LEAVES,0,boundaryBudget);
         w.tickInteractiveBlocks([](const auto&){return false;});
         check(w.boundaryWaitCount()==1,"leaf did not subscribe to missing neighbor");
         const auto executions=w.updateStats().executed;
@@ -288,16 +288,16 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         rule(w,GameRuleId::RandomTickSpeed,GameRuleValue::integer(3));
         size_t budget=2048;
         w.setBlock(0,3,1,BlockId::WOOD);
-        BlockBehaviorRegistry::onRandomTick(w,{-1,3,1},BlockId::LEAVES,0,budget);
+        w.simulation().onRandomTick({-1,3,1},BlockId::LEAVES,0,budget);
         w.tickInteractiveBlocks([](const auto&){return false;});
         check(w.getBlock(-1,3,1)==BlockId::LEAVES,"negative seam trunk reconnect");
         const auto hits=w.naturalStats().leafHits;
-        BlockBehaviorRegistry::onRandomTick(w,{-1,3,1},BlockId::LEAVES,0,budget);
+        w.simulation().onRandomTick({-1,3,1},BlockId::LEAVES,0,budget);
         w.tickInteractiveBlocks([](const auto&){return false;});
         check(w.naturalStats().leafHits==hits+1,"connected path not reused next tick");
         w.setBlock(0,3,1,BlockId::AIR);
-        BlockBehaviorRegistry::onRandomTick(w,{-1,3,1},BlockId::LEAVES,0,budget);
-        BlockBehaviorRegistry::onRandomTick(w,{1,3,1},BlockId::LEAVES,0,budget);
+        w.simulation().onRandomTick({-1,3,1},BlockId::LEAVES,0,budget);
+        w.simulation().onRandomTick({1,3,1},BlockId::LEAVES,0,budget);
         w.tickInteractiveBlocks([](const auto&){return false;});
         check(w.getBlock(-1,3,1)==BlockId::AIR && w.getBlock(1,3,1)==BlockId::LEAVES,"only natural leaves decay");
     }
@@ -362,7 +362,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
             }
             std::vector<uint16_t> states;
             // A second session may change worlds while a sampling job is pending.
-            auto unrelated=std::make_unique<World>();
+            auto unrelated=std::make_unique<WorldRuntime>();
             for(uint64_t tick=1;tick<=16;++tick) {
                 if(workers==4)unrelated->resetForNewSeed(1729+tick,WorldType::Superflat);
                 while(!w.stepRandomTicks({{0,1,0}},tick,true,workers==1?37:16384)) {}
@@ -375,11 +375,11 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
     }
     {
         const int previous=Config::RENDER_DISTANCE;
-        auto world=std::make_unique<World>();
+        auto world=std::make_unique<WorldRuntime>();
         std::vector<std::pair<int,int>> expected;
         for(int render:{1,4,2}) {
             Config::RENDER_DISTANCE=render;
-            world->update({-.5,1,-.5},256,{},2);
+            world->streaming.update({-.5,1,-.5},256,{},2);
             std::vector<std::pair<int,int>> active;
             for(const auto* chunk:world->getSimulationChunks())
                 active.emplace_back(chunk->cx,chunk->cz);
@@ -397,18 +397,18 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
             while(!world->tickInteractiveBlocks([](const auto&){return false;},{})) {}
         };
         step();
-        world->update({-32.5,1,-.5},256,{},2);
+        world->streaming.update({-32.5,1,-.5},256,{},2);
         for(int i=0;i<8;++i)step();
         check(world->takeFallingBlocks().empty() && world->getLoadedBlock(3,30,-5)==BlockId::SAND,
               "visible-only chunk executed gravity outside simulation disk");
-        world->update({-.5,1,-.5},256,{},2);
+        world->streaming.update({-.5,1,-.5},256,{},2);
         step();
         check(world->takeFallingBlocks()==std::vector<glm::ivec3>{{3,30,-5}},
               "returning to simulation disk lost gravity delay");
         auto* west=world->getChunk(-1,-1);
         west->generated=true;
         west->lifecycle=Chunk::LifecycleState::Renderable;
-        world->update({32.5,1,-.5},256,{},2);
+        world->streaming.update({32.5,1,-.5},256,{},2);
         const auto flowing=fluidBlockFromAmount(false,6,false);
         world->setBlock(0,28,-5,flowing);
         for(int tick=1;tick<=20;++tick) {
@@ -417,7 +417,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         }
         check(world->getBlock(0,28,-5)==flowing && world->boundaryWaitCount()==1,
               "flow retreated against a visible but inactive upstream chunk");
-        world->update({-.5,1,-.5},256,{},2);
+        world->streaming.update({-.5,1,-.5},256,{},2);
         for(int tick=21;tick<=50;++tick) {
             step();
             world->tickFluids(tick);

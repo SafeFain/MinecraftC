@@ -55,24 +55,24 @@ void GameSession::benchmarkStep(int scenario,int scale,uint64_t step,glm::dvec3 
 
 GameSession::LoadingSnapshot GameSession::loadingSnapshot() const {
     if (const auto* nether = dimensions.find(static_cast<size_t>(DimensionId::Nether)); pendingRespawn && nether) {
-        const auto progress = nether->world.generationProgress();
+        const auto progress = nether->world.streaming.generationProgress();
         const float fraction = progress.total == 0 ? 0.f :
             static_cast<float>(progress.completed) / static_cast<float>(progress.total);
-        const bool lod = nether->world.lodEnabled();
+        const bool lod = nether->world.presentation.lodEnabled();
         return {progress, fraction / (lod ? 3.f : 2.f), LoadingPhase::Chunks,
                 fraction, false, LoadingReason::Dimension, lod, 0.f};
     }
     const StreamingProgress progress = loadingGenerationComplete
-        ? world().loadingProgress() : world().generationProgress();
+        ? world().streaming.loadingProgress() : world().streaming.generationProgress();
     const float chunkFraction = progress.total == 0 ? 0.0f :
         static_cast<float>(progress.completed) /
         static_cast<float>(progress.total);
-    const bool lod = world().lodEnabled();
-    const float lodFraction = lod && loadingGenerationComplete ? world().lodCoverageFraction() : 0.f;
+    const bool lod = world().presentation.lodEnabled();
+    const float lodFraction = lod && loadingGenerationComplete ? world().presentation.lodCoverageFraction() : 0.f;
     LoadingPhase phase = loadingGenerationComplete
         ? LoadingPhase::PreparingChunks : LoadingPhase::Chunks;
     if (loadingGenerationComplete && progress.total > 0 &&
-        progress.completed == progress.total && world().lodEnabled())
+        progress.completed == progress.total && world().presentation.lodEnabled())
         phase = LoadingPhase::DistantTerrain;
     // The UI shows each counter separately. Keep a normalized summary for diagnostics.
     const float completed = loadingGenerationComplete ? 1.f + chunkFraction + lodFraction : chunkFraction;
@@ -164,8 +164,8 @@ GameMode GameSession::startWorld(
         persistence.setSpawn(spawn);
     }
     updateLanInterests();
-    world().update(player.getPosition());
-    world().enqueueGeneration(true);
+    world().streaming.update(player.getPosition());
+    world().streaming.enqueueGeneration(true);
     return mode;
 }
 
@@ -211,27 +211,27 @@ bool GameSession::advanceLoading(
     const bool prepareSimulation = loadingGenerationComplete && Config::RENDER_DISTANCE > 0 &&
         !lanJoining && !hostingLan() && !player.isSpectator() && world().hasGenerationWorkers() &&
         services.simulationDistance > Config::RENDER_DISTANCE;
-    world().update(player.getPosition(), Config::LOADING_CHUNK_LOADS_PER_FRAME,
+    world().streaming.update(player.getPosition(), Config::LOADING_CHUNK_LOADS_PER_FRAME,
                    glm::dvec3(player.velocity()), prepareSimulation ? services.simulationDistance : -1);
     // A validated spawn/safe-position correction can move the streaming
     // center after generation first reaches 100%. Keep feeding cache reads
     // and generation during the preparation phase so the newly exposed edge
     // of that target cannot remain permanently requested.
-    world().enqueueGeneration(true);
+    world().streaming.enqueueGeneration(true);
     if (!loadingGenerationComplete) {
-        world().processCompletedGenerations(false);
-        const auto generation = world().generationProgress();
-        if (world().streamingTargetReady() && generation.total > 0 &&
+        world().streaming.processCompletedGenerations(false);
+        const auto generation = world().streaming.generationProgress();
+        if (world().streaming.streamingTargetReady() && generation.total > 0 &&
             generation.completed == generation.total && (hostingLan() || threadPool.idle())) {
             // A worker can finish between polling and the progress read.
             // Require the main-thread handoff before saving or probing spawn.
-            world().processCompletedGenerations(false);
+            world().streaming.processCompletedGenerations(false);
             const auto& active=world().getActiveChunks();
             if(std::any_of(active.begin(),active.end(),[&](const Chunk* chunk) {
                 return world().chunkState(chunk->cx,chunk->cz)!=World::QueryState::Known;
             }))return false;
             if (loadingNewWorld) {
-                world().persistGeneratedChunks();
+                world().streaming.persistGeneratedChunks();
                 recoverPlayerSpawn();
                 persistence.publishSpawn(player.getPosition(), simulation());
             }
@@ -273,29 +273,29 @@ bool GameSession::advanceLoading(
         // budgeted and may span multiple frames, so keep consuming the queue
         // throughout the preparation phase instead of assuming one pass was
         // sufficient.
-        world().processCompletedGenerations(
+        world().streaming.processCompletedGenerations(
             true, Config::LOADING_MAIN_BUDGET_MS);
-        world().enqueueMeshBuilds(Config::LOADING_MESH_TASKS_IN_FLIGHT);
-        world().processCompletedMeshes(
+        world().presentation.enqueueMeshBuilds(Config::LOADING_MESH_TASKS_IN_FLIGHT);
+        world().presentation.processCompletedMeshes(
             renderer, Config::LOADING_MESH_UPLOADS_PER_FRAME,
             Config::LOADING_MESH_UPLOAD_BYTES_PER_FRAME);
         // Coverage opens the loading gate. Exact-cache extraction and stale
         // mesh refinements resume in updatePlaying; continuously feeding them
         // here keeps the shared worker pool busy even after coverage is 100%.
-        world().updateLod(player.getPosition(), false);
-        world().processCompletedLod(renderer, false);
-    } else if (!world().streamingTargetReady()) {
+        world().presentation.updateLod(player.getPosition(), false);
+        world().presentation.processCompletedLod(renderer, false);
+    } else if (!world().streaming.streamingTargetReady()) {
         // A previous visit can leave a finished prefetch awaiting the main
         // thread. Retirement waits for meshInProgress to clear, so deferring
         // this handoff until after generation would block the gate itself.
-        world().processCompletedMeshes(
+        world().presentation.processCompletedMeshes(
             renderer, Config::LOADING_MESH_UPLOADS_PER_FRAME,
             Config::LOADING_MESH_UPLOAD_BYTES_PER_FRAME);
     }
-    const auto progress = world().loadingProgress();
-    if (!loadingGenerationComplete || !world().streamingTargetReady() ||
+    const auto progress = world().streaming.loadingProgress();
+    if (!loadingGenerationComplete || !world().streaming.streamingTargetReady() ||
         progress.total == 0 || progress.completed != progress.total ||
-        (!hostingLan() && !threadPool.idle()) || !world().lodCoverageReady())
+        (!hostingLan() && !threadPool.idle()) || !world().presentation.lodCoverageReady())
         return false;
 
     terrainGenerated = true;

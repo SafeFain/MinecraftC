@@ -444,7 +444,7 @@ void checkDroppedItems(const std::filesystem::path& assets) {
     items.reset();
     require(renderer.meshes.empty() && renderer.materials.empty() && renderer.textures.empty(),
             "shared item renderer leaked cached resources");
-    World world;EntityManager entities(world);
+    WorldRuntime world;EntityManager entities(world);
     entities.spawnItem(glm::dvec3(position),{ItemId::DIAMOND,1,0});
     EntityPresenter presentation;
     presentation.capture(entities);

@@ -255,7 +255,7 @@ inline int integration(const std::filesystem::path& assets) {
         const int previous=Config::RENDER_DISTANCE;
         Config::RENDER_DISTANCE=0;
         for (int i=0;i<64;++i) {
-            s.world.update({.5,1,.5},0);
+            s.world.streaming.update({.5,1,.5},0);
             s.mobs.syncChunks();
         }
         Config::RENDER_DISTANCE=previous;

@@ -119,7 +119,7 @@ inline int run(const std::filesystem::path& assets) {
             for(int bz=0;bz<16;++bz)for(int bx=0;bx<16;++bx)chunk->setBlock(bx,0,bz,BlockId::OBSIDIAN);
             chunk->generated=true;
         }
-        const int previous=Config::RENDER_DISTANCE;Config::RENDER_DISTANCE=3;target.world.update({.5,1,.5},0);Config::RENDER_DISTANCE=previous;
+        const int previous=Config::RENDER_DISTANCE;Config::RENDER_DISTANCE=3;target.world.streaming.update({.5,1,.5},0);Config::RENDER_DISTANCE=previous;
         const auto root=std::filesystem::temp_directory_path()/"minecraftc-nether-runtime-transfer";
         std::filesystem::remove_all(root);WorldMetadata metadata;metadata.generationVersion=WorldGenContext::GENERATION_VERSION;metadata.seed=7;
         SaveStore overworld(root),nether(root/"dimensions/nether");overworld.saveMetadata(metadata);

@@ -32,7 +32,6 @@ struct RedstoneWorldState {
     std::map<Redstone::Position,Node> nodes;
     std::set<Redstone::Position> consumers;
     std::map<std::pair<int,int>,std::set<Redstone::Position>> components;
-    std::set<std::pair<int,int>> activeChunks;
     std::set<Redstone::Position> pendingLifecycle;
     std::set<Redstone::Position> devices;
     // The same ordered work set feeds both sampling passes. Events and dust
@@ -150,9 +149,6 @@ struct RedstoneWorldState {
     std::map<Redstone::Position,uint64_t> reservations;
     std::vector<Redstone::PistonSweep> sweeps;
     uint64_t nextMotion=0;
-    std::vector<std::set<std::pair<int,int>>> transactions;
-    std::set<std::pair<int,int>> atomicMeshes;
-    uint64_t replicaMotionTick=0;
     uint64_t nextIdentity=0;
     Phase phase=Phase::Ready;
     bool dirty=true,publishing=false,committingConsumers=false;

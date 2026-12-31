@@ -1,3 +1,4 @@
+#include "world/ChunkMeshState.h"
 #include "TestSupport.h"
 #include "HeavenContentFixture.h"
 #include "EntityAiTestRenderer.h"
@@ -717,11 +718,15 @@ int main(int argc,char** argv) try {
     require(selection.selectedMinimumDistanceAtLevel(0) == 0.0f,
             "a non-renderable near chunk does not retain level-zero LOD backing");
     pendingNearChunk->lifecycle = Chunk::LifecycleState::Renderable;
-    pendingNearChunk->getMesh().indexCount = 6;
+    ChunkMeshState nearMesh;
+    selection.setNearMeshReady([&](const Chunk& chunk) {
+        return &chunk != pendingNearChunk || nearMesh.getMesh().gpuReady;
+    });
+    nearMesh.getMesh().indexCount = 6;
     selection.update({0.5, 80.0, 0.5}, 8, activeChunks);
     require(selection.selectedMinimumDistanceAtLevel(0) == 0.0f,
             "LOD backing retires before the near mesh reaches the GPU");
-    pendingNearChunk->getMesh().gpuReady = true;
+    nearMesh.getMesh().gpuReady = true;
     selection.update({0.5, 80.0, 0.5}, 8, activeChunks);
     require(selection.selectedMinimumDistanceAtLevel(0) ==
                 6.0f * Config::CHUNK_SIZE_X,

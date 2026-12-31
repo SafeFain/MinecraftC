@@ -1,11 +1,13 @@
 #pragma once
 
+#include <span>
+
 #include "world/WorldViews.h"
 #include "minecraftc/extensions.h"
 #include "plugins/GenerationConfig.h"
 #include "game/GameRules.h"
 #include "world/ChunkCoordinates.h"
-#include "world/ChunkStreamer.h"
+#include "world/ChunkLifecycle.h"
 #include "world/NetherGenerator.h"
 #include "world/CaveGenerator.h"
 #include "game/GameRuleRegistry.h"
@@ -68,9 +70,9 @@ public:
     virtual std::vector<glm::ivec3> loadedSpawners() const = 0;
     virtual uint8_t getBlockLight(int, int, int) const = 0;
     virtual uint64_t streamingRevision() const = 0;
-    virtual const std::vector<Chunk*>& getSimulationChunks() const = 0;
+    virtual std::span<const Chunk* const> getSimulationChunks() const = 0;
     virtual const Chunk* findResidentChunk(int, int) const = 0;
-    virtual std::optional<ChunkEntityLoadData> takePrefetchedChunkEntities(int, int) = 0;
+    virtual bool takePrefetchedChunkEntities(int, int, ChunkEntityLoadData&) { return false; }
     virtual std::vector<VillageSpawnRequest> villageSpawnsForChunk(int, int) const = 0;
     virtual const NetherGenerator& netherTerrain() const = 0;
     virtual uint64_t terrainSeed() const = 0;

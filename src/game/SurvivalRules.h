@@ -55,9 +55,9 @@ bool fillCraftingRecipe(const CraftingRecipe& recipe, InventoryModel& inventory,
 std::vector<const CraftingRecipe*> availableCraftingRecipes(
     const InventoryModel& inventory, const std::array<ItemStack, 9>& grid,
     uint8_t gridWidth, uint8_t gridHeight);
-const SmeltingRecipe* findSmeltingRecipe(ItemId input);
-std::string smeltingRecipeKey(const SmeltingRecipe& recipe);
-uint16_t fuelTicks(ItemId fuel);
+const SmeltingRecipe* findSmeltingRecipe(ItemId input, const Plugins::ContentState& registry = Plugins::content());
+std::string smeltingRecipeKey(const SmeltingRecipe& recipe, const Plugins::ContentState& registry = Plugins::content());
+uint16_t fuelTicks(ItemId fuel, const Plugins::ContentState& registry = Plugins::content());
 
 int armorPointsForItem(ItemId item);
 int totalArmorPoints(const InventoryModel& inventory);

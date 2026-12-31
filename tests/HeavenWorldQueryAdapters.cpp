@@ -1,14 +1,14 @@
 // Pre-migration World queries retained solely for historical comparison tests.
-#include "world/World.h"
+#include "world/WorldRuntime.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
-int WorldBlocks::heavenBiomePaletteIndex(int worldX, int worldZ) const {
+int World::heavenBiomePaletteIndex(int worldX, int worldZ) const {
     if (!m_generator.isHeaven()) return 0;
     return static_cast<int>(m_generator.heavenBiomeAt(worldX, worldZ));
 }
 
-std::optional<glm::dvec3> WorldBlocks::heavenSkywayDestination(
+std::optional<glm::dvec3> World::heavenSkywayDestination(
     const glm::ivec3& core, bool upward) const {
     if (getBlock(core.x, core.y, core.z) != BlockId::STAR_CRYSTAL)
         return {};
@@ -25,14 +25,14 @@ std::optional<glm::dvec3> WorldBlocks::heavenSkywayDestination(
     return destination;
 }
 
-bool WorldBlocks::isHeavenSkywayCore(const glm::ivec3& core) const {
+bool World::isHeavenSkywayCore(const glm::ivec3& core) const {
     if (getBlock(core.x, core.y, core.z) != BlockId::STAR_CRYSTAL)
         return false;
     return m_generator.heavenSkywayDestination(core, true).has_value() ||
            m_generator.heavenSkywayDestination(core, false).has_value();
 }
 
-std::optional<glm::dvec3> WorldBlocks::starstepDestination(
+std::optional<glm::dvec3> World::starstepDestination(
     const glm::dvec3& origin, const glm::vec3& direction,
     float maxDistance) const {
     if (!m_generator.isHeaven()) return {};

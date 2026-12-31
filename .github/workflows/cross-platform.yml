@@ -54,6 +54,8 @@ jobs:
             "-DCMAKE_CXX_COMPILER_LAUNCHER=${{ env.MINECRAFTC_COMPILER_LAUNCHER }}" \
             -DMINECRAFTC_WORLD_ONLY=ON -DMINECRAFTC_FETCH_DEPENDENCIES=ON \
             -DCMAKE_DISABLE_FIND_PACKAGE_Vulkan=ON -DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON
+          cmake --build build-world --target world_simulation_tests -j4
+          ctest --test-dir build-world -R '^independent_(world_simulation|simulation_includes)$' --no-tests=error --output-on-failure
           cmake --build build-world -j4
           ctest --test-dir build-world --output-on-failure
       - name: Install graphics and virtual-display dependencies

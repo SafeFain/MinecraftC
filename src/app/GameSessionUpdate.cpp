@@ -114,8 +114,8 @@ void GameSession::updatePlaying(
     if (paused) dt = 0;
     const auto elapsed = paused ? 0 : elapsedNs.value_or(RuntimeClock::fromSeconds(dt));
     if (!tickScheduler.beginFrame(elapsed)) {
-        world().enqueueMeshBuilds();
-        world().processCompletedMeshes(renderer, Config::MESH_UPLOADS_PER_FRAME);
+        world().presentation.enqueueMeshBuilds();
+        world().presentation.processCompletedMeshes(renderer, Config::MESH_UPLOADS_PER_FRAME);
         advanceAutosave(feedback.autosaveFlushError);
         return;
     }
@@ -150,13 +150,13 @@ void GameSession::updatePlaying(
                 ?services.simulationDistance:-1;
             if (mayGenerate) {
                 Perf::Scope traceUpdate{"stream.request"};
-                runtime.world.update(center, 0, id == dimension ?
+                runtime.world.streaming.update(center, 0, id == dimension ?
                     glm::dvec3(player.velocity()) : glm::dvec3(0),radius);
-                runtime.world.enqueueGeneration();
+                runtime.world.streaming.enqueueGeneration();
             }
             {
                 Perf::Scope traceCompleted{"stream.commit"};
-                runtime.world.processCompletedGenerations();
+                runtime.world.streaming.processCompletedGenerations();
             }
             if (!mayGenerate || !terrainGenerated) continue;
             const auto required=[&](const glm::dvec3& p,int viewDistance,int simulationRadius) {
@@ -206,10 +206,10 @@ void GameSession::updatePlaying(
     bool scenePublished=false;
     const auto publishScene=[&] {
         Perf::Scope publishTrace{"mesh.upload + lod"};
-        world().enqueueMeshBuilds();
-        world().processCompletedMeshes(renderer, Config::MESH_UPLOADS_PER_FRAME);
-        world().updateLod(player.getPosition());
-        world().processCompletedLod(renderer);
+        world().presentation.enqueueMeshBuilds();
+        world().presentation.processCompletedMeshes(renderer, Config::MESH_UPLOADS_PER_FRAME);
+        world().presentation.updateLod(player.getPosition());
+        world().presentation.processCompletedLod(renderer);
         scenePublished=true;
     };
     if (!tickInProgress() && !tickScheduler.canStart()) prepare();

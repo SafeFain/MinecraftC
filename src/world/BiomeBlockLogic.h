@@ -74,7 +74,6 @@ inline bool isBiomeRock(BlockId block) {
         (block >= BlockId::WET_LIMESTONE && block <= BlockId::SULFUR_ROCK);
 }
 
-class WorldBlocks;
 namespace Redstone { struct Event; }
 struct NeighborChange {
     glm::ivec3 source,target;
@@ -83,13 +82,8 @@ struct NeighborChange {
 };
 // Shared by placement and the authoritative update callbacks.
 struct BlockBehaviorRegistry {
-    static void onPlaced(WorldBlocks&,glm::ivec3,BlockId);
-    static void onRemoved(WorldBlocks&,glm::ivec3,BlockId);
-    static void onNeighborChanged(WorldBlocks&,const NeighborChange&);
-    static void onScheduledTick(WorldBlocks&,const Redstone::Event&);
     enum class Random { None, Leaf, Lava, LitOre, Wart, Farmland, Wheat, Sapling };
-    static Random randomBehavior(BlockId id);
-    static void onRandomTick(WorldBlocks&,glm::ivec3,BlockId,uint64_t,size_t&,bool raining=false);
+    static Random randomBehavior(BlockId id, const Plugins::ContentState& registry = Plugins::content());
     static bool trunk(BlockId id) {
         return id==BlockId::WOOD || id==BlockId::BIRCH_WOOD || id==BlockId::JUNGLE_WOOD ||
                id==BlockId::ACACIA_WOOD || id==BlockId::SPRUCE_WOOD || id==BlockId::SKYROOT_WOOD;

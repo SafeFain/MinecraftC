@@ -126,7 +126,7 @@ bool GameSession::handleVoidFall(
     player.setPosition(*landing);
     persistence.restoreSafePosition(source);
     if(target==source)resetTransientState(false,survivalTicks(),loadingStarted);
-    world().update(player.getPosition());world().enqueueGeneration();saveMetadata();
+    world().streaming.update(player.getPosition());world().streaming.enqueueGeneration();saveMetadata();
     if(feedback.dimensionLoading)feedback.dimensionLoading();
     if(feedback.sleepEnded)feedback.sleepEnded();
     return true;
@@ -159,7 +159,7 @@ void GameSession::respawn(RuntimeClock::Tick loadingStarted) {
         if(landing.status==AnchorRespawnStatus::Ready) {
             if(dimension!=DimensionId::Nether&&!enterDimension(DimensionId::Nether,loadingStarted,landing.position))return;
             player.setPosition(landing.position);player.survivalStats().resetAfterRespawn();player.statusEffects().clear();player.extinguish();player.resetDamageImmunity();
-            resetTransientState(false,survivalTicks(),loadingStarted);updateLanInterests();world().update(landing.position);world().enqueueGeneration();saveMetadata();return;
+            resetTransientState(false,survivalTicks(),loadingStarted);updateLanInterests();world().streaming.update(landing.position);world().streaming.enqueueGeneration();saveMetadata();return;
         }
         anchor.reset();
     }
@@ -171,7 +171,7 @@ void GameSession::respawn(RuntimeClock::Tick loadingStarted) {
         const auto landing=dimensionLanding(target,{},bed);if(!landing)return;
         if(target!=dimension&&!enterDimension(target,loadingStarted,*landing))return;
         player.setPosition(*landing);player.survivalStats().resetAfterRespawn();player.statusEffects().clear();player.extinguish();player.resetDamageImmunity();
-        resetTransientState(false,survivalTicks(),loadingStarted);world().update(*landing);world().enqueueGeneration();saveMetadata();return;
+        resetTransientState(false,survivalTicks(),loadingStarted);world().streaming.update(*landing);world().streaming.enqueueGeneration();saveMetadata();return;
     }
     const bool returning = source!=DimensionId::Overworld;
     if (returning&&!switchDimension(target, loadingStarted))return;
@@ -208,10 +208,10 @@ void GameSession::respawn(RuntimeClock::Tick loadingStarted) {
     player.survivalStats().resetAfterRespawn();player.statusEffects().clear();
     player.extinguish();
     player.resetDamageImmunity();
-    world().update(player.getPosition());
-    world().enqueueGeneration();
-    world().waitForInitialGeneration(150);
-    world().processCompletedGenerations();
+    world().streaming.update(player.getPosition());
+    world().streaming.enqueueGeneration();
+    world().streaming.waitForInitialGeneration(150);
+    world().streaming.processCompletedGenerations();
     playerDead = false;
     player.setSleepingVisual(false, 0.0f);
 }
@@ -223,16 +223,16 @@ std::optional<glm::ivec3> GameSession::loadValidOverworldBed() {
     // A dimension switch starts the normal target stream around the saved
     // position, not necessarily around the bed. Ensure the bed's chunk and
     // its persisted two-block state are available before validating it.
-    world().update(glm::dvec3(requested), Config::LOADING_CHUNK_LOADS_PER_FRAME);
-    world().enqueueGeneration();
+    world().streaming.update(glm::dvec3(requested), Config::LOADING_CHUNK_LOADS_PER_FRAME);
+    world().streaming.enqueueGeneration();
     // Cache hits become generated only when their main-thread completion is
     // consumed, so give both the I/O lane and the generation lane a few
     // bounded chances before falling back to the world spawn.
     for (int attempt = 0; attempt < 5; ++attempt) {
-        world().waitForInitialGeneration(250);
-        world().processCompletedGenerations(false);
+        world().streaming.waitForInitialGeneration(250);
+        world().streaming.processCompletedGenerations(false);
         if (const auto foot = world().validBedFoot(requested)) return foot;
-        world().enqueueGeneration();
+        world().streaming.enqueueGeneration();
     }
     return std::nullopt;
 }

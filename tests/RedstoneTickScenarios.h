@@ -12,7 +12,7 @@ struct Scene {
     TestSupport::TemporaryDirectory directory;
     SaveStore store{directory.path()};
     ThreadPool pool{2};
-    World world;
+    WorldRuntime world;
     Scene() {
         world.setThreadPool(&pool);world.setSaveStore(&store);
         world.resetForNewSeed(1001,WorldType::Superflat);

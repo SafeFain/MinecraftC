@@ -20,7 +20,7 @@ std::unique_ptr<DimensionSimulation> DimensionManager::create(DimensionId id) {
     auto runtime = factory ? factory(id) : std::make_unique<DimensionSimulation>();
     if (!runtime) throw std::runtime_error("Dimension factory returned no simulation");
     runtime->world.setThreadPool(&threadPool);
-    if (id != DimensionId::Overworld) runtime->world.configureLod(lodSettings);
+    if (id != DimensionId::Overworld) runtime->world.presentation.configureLod(lodSettings);
     runtime->presenter = std::make_unique<EntityPresenter>();
     runtime->entities.setPresentation(runtime->presenter.get());
     if (id != DimensionId::Overworld) runtime->presenter->shareAssetsFrom(*simulations[0]->presenter);
@@ -49,7 +49,7 @@ const DimensionSimulation& DimensionManager::at(DimensionId id) const {
 
 void DimensionManager::configureLod(const LodSettings& settings) {
     lodSettings = settings;
-    for (auto [id, runtime] : ordered()) runtime.world.configureLod(settings);
+    for (auto [id, runtime] : ordered()) runtime.world.presentation.configureLod(settings);
 }
 
 void DimensionManager::initializeModels(const std::filesystem::path& root, IGameRenderer& renderer) {
@@ -64,9 +64,8 @@ void DimensionManager::detach(Player& player, const WorldMetadata& metadata) {
     const auto config = metadata.generation.find(0);
     // Drain generation, cache and entity I/O while each store is still alive.
     for (auto [id, runtime] : ordered()) {
-        runtime.world.resetForNewSeed(metadata.seed, metadata.worldType, DimensionId::Overworld,
+        runtime.world.openDimension(nullptr, metadata.seed, metadata.worldType, DimensionId::Overworld,
                                       config == metadata.generation.end() ? Plugins::GenerationConfig{} : config->second);
-        runtime.world.setSaveStore(nullptr);
         runtime.entities.clear();
         runtime.entities.setSaveStore(nullptr);
         runtime.initialized = false;
@@ -89,10 +88,9 @@ DimensionSimulation& DimensionManager::ensure(DimensionId target, WorldMetadata&
             runtime->store = std::make_unique<SaveStore>(
                 saveStore->worldDirectory() / "dimensions" / Plugins::dimensionDirectory(target));
         SaveStore* store = target != DimensionId::Overworld ? runtime->store.get() : saveStore;
-        runtime->world.resetForNewSeed(worldMetadata.seed, worldMetadata.worldType, target,worldMetadata.generation[static_cast<size_t>(target)]);
+        runtime->world.openDimension(store, worldMetadata.seed, worldMetadata.worldType, target,worldMetadata.generation[static_cast<size_t>(target)]);
         runtime->world.setGameRules(worldMetadata.gameRules);
-        runtime->world.setSaveStore(store);
-        if (!replicaLodRoot.empty()) runtime->world.setReplicaLodCache(
+        if (!replicaLodRoot.empty()) runtime->world.presentation.setReplicaLodCache(
             replicaLodRoot / "r5" / ("d_" + std::to_string(static_cast<int>(target))));
         runtime->entities.setSaveStore(store);
         runtime->entities.setNaturalSpawningEnabled(Plugins::dimensionContent(target).natural);
@@ -116,7 +114,7 @@ DimensionSimulation& DimensionManager::ensure(DimensionId target, WorldMetadata&
     return *runtime;
 }
 
-std::optional<glm::dvec3> DimensionManager::landing(WorldBlocks& terrain, WorldStreaming& stream, DimensionId target, glm::ivec3 spawn,
+std::optional<glm::dvec3> DimensionManager::landing(World& terrain, WorldStreaming& stream, DimensionId target, glm::ivec3 spawn,
     std::optional<glm::dvec3> preferred, std::optional<glm::ivec3> bed) {
     const auto& definition=Plugins::dimensionContent(target);
     auto valid=[&](glm::dvec3 p) {

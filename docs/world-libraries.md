@@ -7,40 +7,73 @@ for the pinned source build. Python 3.9+ enables the include graph check.
 
 ```sh
 cmake -S . -B build-world -DMINECRAFTC_WORLD_ONLY=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build-world --config Release --target world_simulation_tests -j2
+ctest --test-dir build-world -C Release -R '^independent_(world_simulation|simulation_includes)$' --output-on-failure
 cmake --build build-world --config Release -j2
 ctest --test-dir build-world -C Release --output-on-failure
 ```
 
 ## Embedding
 
-Link `minecraftc_world_core` for generation, residency, lighting, simulation
-and CPU mesh work. Link `minecraftc_world_storage` for `SaveStore` v27 files.
-Both use the same data definitions. The two link tests deliberately link
-one library each. The client uses the same world source lists and file codec.
+The world-only build provides three entry points. All use the same block IDs
+and data definitions.
 
-1. Before starting workers, optionally publish a `WorldContent` once with
-   `installWorldContent`. Use stable namespaced keys, local numeric IDs and
-   matching gameplay requirements. The snapshot is process-wide. Use a new
-   process for a different registry. Native callbacks and plugin loading
-   require the client runtime. With no publication the built-ins are available.
-2. Create a thread pool and an optional `IWorldStorage` before creating a
-   `World` for each dimension. Bind them with `setThreadPool` and `setSaveStore`,
-   then call `resetForNewSeed`. The caller owns both dependencies and must
-   keep them alive through world shutdown. A worker session owns its I/O state.
-   Return an empty world directory to disable disk caching for memory stores.
-3. Drive `update`, `enqueueGeneration` and `processCompletedGenerations`
-   on the owner thread. Keep pumping completions during cache reads. Flush
-   modified chunks before changing the seed, detaching storage or shutting down.
-   A stale generated base can be rebuilt. On a durable read error, stop loading
-   that world. Explicit recovery belongs to the client.
+- Link `minecraftc_world_core` and include `world/World.h` for synchronous
+  generation, in-memory residency, lighting and simulation. The link test
+  `world_simulation_tests` uses no file backend, thread pool or mesh pipeline.
+- Link `minecraftc_world_storage` for the v27 `SaveStore` file codec.
+- Link `minecraftc_world_runtime` and include `world/WorldRuntime.h` for
+  asynchronous streaming, CPU meshes, LOD and replica installation.
 
-The per-dimension `World` wires three owners together. `WorldBlocks` coordinates
-edits, transactions, simulation and chunk persistence. `WorldStreaming` schedules
-bounded residency work. `WorldPresentation` coordinates mesh and LOD lifetimes.
-Use `IPlayerWorld`, `IEntityWorld`, `IBlockView`, `IEnvironmentView` or
-`ILightSampler` for consumers. Renderer buffers stay behind `IChunkMeshDevice`.
+A synchronous owner can generate, edit and retire columns directly.
+
+```cpp
+World world({}, 42, WorldType::Superflat);
+world.generateChunk(-1, 0);
+world.setBlock(-1, 240, 8, BlockId::STONE);
+world.tickInteractiveBlocks([](const auto&) { return false; });
+if (!world.unloadChunk(-1, 0)) {
+    // Keep the column while a transaction pins it.
+}
+```
+
+Use `freezeWorldContent` to validate each standalone content definition.
+Keep namespaced keys stable across opens. Explicit snapshots own the
+definitions they reference. The default context uses the built-ins in a
+standalone build. Native callbacks require the client plugin runtime.
+
+```cpp
+auto content = freezeWorldContent(std::move(definitions));
+ThreadPool pool(2);
+SaveStore files(directory, content);
+WorldRuntime terrain(content);
+terrain.setThreadPool(&pool);
+terrain.streaming.setRenderDistance(4);
+terrain.openDimension(&files, seed, WorldType::Normal, DimensionId::Overworld, {});
+terrain.streaming.update(position);
+terrain.streaming.enqueueGeneration();
+terrain.streaming.processCompletedGenerations();
+```
+
+Two runtimes may bind the same pool. Each owns its own task groups.
+Keep the pool and stores alive through runtime shutdown. Pump generation
+and completions on the owner thread while cache reads are pending. Call
+`beginModifiedChunkAutosave()` to queue dirty chunks, then drive
+`flushModifiedChunks()` to completion before changing the seed, detaching
+storage or shutting down. On durable read failure, stop loading that world. Explicit recovery
+belongs to the client.
+
+## Migrating callers
+
+Use `World` for the simulation APIs formerly on `WorldBlocks`. Consumers
+can borrow `IPlayerWorld`, `IEntityWorld`, `IBlockView`, `IEnvironmentView`
+or `ILightSampler`. Access generation and loading progress through
+`terrain.streaming`. Use `terrain.presentation` for mesh builds, uploads
+and LOD. The LAN adapter submits snapshots, edits and batches through
+`terrain.replication`. Session consumers use `IWorldScene` for drawing and
+`IWorldDiagnostics` for simulation counters. The mesh pipeline owns the double buffers for each residency.
 Retirement saves overrides and block entities before releasing the mesh and
-retaining or removing the CPU data. Upload and release run on the render thread.
+retaining or removing CPU data. Upload and release run on the render thread.
 
 ## File interoperability
 

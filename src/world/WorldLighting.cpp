@@ -43,7 +43,7 @@ void WorldLighting::rebuild() {
         const auto lookup = [&](BlockId id) {
             const auto index = static_cast<size_t>(id);
             if (index < properties.size() && properties[index].ready) return properties[index];
-            const LightProps props{getLightDampening(id), getLightEmission(id), true};
+            const LightProps props{getLightDampening(id, m_chunks.content()), getLightEmission(id, m_chunks.content()), true};
             if (index < properties.size()) properties[index] = props;
             return props;
         };
@@ -136,7 +136,7 @@ void WorldLighting::rebuild() {
             for(const auto& d:directions) {
                 const int nx=node.x+d[0],ny=node.y+d[1],nz=node.z+d[2];
                 auto [target,p]=findCell(nx,ny,nz);if(!target)continue;
-                const uint8_t damping=getLightDampening(target->getBlock(p.x,p.y,p.z));
+                const uint8_t damping=getLightDampening(target->getBlock(p.x,p.y,p.z), m_chunks.content());
                 if(damping>=15)continue;
                 uint8_t loss=static_cast<uint8_t>(std::max<int>(1,damping));
                 if(sky&&d[1]==-1&&current==15&&damping==0)loss=0;
@@ -204,7 +204,7 @@ void WorldLighting::updateLightingBatch(
             if(current!=node.light||current==0)continue;
             for(const auto& d:dirs){const int x=node.x+d[0],y=node.y+d[1],z=node.z+d[2];
                 auto [target,p]=findCell(x,y,z);if(!target)continue;
-                const uint8_t damping=getLightDampening(target->getBlock(p.x,p.y,p.z));
+                const uint8_t damping=getLightDampening(target->getBlock(p.x,p.y,p.z), m_chunks.content());
                 if(damping>=15)continue;
                 uint8_t loss=static_cast<uint8_t>(std::max<int>(1,damping));
                 if(sky&&d[1]==-1&&current==15&&damping==0)loss=0;
@@ -224,7 +224,7 @@ void WorldLighting::updateLightingBatch(
         if(!cell)continue;
         const uint8_t oldLight=get(position.x,position.y,position.z,false);
         const uint8_t emission=getLightEmission(
-            cell->getBlock(local.x,local.y,local.z));
+            cell->getBlock(local.x,local.y,local.z), m_chunks.content());
         if(oldLight>emission){set(position.x,position.y,position.z,false,emission);
             blockRemoval.push({position.x,position.y,position.z,oldLight});}
         else if(emission>oldLight)set(position.x,position.y,position.z,false,emission);
@@ -245,7 +245,7 @@ void WorldLighting::updateLightingBatch(
         uint8_t vertical=m_skyLight?15:0;
         for(int y=Config::WORLD_MAX_Y-1;y>=Config::WORLD_MIN_Y;--y){
             auto [column,p]=findCell(columnX,y,columnZ);if(!column)continue;
-            const uint8_t damping=getLightDampening(column->getBlock(p.x,p.y,p.z));
+            const uint8_t damping=getLightDampening(column->getBlock(p.x,p.y,p.z), m_chunks.content());
             if(damping>=15)vertical=0;else if(vertical>0&&damping>0)
                 vertical=static_cast<uint8_t>(vertical>damping?vertical-damping:0);
             const uint8_t old=get(columnX,y,columnZ,true);

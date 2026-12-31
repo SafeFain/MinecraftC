@@ -1,24 +1,17 @@
 #pragma once
 
 #include "entity/EntityRecord.h"
-#include "world/Block.h"
-#include "world/BlockEntity.h"
+#include "world/BlockSaveData.h"
+#include "world/RegionGenerationData.h"
 
-#include <cstdint>
 #include <optional>
 #include <vector>
 
-struct BlockOverride {
-    uint32_t localIndex = 0;
-    BlockId block = BlockId::AIR;
-    bool persistentLeaf = false;
-};
-
-struct SavedBlockTick {
-    uint32_t index=0, remaining=0;
-    BlockId block=BlockId::AIR;
-    bool support=false;
-    uint64_t sequence=0, generation=0;
+// Transient handoff only. An empty vector means a completed negative query.
+struct ChunkEntityLoadData {
+    std::vector<EntityRecord> entities;
+    uint32_t populationVersion = 0;
+    std::optional<std::vector<VillageSpawnRequest>> villageSpawns;
 };
 
 // One asynchronous read unit for a resident chunk. The generated terrain is

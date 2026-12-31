@@ -1,3 +1,4 @@
+#include "world/ChunkMeshState.h"
 #include "TestSupport.h"
 #include "HeavenContentFixture.h"
 // World orchestration tests: exercise the World facade's state transitions
@@ -6,7 +7,7 @@
 // tests lock in the current orchestration behavior and serve as the
 // regression net for the World.cpp component split.
 
-#include "world/World.h"
+#include "world/WorldRuntime.h"
 #include "Config.h"
 #include "game/SaveStore.h"
 #include "renderer/ChunkMeshDevice.h"
@@ -58,10 +59,10 @@ public:
 
 // Worker tasks hold raw World pointers; drain them before the World goes out
 // of scope (mirrors the loading-gate drain in the application).
-void drainWorkers(World& world, ThreadPool& pool) {
+void drainWorkers(WorldRuntime& world, ThreadPool& pool) {
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(60);
     while(std::chrono::steady_clock::now()<deadline) {
-        world.processCompletedGenerations();
+        world.streaming.processCompletedGenerations();
         if (pool.idle()) return;
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
@@ -71,31 +72,31 @@ void drainWorkers(World& world, ThreadPool& pool) {
 // Stream toward the current render target until the loading gate opens.
 // The gate is trivially "ready" for an empty target (freshly reset world),
 // so always run at least one update to build the desired-chunk set.
-void loadTarget(World& world) {
+void loadTarget(WorldRuntime& world) {
     int frames = 0;
     do {
-        world.update({0.5, 64.0, 0.5});
-        world.enqueueGeneration();
-        world.processCompletedGenerations();
+        world.streaming.update({0.5, 64.0, 0.5});
+        world.streaming.enqueueGeneration();
+        world.streaming.processCompletedGenerations();
         ++frames;
-    } while (!world.streamingTargetReady() && frames < 400);
-    require(world.streamingTargetReady(), "streaming reaches the render target");
+    } while (!world.streaming.streamingTargetReady() && frames < 400);
+    require(world.streaming.streamingTargetReady(), "streaming reaches the render target");
 }
 
 // Generate every chunk in the target and apply completed generations.
 // enqueueGeneration uses a bounded worker-count window, so keep
 // feeding the pipeline until the whole target is generated and idle.
-void generateTarget(World& world, ThreadPool& pool) {
+void generateTarget(WorldRuntime& world, ThreadPool& pool) {
     // The former poll-count cap excluded time spent applying generation and
     // lighting. Bound the whole slow integration phase, including that work.
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(60);
     while(std::chrono::steady_clock::now()<deadline) {
-        world.enqueueGeneration();
-        world.processCompletedGenerations();
-        const auto progress = world.generationProgress();
+        world.streaming.enqueueGeneration();
+        world.streaming.processCompletedGenerations();
+        const auto progress = world.streaming.generationProgress();
         if (progress.total > 0 && progress.completed == progress.total &&
             pool.idle()) {
-            world.processCompletedGenerations(true,0.0);
+            world.streaming.processCompletedGenerations(true,0.0);
             for(const auto* chunk:world.getSimulationChunks())
                 require(world.chunkState(chunk->cx,chunk->cz)==World::QueryState::Known,
                         "worker completed without main-thread simulation handoff");
@@ -103,7 +104,7 @@ void generateTarget(World& world, ThreadPool& pool) {
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    const auto progress = world.generationProgress();
+    const auto progress = world.streaming.generationProgress();
     if(progress.total==0||progress.completed!=progress.total||!pool.idle())
         std::cerr<<"generation deadline: completed="<<progress.completed<<'/'<<progress.total
                  <<" pending workers="<<pool.pendingCount()<<" idle="<<pool.idle()<<'\n';
@@ -135,13 +136,14 @@ void testAdaptiveGenerationBudget() {
     Config::RENDER_DISTANCE = 8;
     for (const bool singletons : {false, true}) {
         ThreadPool pool(8);
-        World world;
+        WorldRuntime world;
         world.setThreadPool(&pool);
         world.resetForNewSeed(42, WorldType::Superflat);
-        world.update({0.5, 64.0, 0.5}, 160);
+        world.streaming.update({0.5, 64.0, 0.5}, 160);
         // Isolate CPU scheduling from the independent cache-read window.
         // Alternating columns cannot form a complete 3x3 region.
-        for (Chunk* chunk : world.getSimulationChunks()) {
+        for (const Chunk* column : world.getSimulationChunks()) {
+            Chunk* chunk = world.getChunk(column->cx, column->cz);
             chunk->cacheChecked = true;
             if (singletons && (chunk->cx % 2 != 0 || chunk->cz % 2 != 0))
                 chunk->generated = true;
@@ -167,19 +169,19 @@ void testAdaptiveGenerationBudget() {
                     "generation test workers did not reach barrier");
             lock.unlock();
 
-            world.enqueueGeneration();
+            world.streaming.enqueueGeneration();
             const auto playingJobs = pool.pendingCount();
             require(playingJobs > 0 && playingJobs <= pool.threadCount(),
                     "generation must use a bounded nonempty worker window");
-            world.enqueueGeneration();
+            world.streaming.enqueueGeneration();
             require(pool.pendingCount() == playingJobs,
                     "repeated playing enqueue exceeded the generation window");
-            world.enqueueGeneration(true);
+            world.streaming.enqueueGeneration(true);
             const auto loadingJobs = pool.pendingCount();
             require(loadingJobs >= playingJobs && loadingJobs <= pool.threadCount(),
                     "loading must preserve or expand the bounded generation window");
-            world.enqueueGeneration(true);
-            world.enqueueGeneration();
+            world.streaming.enqueueGeneration(true);
+            world.streaming.enqueueGeneration();
             require(pool.pendingCount() == loadingJobs,
                     "loading/playing transition duplicated or exceeded in-flight tasks");
             release.set_value();
@@ -190,7 +192,7 @@ void testAdaptiveGenerationBudget() {
     Config::RENDER_DISTANCE = previousDistance;
 }
 
-bool isChunkActive(const World& world, int cx, int cz) {
+bool isChunkActive(const WorldRuntime& world, int cx, int cz) {
     for (const Chunk* chunk : world.getActiveChunks()) {
         if (chunk->cx == cx && chunk->cz == cz) return true;
     }
@@ -207,7 +209,7 @@ void testChunkStreaming() {
     {
         SaveStore store(root);
         ThreadPool pool(2);
-        World world;
+        WorldRuntime world;
         world.setThreadPool(&pool);
         world.setSaveStore(&store);
         // This scenario owns streaming/retirement and edited persistence;
@@ -241,9 +243,9 @@ void testChunkStreaming() {
         const uint64_t revisionBefore = world.streamingRevision();
         int frames = 0;
         while (isChunkActive(world, 0, 0) && frames < 3000) {
-            world.update({100000.0, 64.0, 100000.0});
-            world.enqueueGeneration();
-            world.processCompletedGenerations();
+            world.streaming.update({100000.0, 64.0, 100000.0});
+            world.streaming.enqueueGeneration();
+            world.streaming.processCompletedGenerations();
             ++frames;
         }
         require(frames < 3000, "old chunks unload after a far teleport");
@@ -275,31 +277,31 @@ void testAsyncGeneratedCacheRoundTrip() {
     std::vector<uint16_t> original;
     {
         ThreadPool pool(2);
-        World world;
+        WorldRuntime world;
         world.setThreadPool(&pool);
         world.setSaveStore(&store);
         world.resetForNewSeed(424242);
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(15);
         while(std::chrono::steady_clock::now()<deadline) {
-            world.update({0.5, 64.0, 0.5}, 1);
-            world.enqueueGeneration();
-            world.processCompletedGenerations();
-            const auto progress = world.generationProgress();
+            world.streaming.update({0.5, 64.0, 0.5}, 1);
+            world.streaming.enqueueGeneration();
+            world.streaming.processCompletedGenerations();
+            const auto progress = world.streaming.generationProgress();
             if (progress.total == 1 && progress.completed == 1 && pool.idle()) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-        require(world.generationProgress().total==1&&world.generationProgress().completed==1&&pool.idle(), "single chunk generation completes for cache test");
+        require(world.streaming.generationProgress().total==1&&world.streaming.generationProgress().completed==1&&pool.idle(), "single chunk generation completes for cache test");
         const Chunk* chunk = world.getChunk(0, 0);
         require(chunk != nullptr && chunk->generated.load(),
                 "generated chunk is available for cache snapshot");
-        const auto prepared = world.takePrefetchedChunkEntities(0, 0);
-        require(prepared && prepared->villageSpawns &&
-                prepared->villageSpawns->size() == world.villageSpawnsForChunk(0, 0).size(),
+        ChunkEntityLoadData prepared;
+        require(world.takePrefetchedChunkEntities(0, 0, prepared) && prepared.villageSpawns &&
+                prepared.villageSpawns->size() == world.villageSpawnsForChunk(0, 0).size(),
                 "generation miss carries a prepared village query");
-        require(!world.takePrefetchedChunkEntities(0, 0), "consume population only once");
+        require(!world.takePrefetchedChunkEntities(0, 0, prepared), "consume population only once");
         original.assign(chunk->rawBlocks(),
                         chunk->rawBlocks() + Config::CHUNK_VOLUME);
-        world.persistGeneratedChunks();
+        world.streaming.persistGeneratedChunks();
         require(std::filesystem::exists(root / "generated" / "g.0.0.bin"),
                 "generated chunk cache is written asynchronously");
     }
@@ -311,24 +313,24 @@ void testAsyncGeneratedCacheRoundTrip() {
 
     {
         ThreadPool pool(2);
-        World reopened;
+        WorldRuntime reopened;
         reopened.setThreadPool(&pool);
         reopened.setSaveStore(&store);
         reopened.resetForNewSeed(424242);
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(15);
         while(std::chrono::steady_clock::now()<deadline) {
-            reopened.update({0.5, 64.0, 0.5}, 1);
-            reopened.enqueueGeneration();
-            reopened.processCompletedGenerations();
-            const auto progress = reopened.generationProgress();
+            reopened.streaming.update({0.5, 64.0, 0.5}, 1);
+            reopened.streaming.enqueueGeneration();
+            reopened.streaming.processCompletedGenerations();
+            const auto progress = reopened.streaming.generationProgress();
             if (progress.total == 1 && progress.completed == 1 &&
                 progress.cacheHits == 1) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-        require(reopened.generationProgress().total==1&&reopened.generationProgress().completed==1&&reopened.generationProgress().cacheHits==1, "cached chunk is published without regeneration");
-        const auto prepared = reopened.takePrefetchedChunkEntities(0, 0);
-        require(prepared && prepared->villageSpawns &&
-                prepared->villageSpawns->size() == reopened.villageSpawnsForChunk(0, 0).size(),
+        require(reopened.streaming.generationProgress().total==1&&reopened.streaming.generationProgress().completed==1&&reopened.streaming.generationProgress().cacheHits==1, "cached chunk is published without regeneration");
+        ChunkEntityLoadData prepared;
+        require(reopened.takePrefetchedChunkEntities(0, 0, prepared) && prepared.villageSpawns &&
+                prepared.villageSpawns->size() == reopened.villageSpawnsForChunk(0, 0).size(),
                 "base cache hit also carries a prepared village query");
         const Chunk* cached = reopened.getChunk(0, 0);
         require(cached != nullptr && cached->generated.load(),
@@ -345,14 +347,14 @@ void testAsyncGeneratedCacheRoundTrip() {
     store.saveChunkOverrides(0,0,{{editedIndex,BlockId::BLACK_WOOL}});
     {
         ThreadPool pool(2);
-        World migrated;
+        WorldRuntime migrated;
         migrated.setThreadPool(&pool);
         migrated.setSaveStore(&store);
         migrated.resetForNewSeed(424242);
-        migrated.update({0.5,64.0,0.5},1);
-        migrated.enqueueGeneration();
+        migrated.streaming.update({0.5,64.0,0.5},1);
+        migrated.streaming.enqueueGeneration();
         generateTarget(migrated,pool);
-        require(migrated.generationProgress().cacheHits == 0 &&
+        require(migrated.streaming.generationProgress().cacheHits == 0 &&
                 migrated.getBlock(8,64,8) == BlockId::BLACK_WOOL,
                 "current-world stale-cache regeneration preserves player edits");
         drainWorkers(migrated,pool);
@@ -374,18 +376,18 @@ void testWarmChunkBacktrack() {
         SaveStore store(root);
         ThreadPool pool(2);
         StubRenderer renderer;
-        World world;
+        WorldRuntime world;
         world.setThreadPool(&pool);
         world.setSaveStore(&store);
         world.resetForNewSeed(919191);
 
-        world.update({0.5, 64.0, 0.5}, 1);
-        world.enqueueGeneration();
+        world.streaming.update({0.5, 64.0, 0.5}, 1);
+        world.streaming.enqueueGeneration();
         generateTarget(world, pool);
         Chunk* origin = world.getChunk(0, 0);
         require(origin != nullptr && origin->generated.load(),
                 "origin chunk is generated before warm-cache turn");
-        world.buildMeshesSync(&renderer, 1);
+        world.presentation.buildMeshesSync(&renderer, 1);
         require(renderer.uploadCount == 1,
                 "origin mesh is uploaded before warm retirement");
         const int surface = world.getSurfaceY(0, 0);
@@ -396,9 +398,9 @@ void testWarmChunkBacktrack() {
 
         const auto retirementDeadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
         while(origin->lifecycle.load()!=Chunk::LifecycleState::Warm&&std::chrono::steady_clock::now()<retirementDeadline) {
-            world.update({16.5, 64.0, 0.5}, 1);
-            world.enqueueGeneration();
-            world.processCompletedGenerations(false);
+            world.streaming.update({16.5, 64.0, 0.5}, 1);
+            world.streaming.enqueueGeneration();
+            world.streaming.processCompletedGenerations(false);
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
         require(origin->lifecycle.load() == Chunk::LifecycleState::Warm,
@@ -409,9 +411,9 @@ void testWarmChunkBacktrack() {
                     !store.loadBlockEntities(0, 0).empty(),
                 "warm retirement saves edits and block entities");
 
-        world.update({0.5, 64.0, 0.5}, 1);
-        world.enqueueGeneration();
-        world.processCompletedGenerations(false);
+        world.streaming.update({0.5, 64.0, 0.5}, 1);
+        world.streaming.enqueueGeneration();
+        world.streaming.processCompletedGenerations(false);
         Chunk* returned = world.getChunk(0, 0);
         require(returned == origin && returned->generated.load() &&
                     !returned->cacheReadInProgress.load() &&
@@ -424,7 +426,7 @@ void testWarmChunkBacktrack() {
                 "warm promotion retains chest contents");
         chest->chest[1] = {ItemId::BREAD, 2, 0};
 
-        world.update({100000.0, 64.0, 100000.0}, 1);
+        world.streaming.update({100000.0, 64.0, 100000.0}, 1);
         require(!isChunkActive(world, 0, 0),
                 "distant chunk is fully retired after warm promotion");
         const auto persisted = store.loadBlockEntities(0, 0);
@@ -440,26 +442,26 @@ void testBudgetedWarmChunkRetirement() {
     const int oldRenderDistance = Config::RENDER_DISTANCE;
     Config::RENDER_DISTANCE = 4;
     StubRenderer renderer;
-    World world;
+    WorldRuntime world;
 
     do {
-        world.update({0.5, 64.0, 0.5});
-    } while (!world.streamingTargetReady());
-    for (Chunk* chunk : world.getActiveChunks()) chunk->generated = true;
-    world.processCompletedMeshes(&renderer, 0);
+        world.streaming.update({0.5, 64.0, 0.5});
+    } while (!world.streaming.streamingTargetReady());
+    for (const Chunk* chunk : world.getActiveChunks()) world.getChunk(chunk->cx, chunk->cz)->generated = true;
+    world.presentation.processCompletedMeshes(&renderer, 0);
 
     const int releasesBefore = renderer.releaseCount;
-    world.update({16.5, 64.0, 0.5});
+    world.streaming.update({16.5, 64.0, 0.5});
     const int firstFrameReleases = renderer.releaseCount - releasesBefore;
     require(firstFrameReleases <= Config::CHUNK_UNLOADS_PER_FRAME,
             "warm-cache retirement exceeded the per-frame unload budget");
-    require(!world.streamingTargetReady(),
+    require(!world.streaming.streamingTargetReady(),
             "multi-chunk boundary cleanup was not spread across frames");
 
     int frames = 1;
-    while (!world.streamingTargetReady() && frames < 100) {
+    while (!world.streaming.streamingTargetReady() && frames < 100) {
         const int before = renderer.releaseCount;
-        world.update({16.5, 64.0, 0.5});
+        world.streaming.update({16.5, 64.0, 0.5});
         require(renderer.releaseCount - before <=
                     Config::CHUNK_UNLOADS_PER_FRAME,
                 "continued warm-cache cleanup exceeded its frame budget");
@@ -470,29 +472,29 @@ void testBudgetedWarmChunkRetirement() {
 }
 
 // Generation can finish between the benchmark's completion poll and idle check.
-bool streamingBenchmarkReady(World& world, const ThreadPool& pool, bool requireCacheHit) {
-    const auto progress = world.generationProgress();
+bool streamingBenchmarkReady(WorldRuntime& world, const ThreadPool& pool, bool requireCacheHit) {
+    const auto progress = world.streaming.generationProgress();
     if (progress.total != 1 || progress.completed != 1 ||
         (requireCacheHit && progress.cacheHits != 1) || !pool.idle())
         return false;
     // Idle guarantees all worker completions have been published. Consume the
     // final handoff before moving away; a pending completion could otherwise
     // replace the newly retired Warm lifecycle with BoundaryLighting.
-    world.processCompletedGenerations(true, 0.0);
-    return world.generationProgress().lightingReady == 1;
+    world.streaming.processCompletedGenerations(true, 0.0);
+    return world.streaming.generationProgress().lightingReady == 1;
 }
 
 void testBenchmarkGenerationHandoff() {
     const int oldRenderDistance = Config::RENDER_DISTANCE;
     Config::RENDER_DISTANCE = 0;
     ThreadPool pool(2);
-    World world;
+    WorldRuntime world;
     world.setThreadPool(&pool);
     world.resetForNewSeed(909090, WorldType::Superflat);
-    world.update({0.5, 64.0, 0.5}, 1);
+    world.streaming.update({0.5, 64.0, 0.5}, 1);
     Chunk* origin = world.getChunk(0, 0);
     origin->cacheChecked = true;
-    world.enqueueGeneration();
+    world.streaming.enqueueGeneration();
     // Deliberately finish generation without polling its main-thread handoff.
     // This reproduces a worker completing immediately after the last poll.
     pool.waitIdle();
@@ -502,11 +504,11 @@ void testBenchmarkGenerationHandoff() {
             "benchmark generation handoff reaches ready state");
     require(origin->lightingInitialized.load(),
             "benchmark readiness includes main-thread lighting handoff");
-    world.update({16.5, 64.0, 0.5}, 1);
-    world.processCompletedGenerations(false);
+    world.streaming.update({16.5, 64.0, 0.5}, 1);
+    world.streaming.processCompletedGenerations(false);
     require(origin->lifecycle.load() == Chunk::LifecycleState::Warm,
             "late generation completion must not overwrite benchmark warm retirement");
-    world.update({0.5, 64.0, 0.5}, 1);
+    world.streaming.update({0.5, 64.0, 0.5}, 1);
     require(world.getChunk(0, 0) == origin && origin->generated.load(),
             "benchmark handoff regression reuses the warm origin");
     Config::RENDER_DISTANCE = oldRenderDistance;
@@ -534,7 +536,7 @@ void testStreamingBenchmark() {
     // machine-dependent threshold, so give each leg a generous wall-clock
     // budget.  The old fixed 2000-iteration cap (~2s) was tight enough to
     // flake on loaded CI runners even when the pipeline was healthy.
-    auto runUntilReady = [](World& world, ThreadPool& pool,
+    auto runUntilReady = [](WorldRuntime& world, ThreadPool& pool,
                             const glm::dvec3& position,
                             bool requireCacheHit, const char* leg) {
         Measurement result;
@@ -543,9 +545,9 @@ void testStreamingBenchmark() {
         for (; result.iterations < 120000 &&
                std::chrono::steady_clock::now() < deadline; ++result.iterations) {
             const auto frameStart = std::chrono::steady_clock::now();
-            world.update(position, 1);
-            world.enqueueGeneration();
-            world.processCompletedGenerations();
+            world.streaming.update(position, 1);
+            world.streaming.enqueueGeneration();
+            world.streaming.processCompletedGenerations();
             const bool ready = streamingBenchmarkReady(world, pool, requireCacheHit);
             const auto frameEnd = std::chrono::steady_clock::now();
             result.frames.push_back(std::chrono::duration<double, std::milli>(
@@ -555,7 +557,7 @@ void testStreamingBenchmark() {
         }
         result.elapsedMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - start).count();
-        const auto progress = world.generationProgress();
+        const auto progress = world.streaming.generationProgress();
         const bool ready = streamingBenchmarkReady(world, pool, requireCacheHit);
         if (!ready) {
             std::cerr << "[streaming benchmark] " << leg << " leg timed out:"
@@ -584,18 +586,18 @@ void testStreamingBenchmark() {
     Measurement cold;
     {
         ThreadPool pool(2);
-        World world;
+        WorldRuntime world;
         world.setThreadPool(&pool);
         world.setSaveStore(&store);
         world.resetForNewSeed(808080);
         cold = runUntilReady(world, pool, {0.5, 64.0, 0.5}, false, "cold");
-        world.persistGeneratedChunks();
+        world.streaming.persistGeneratedChunks();
     }
 
     Measurement disk;
     {
         ThreadPool pool(2);
-        World world;
+        WorldRuntime world;
         world.setThreadPool(&pool);
         world.setSaveStore(&store);
         world.resetForNewSeed(808080);
@@ -605,19 +607,19 @@ void testStreamingBenchmark() {
     Measurement warm;
     {
         ThreadPool pool(2);
-        World world;
+        WorldRuntime world;
         world.setThreadPool(&pool);
         world.resetForNewSeed(909090);
         runUntilReady(world, pool, {0.5, 64.0, 0.5}, false, "warm-setup");
         Chunk* origin = world.getChunk(0, 0);
-        world.update({16.5, 64.0, 0.5}, 1);
-        world.processCompletedGenerations(false);
+        world.streaming.update({16.5, 64.0, 0.5}, 1);
+        world.streaming.processCompletedGenerations(false);
         require(origin->lifecycle.load() == Chunk::LifecycleState::Warm,
                 "benchmark warm leg promotes the origin to warm cache");
         const auto warmStart = std::chrono::steady_clock::now();
         const auto frameStart = warmStart;
-        world.update({0.5, 64.0, 0.5}, 1);
-        world.processCompletedGenerations(false);
+        world.streaming.update({0.5, 64.0, 0.5}, 1);
+        world.streaming.processCompletedGenerations(false);
         const auto frameEnd = std::chrono::steady_clock::now();
         warm.elapsedMs = std::chrono::duration<double, std::milli>(
             frameEnd - warmStart).count();
@@ -644,7 +646,7 @@ void testStreamingBenchmark() {
 // chunk set stays fully generated afterwards.
 void testGenerationHandoff() {
     ThreadPool pool(2);
-    World world;
+    WorldRuntime world;
     world.setThreadPool(&pool);
     world.resetForNewSeed(42);
 
@@ -653,9 +655,9 @@ void testGenerationHandoff() {
 
     // Re-applying completed generations is idempotent: no chunk is left
     // half-generated and no second pass changes the progress.
-    const auto progressAfter = world.generationProgress();
-    world.processCompletedGenerations();
-    const auto progressAgain = world.generationProgress();
+    const auto progressAfter = world.streaming.generationProgress();
+    world.streaming.processCompletedGenerations();
+    const auto progressAgain = world.streaming.generationProgress();
     require(progressAgain.completed == progressAfter.completed &&
                 progressAgain.completed == progressAgain.total,
             "completed generation application is idempotent");
@@ -703,27 +705,27 @@ void testBudgetedGenerationHandoff() {
     const int oldRenderDistance = Config::RENDER_DISTANCE;
     Config::RENDER_DISTANCE = 2;
     ThreadPool pool(8);
-    World world;
+    WorldRuntime world;
     world.setThreadPool(&pool);
     world.resetForNewSeed(4242, WorldType::Normal, DimensionId::Heaven);
-    world.update({0.5, 120.0, 0.5}, Config::LOADING_CHUNK_LOADS_PER_FRAME);
+    world.streaming.update({0.5, 120.0, 0.5}, Config::LOADING_CHUNK_LOADS_PER_FRAME);
 
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(15);
     while(std::chrono::steady_clock::now()<deadline) {
-        world.enqueueGeneration();
-        const auto progress = world.generationProgress();
+        world.streaming.enqueueGeneration();
+        const auto progress = world.streaming.generationProgress();
         if (progress.total > 0 && progress.completed == progress.total &&
             pool.idle())
             break;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    require(world.generationProgress().total>0&&world.generationProgress().completed==world.generationProgress().total&&pool.idle(),
+    require(world.streaming.generationProgress().total>0&&world.streaming.generationProgress().completed==world.streaming.generationProgress().total&&pool.idle(),
             "heaven chunks finish before the budgeted handoff test");
 
-    world.processCompletedGenerations(
+    world.streaming.processCompletedGenerations(
         true, std::numeric_limits<double>::min());
-    world.processCompletedGenerations(true, 10000.0);
-    const auto handedOff = world.generationProgress();
+    world.streaming.processCompletedGenerations(true, 10000.0);
+    const auto handedOff = world.streaming.generationProgress();
     require(handedOff.lightingReady == handedOff.total,
             "budgeted generation handoff lost completion entries");
     drainWorkers(world, pool);
@@ -734,7 +736,7 @@ void testBudgetedGenerationHandoff() {
 // revision, and generates different terrain.
 void testSeedReset() {
     ThreadPool pool(2);
-    World world;
+    WorldRuntime world;
     world.setThreadPool(&pool);
 
     world.resetForNewSeed(777);
@@ -774,7 +776,7 @@ void testAutosaveQueue() {
     {
         SaveStore store(root);
         ThreadPool pool(2);
-        World world;
+        WorldRuntime world;
         world.setThreadPool(&pool);
         world.setSaveStore(&store);
         world.resetForNewSeed(2024);
@@ -783,12 +785,12 @@ void testAutosaveQueue() {
         // does not exist yet and is created on demand.
         int frames = 0;
         do {
-            world.update({0.5, 64.0, 0.5}, 3);
-            world.enqueueGeneration();
-            world.processCompletedGenerations();
+            world.streaming.update({0.5, 64.0, 0.5}, 3);
+            world.streaming.enqueueGeneration();
+            world.streaming.processCompletedGenerations();
             ++frames;
-        } while (!world.streamingTargetReady() && frames < 400);
-        require(world.streamingTargetReady(), "small target streams in");
+        } while (!world.streaming.streamingTargetReady() && frames < 400);
+        require(world.streaming.streamingTargetReady(), "small target streams in");
         generateTarget(world, pool);
         const int surface = world.getSurfaceY(0, 0);
         world.setBlock(0, surface + 1, 0, BlockId::STONE);
@@ -813,15 +815,15 @@ void testAutosaveQueue() {
 void testMeshPipeline() {
     StubRenderer stub;
     ThreadPool pool(2);
-    World world;
+    WorldRuntime world;
     world.setThreadPool(&pool);
     world.resetForNewSeed(555);
 
     // Load exactly one chunk so mesh counts are deterministic.
-    world.update({0.5, 64.0, 0.5}, 1);
-    world.enqueueGeneration();
-    world.waitForInitialGeneration(8000);
-    world.processCompletedGenerations();
+    world.streaming.update({0.5, 64.0, 0.5}, 1);
+    world.streaming.enqueueGeneration();
+    world.streaming.waitForInitialGeneration(8000);
+    world.streaming.processCompletedGenerations();
     drainWorkers(world, pool);
 
     require(world.getActiveChunks().size() == 1,
@@ -833,59 +835,59 @@ void testMeshPipeline() {
     // completed mesh has one GPU owner, stale work has none. These counts are
     // deliberate duplicate/leak guards, independent of streaming tuning.
     // First pass: the dirty chunk builds and uploads once.
-    world.enqueueMeshBuilds(4);
+    world.presentation.enqueueMeshBuilds(4);
     drainWorkers(world, pool);
-    world.processCompletedMeshes(&stub, 4);
+    world.presentation.processCompletedMeshes(&stub, 4);
     require(stub.uploadCount == 1, "completed mesh uploads exactly once");
     require(stub.lastUploadBytes > 0, "uploaded mesh carries geometry");
 
     // Second pass: an edit after the worker finished makes the pending mesh
     // stale; the upload is skipped and the chunk is re-dirtied.
     world.setBlock(0, surface + 1, 0, BlockId::STONE);
-    world.enqueueMeshBuilds(4);
+    world.presentation.enqueueMeshBuilds(4);
     drainWorkers(world, pool);
     world.setBlock(1, surface + 1, 1, BlockId::COBBLESTONE);
-    world.processCompletedMeshes(&stub, 4);
+    world.presentation.processCompletedMeshes(&stub, 4);
     require(stub.uploadCount == 1, "stale-revision mesh is skipped");
 
     // Third pass: the rebuilt mesh uploads again.
-    world.enqueueMeshBuilds(4);
+    world.presentation.enqueueMeshBuilds(4);
     drainWorkers(world, pool);
-    world.processCompletedMeshes(&stub, 4);
+    world.presentation.processCompletedMeshes(&stub, 4);
     require(stub.uploadCount == 2, "rebuilt mesh uploads after revision change");
 
     // GPU release and restore round trip through the renderer.
-    world.invalidateGpuMeshes();
+    world.presentation.invalidateGpuMeshes();
     require(stub.releaseCount >= 1, "invalidating meshes releases GPU buffers");
-    world.restoreGpuMeshes();
+    world.presentation.restoreGpuMeshes();
     require(stub.uploadCount >= 3, "restore re-uploads active meshes");
 
     // Pure fluid edits are merged for two game ticks, while an ordinary block
     // edit in the same chunk bypasses that window immediately.
-    Chunk* fluidChunk = world.getActiveChunks().front();
+    const Chunk* fluidChunk = world.getActiveChunks().front();
     // At surface + 1 the second water source replaces soil and uproots
     // a plant above it. Keep this fixture free of non-fluid mutations.
     const int fluidY = surface + 32;
     const auto solidRevision = fluidChunk->nonFluidRevision();
     world.setBlock(2, fluidY, 2, BlockId::WATER);
     world.tickFluids(1000, 1);
-    world.enqueueMeshBuilds(4);
-    const uint64_t firstFluidAttempt = fluidChunk->lastFluidMeshAttemptTick();
+    world.presentation.enqueueMeshBuilds(4);
+    const uint64_t firstFluidAttempt = world.presentation.meshState(*fluidChunk).lastFluidMeshAttemptTick();
     drainWorkers(world, pool);
-    world.processCompletedMeshes(&stub, 4);
+    world.presentation.processCompletedMeshes(&stub, 4);
     world.setBlock(3, fluidY, 2, BlockId::WATER);
     world.tickFluids(1001, 0);
     require(fluidChunk->nonFluidRevision()==solidRevision,
             "pure fluid edits leave ordinary mesh revision unchanged");
-    world.enqueueMeshBuilds(4);
-    require(fluidChunk->lastFluidMeshAttemptTick() == firstFluidAttempt,
+    world.presentation.enqueueMeshBuilds(4);
+    require(world.presentation.meshState(*fluidChunk).lastFluidMeshAttemptTick() == firstFluidAttempt,
             "fluid-only mesh work is merged inside the 100 ms window");
     world.setBlock(3, fluidY, 2, BlockId::STONE);
-    world.enqueueMeshBuilds(4);
-    require(fluidChunk->lastFluidMeshAttemptTick() == 1001,
+    world.presentation.enqueueMeshBuilds(4);
+    require(world.presentation.meshState(*fluidChunk).lastFluidMeshAttemptTick() == 1001,
             "ordinary block edits bypass the fluid mesh merge window");
     drainWorkers(world, pool);
-    world.processCompletedMeshes(&stub, 4);
+    world.presentation.processCompletedMeshes(&stub, 4);
     drainWorkers(world, pool);
 }
 
@@ -893,14 +895,14 @@ void testMeshPipeline() {
 // Java fire path by directly igniting adjacent TNT.
 void testFluidTicks() {
     ThreadPool pool(2);
-    World world;
+    WorldRuntime world;
     world.setThreadPool(&pool);
     world.resetForNewSeed(999);
 
-    world.update({0.5, 64.0, 0.5}, 1);
-    world.enqueueGeneration();
-    world.waitForInitialGeneration(8000);
-    world.processCompletedGenerations();
+    world.streaming.update({0.5, 64.0, 0.5}, 1);
+    world.streaming.enqueueGeneration();
+    world.streaming.waitForInitialGeneration(8000);
+    world.streaming.processCompletedGenerations();
     drainWorkers(world, pool);
 
     // Open sky column: a water source falls one cell per fluid tick window
@@ -1000,13 +1002,13 @@ void testFluidTicks() {
 // requiring a full-height boundary scan.
 void testNaturalFluidLoading() {
     ThreadPool pool(2);
-    World world;
+    WorldRuntime world;
     world.setThreadPool(&pool);
     world.resetForNewSeed(1004);
 
-    world.update({0.5, 64.0, 0.5}, 1);
-    world.enqueueGeneration();
-    world.waitForInitialGeneration(8000);
+    world.streaming.update({0.5, 64.0, 0.5}, 1);
+    world.streaming.enqueueGeneration();
+    world.streaming.waitForInitialGeneration(8000);
     Chunk* chunk = world.getChunk(0, 0);
     require(chunk != nullptr && chunk->generated.load(),
             "generated chunk is available before its first apply");
@@ -1020,7 +1022,7 @@ void testNaturalFluidLoading() {
     chunk->setBlock(1, sourceY, 0, BlockId::AIR);
     chunk->setBlock(0, sourceY, 1, BlockId::AIR);
 
-    world.processCompletedGenerations();
+    world.streaming.processCompletedGenerations();
     drainWorkers(world, pool);
     require(world.tickFluids(1000, 4096) > 0,
             "natural generated fluid is scheduled on chunk load");
@@ -1036,14 +1038,14 @@ void testNaturalFluidLoading() {
 // surface, and the scheduler enforces its per-tick work budget.
 void testSuperflatFluidSpreadAndBudget() {
     ThreadPool pool(2);
-    World world;
+    WorldRuntime world;
     world.setThreadPool(&pool);
     world.resetForNewSeed(1002, WorldType::Superflat);
 
-    world.update({0.5, -60.0, 0.5}, 1);
-    world.enqueueGeneration();
-    world.waitForInitialGeneration(8000);
-    world.processCompletedGenerations();
+    world.streaming.update({0.5, -60.0, 0.5}, 1);
+    world.streaming.enqueueGeneration();
+    world.streaming.waitForInitialGeneration(8000);
+    world.streaming.processCompletedGenerations();
     drainWorkers(world, pool);
 
     const int surface = world.getSurfaceY(0, 0);
@@ -1063,10 +1065,10 @@ void testSuperflatFluidSpreadAndBudget() {
     // than one tick may inspect, so the second call must still have work left
     // after the first bounded pass.
     world.resetForNewSeed(1003, WorldType::Superflat);
-    world.update({0.5, -60.0, 0.5}, 2);
-    world.enqueueGeneration();
-    world.waitForInitialGeneration(8000);
-    world.processCompletedGenerations();
+    world.streaming.update({0.5, -60.0, 0.5}, 2);
+    world.streaming.enqueueGeneration();
+    world.streaming.waitForInitialGeneration(8000);
+    world.streaming.processCompletedGenerations();
     drainWorkers(world, pool);
     std::vector<std::pair<int, int>> activeKeys;
     for (const Chunk* chunk : world.getActiveChunks())
@@ -1101,13 +1103,13 @@ void testSuperflatFluidSpreadAndBudget() {
 // removable but never become valid respawn anchors.
 void testBedLifecycle() {
     ThreadPool pool(2);
-    World world;
+    WorldRuntime world;
     world.setThreadPool(&pool);
     world.resetForNewSeed(314159);
-    world.update({0.5, 64.0, 0.5}, 1);
-    world.enqueueGeneration();
-    world.waitForInitialGeneration(8000);
-    world.processCompletedGenerations();
+    world.streaming.update({0.5, 64.0, 0.5}, 1);
+    world.streaming.enqueueGeneration();
+    world.streaming.waitForInitialGeneration(8000);
+    world.streaming.processCompletedGenerations();
     drainWorkers(world, pool);
 
     const glm::ivec3 foot{0, 300, 0};
@@ -1305,7 +1307,7 @@ void testGeneratedStructureWorkBlocks() {
     {
         SaveStore store(root);
         ThreadPool pool(2);
-        World world;
+        WorldRuntime world;
         world.setThreadPool(&pool);
         world.setSaveStore(&store);
         world.resetForNewSeed(8);
@@ -1353,7 +1355,7 @@ void testHeavenStarstepResolution() {
     const int oldRenderDistance = Config::RENDER_DISTANCE;
     Config::RENDER_DISTANCE = 2;
     ThreadPool pool(2);
-    World world;
+    WorldRuntime world;
     world.setThreadPool(&pool);
     world.resetForNewSeed(0x123456789ULL, WorldType::Normal,
                           DimensionId::Heaven);
@@ -1380,7 +1382,7 @@ void testHeavenStarstepResolution() {
     drainWorkers(world, pool);
     Config::RENDER_DISTANCE = oldRenderDistance;
 
-    World overworld;
+    WorldRuntime overworld;
     require(!overworld.starstepDestination(
                 {0.5, 80.0, 0.5}, {1.0f, 0.0f, 0.0f}),
             "starstep remained active outside Heaven");
@@ -1394,30 +1396,30 @@ void testHeavenStarstepResolution() {
 void testSimulationFrontier() {
     const int previousDistance = Config::RENDER_DISTANCE;
     Config::RENDER_DISTANCE = 1;
-    World world;
+    WorldRuntime world;
     const glm::dvec3 still(0);
-    world.update({-8, 64, -8}, 32, still, 2);
+    world.streaming.update({-8, 64, -8}, 32, still, 2);
     require(world.chunkState(2, -1) == World::QueryState::Unloaded,
             "initial spawn does not infer a movement direction");
-    world.update({-7, 64, -8}, 1, still, 2);
+    world.streaming.update({-7, 64, -8}, 1, still, 2);
     int allocated = 0;
     for (int z = -2; z <= 2; ++z)
         for (int x = -2; x <= 2; ++x)
             if (x*x + z*z <= 4 && (x+1)*(x+1) + z*z > 4 &&
                 world.chunkState(x, z-1) != World::QueryState::Unloaded) ++allocated;
     require(allocated == 1, "predicted frontier respects the shared allocation budget");
-    world.update({-7, 64, -8}, 32, still, 2);
+    world.streaming.update({-7, 64, -8}, 32, still, 2);
     for (int z = -2; z <= 2; ++z)
         for (int x = -2; x <= 2; ++x)
             if (x*x + z*z <= 4)
                 require(world.chunkState(x, z-1) == World::QueryState::Loading,
                         "movement without velocity prepares the complete next simulation ring");
     require(world.getSimulationChunks().size() == 13 && world.getActiveChunks().size() == 5 &&
-            world.generationProgress().total == 5, "prediction cannot enlarge active circles");
-    world.update({0, 64, -8}, 1, still, 2);
+            world.streaming.generationProgress().total == 5, "prediction cannot enlarge active circles");
+    world.streaming.update({0, 64, -8}, 1, still, 2);
     require(world.getSimulationChunks().size() == 13 && world.getActiveChunks().size() == 5,
             "crossing promotes the ring without rendering simulation-only chunks");
-    world.update({0, 64, -8}, 32, {-1, 0, -1}, 2);
+    world.streaming.update({0, 64, -8}, 32, {-1, 0, -1}, 2);
     require(world.chunkState(-3,-2) == World::QueryState::Loading &&
             world.chunkState(0,-4) == World::QueryState::Loading,
             "turning in place prepares diagonal and intermediate axis crossings");
@@ -1427,9 +1429,9 @@ void testSimulationFrontier() {
 void testGuestStreamingInterests() {
     const int previousDistance = Config::RENDER_DISTANCE;
     Config::RENDER_DISTANCE = 2;
-    World world;
-    world.setAdditionalStreamingInterests({{-100, -100, 2}, {100, 100, 2}});
-    world.update({.5, 64, .5}, 3);
+    WorldRuntime world;
+    world.streaming.setAdditionalStreamingInterests({{-100, -100, 2}, {100, 100, 2}});
+    world.streaming.update({.5, 64, .5}, 3);
     require(world.getSimulationChunks().size() == 3, "guest streaming exceeded shared load budget");
     const auto contains = [&](int cx, int cz) {
         for (const auto* chunk : world.getSimulationChunks())
@@ -1438,21 +1440,21 @@ void testGuestStreamingInterests() {
     };
     require(contains(0, 0) && contains(-100, -100) && contains(100, 100),
             "guest near chunks were starved by host render radius");
-    require(!world.streamingTargetReady(), "guest allocations prematurely completed local loading");
+    require(!world.streaming.streamingTargetReady(), "guest allocations prematurely completed local loading");
     for (auto* chunk : world.getSimulationChunks())
-        if (chunk->cx != 0 || chunk->cz != 0) chunk->generated = true;
-    require(world.generationProgress().completed == 0,
+        if (chunk->cx != 0 || chunk->cz != 0) world.getChunk(chunk->cx, chunk->cz)->generated = true;
+    require(world.streaming.generationProgress().completed == 0,
             "guest generation inflated local loading progress");
-    for (int i = 0; i < 20; ++i) world.update({.5, 64, .5}, 3);
-    const auto targetWithGuests=world.generationProgress().total;
-    world.setAdditionalStreamingInterests({});
-    for (int i = 0; i < 20; ++i) world.update({.5, 64, .5}, 3);
-    require(targetWithGuests>0&&world.generationProgress().total==targetWithGuests,
+    for (int i = 0; i < 20; ++i) world.streaming.update({.5, 64, .5}, 3);
+    const auto targetWithGuests=world.streaming.generationProgress().total;
+    world.streaming.setAdditionalStreamingInterests({});
+    for (int i = 0; i < 20; ++i) world.streaming.update({.5, 64, .5}, 3);
+    require(targetWithGuests>0&&world.streaming.generationProgress().total==targetWithGuests,
             "guest interests changed local rendering/loading target");
     require(!contains(-100, -100) && !contains(100, 100),
             "departed guest chunks were retained indefinitely");
     bool rejected = false;
-    try { world.setAdditionalStreamingInterests({{0, 0, 17}}); }
+    try { world.streaming.setAdditionalStreamingInterests({{0, 0, 17}}); }
     catch (const std::invalid_argument&) { rejected = true; }
     require(rejected, "invalid guest render radius accepted");
     Config::RENDER_DISTANCE = previousDistance;

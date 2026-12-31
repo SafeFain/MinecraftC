@@ -39,7 +39,10 @@ Lan::PlayerView playerView(uint64_t id, const std::string& nickname, const Playe
 }
 }
 
-void HostReplication::observe(WorldBlocks& world, DimensionId id) {
+void HostReplication::observe(World& world, DimensionId id) {
+    world.setTransactionSink([this, id](ChunkGroup chunks) {
+        pending[id].push_back(std::move(chunks));
+    });
     world.setBlockMutationCallback([this, id](int x, int z, uint64_t revision, uint32_t slot,
                                              BlockId block, bool persistent) {
         journal.record({id, x, z}, revision, {slot, static_cast<uint16_t>(block)});
@@ -104,7 +107,8 @@ void HostReplication::sendSnapshots(const Frame& frame) {
 
 void HostReplication::publishTransactions(DimensionId id, DimensionSimulation& runtime) {
     auto& world = runtime.world;
-    const auto transactions = world.takeBlockTransactions();
+    std::vector<ChunkGroup> transactions;
+    if (auto batch = pending.extract(id)) transactions = std::move(batch.mapped());
     if (!host.port() || (transactions.empty() && world.pistonMotions().empty())) return;
 
     // Each snapshot contains the final tick. Merge overlapping pushes transitively

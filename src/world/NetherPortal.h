@@ -4,7 +4,7 @@
 #include "game/GameRules.h"
 #include <functional>
 
-class WorldBlocks;
+class World;
 
 struct NetherPortalFrame {
     glm::ivec3 origin{0}; // lower-left interior
@@ -22,7 +22,7 @@ inline bool isPortal(BlockId block) {
     return block==BlockId::NETHER_PORTAL_X||block==BlockId::NETHER_PORTAL_Z;
 }
 std::optional<NetherPortalFrame> find(const Read&,glm::ivec3,bool alongZ,bool activeOnly=false);
-bool ignite(WorldBlocks&,const glm::ivec3&);
-void invalidateAround(WorldBlocks&,const glm::ivec3&);
+bool ignite(World&,const glm::ivec3&);
+void invalidateAround(World&,const glm::ivec3&);
 glm::dvec3 scaledDestination(const glm::dvec3&,DimensionId source);
 }

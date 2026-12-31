@@ -107,10 +107,10 @@ void ChunkMeshPipeline::enqueueMeshBuilds(int maxInFlight) {
     std::vector<Chunk*> candidates;
     int availableSlots = 0;
     const uint64_t currentFluidTick = m_world.currentFluidTick();
-    const auto fluidMeshDeferred = [currentFluidTick](const Chunk* chunk) {
-        if (chunk->fluidRevision() == chunk->fluidMeshRevision()) return false;
-        if (chunk->nonFluidRevision() != chunk->nonFluidMeshRevision()) return false;
-        const uint64_t attempted = chunk->lastFluidMeshAttemptTick();
+    const auto fluidMeshDeferred = [this, currentFluidTick](const Chunk* chunk) {
+        if (chunk->fluidRevision() == meshState(*chunk).fluidMeshRevision()) return false;
+        if (chunk->nonFluidRevision() != meshState(*chunk).nonFluidMeshRevision()) return false;
+        const uint64_t attempted = meshState(*chunk).lastFluidMeshAttemptTick();
         if (attempted == std::numeric_limits<uint64_t>::max() ||
             currentFluidTick < attempted)
             return false;
@@ -119,7 +119,7 @@ void ChunkMeshPipeline::enqueueMeshBuilds(int maxInFlight) {
     m_chunks.withShared([&](ChunkStore& store) {
         int inFlight = 0;
         store.forEachSharedUnlocked([&](const Chunk* chunk) {
-            if (chunk->meshInProgress.load()) ++inFlight;
+            if (meshState(*chunk).meshInProgress.load()) ++inFlight;
         });
         const int workerCount = static_cast<int>(m_threadPool->threadCount());
         const int boundedWorkers = std::max(1,
@@ -133,7 +133,7 @@ void ChunkMeshPipeline::enqueueMeshBuilds(int maxInFlight) {
         active.reserve(store.activeChunks().size());
         for (Chunk* chunk : store.activeChunks()) {
             active.insert(chunk);
-            if (chunk->isDirty() && !chunk->meshInProgress.load() &&
+            if (chunk->isDirty() && !meshState(*chunk).meshInProgress.load() &&
                 chunk->generated.load() &&
                 chunk->lifecycle.load() != Chunk::LifecycleState::Warm &&
                 !fluidMeshDeferred(chunk))
@@ -141,10 +141,10 @@ void ChunkMeshPipeline::enqueueMeshBuilds(int maxInFlight) {
         }
         // Only mesh the near edge speculatively. Distant simulation-only
         // chunks would compete with generation without reaching the screen.
-        const int radius = Config::RENDER_DISTANCE + Config::CHUNK_PREFETCH_AHEAD;
+        const int radius = m_world.renderDistance() + Config::CHUNK_PREFETCH_AHEAD;
         store.forEachSharedUnlocked([&](Chunk* chunk) {
             if (active.count(chunk) != 0 || !chunk->isDirty() ||
-                chunk->meshInProgress.load() || !chunk->generated.load() ||
+                meshState(*chunk).meshInProgress.load() || !chunk->generated.load() ||
                 chunk->lifecycle.load() == Chunk::LifecycleState::Warm ||
                 fluidMeshDeferred(chunk)) return;
             const int64_t dx = int64_t(chunk->cx) - m_world.centerChunkX();
@@ -166,15 +166,16 @@ void ChunkMeshPipeline::enqueueMeshBuilds(int maxInFlight) {
     for (int i = 0; i < enqueueCount; ++i) {
         Chunk* chunkPtr = candidates[static_cast<size_t>(i)];
 
-        chunkPtr->meshInProgress = true;
+        auto& pending = slot(chunkPtr);
+        pending.meshInProgress = true;
         chunkPtr->lifecycle = Chunk::LifecycleState::WaitingForMesh;
         chunkPtr->markClean();  // Mark clean NOW so we don't re-enqueue
         const uint64_t revision = chunkPtr->dataRevision();
         const uint64_t fluidRevision = chunkPtr->fluidRevision();
         const uint64_t nonFluidRevision = chunkPtr->nonFluidRevision();
-        chunkPtr->markFluidMeshAttempt(currentFluidTick);
-        chunkPtr->markPendingFluidMeshRevision(fluidRevision);
-        chunkPtr->markPendingNonFluidMeshRevision(nonFluidRevision);
+        pending.markFluidMeshAttempt(currentFluidTick);
+        pending.markPendingFluidMeshRevision(fluidRevision);
+        pending.markPendingNonFluidMeshRevision(nonFluidRevision);
 
         // Capture a raw pointer — the chunk is owned by the ChunkStore and
         // won't be destroyed while meshInProgress is true
@@ -182,8 +183,8 @@ void ChunkMeshPipeline::enqueueMeshBuilds(int maxInFlight) {
         const int dz = chunkPtr->cz - centerChunkZ;
         const int distance2 = dx * dx + dz * dz;
 
-        m_threadPool->enqueuePriority(
-            [this, chunkPtr, revision, fluidRevision, nonFluidRevision]() {
+        m_tasks.submit(*m_threadPool,
+            [this, chunkPtr, &pending, revision, fluidRevision, nonFluidRevision]() {
                 Perf::Scope trace{"mesh.build"};
                 MeshSnapshot snapshot;
                 bool valid = false;
@@ -191,17 +192,17 @@ void ChunkMeshPipeline::enqueueMeshBuilds(int maxInFlight) {
                     valid = makeMeshSnapshot(store, chunkPtr, snapshot);
                 });
                 if (!valid) {
-                    chunkPtr->meshReady = false;
-                    chunkPtr->meshInProgress = false;
+                    pending.meshReady = false;
                     chunkPtr->markDirty();
+                    pending.meshInProgress = false;
                     return;
                 }
                 if (chunkPtr->dataRevision() != revision ||
                     chunkPtr->fluidRevision() != fluidRevision ||
                     chunkPtr->nonFluidRevision() != nonFluidRevision) {
-                    chunkPtr->meshReady = false;
-                    chunkPtr->meshInProgress = false;
+                    pending.meshReady = false;
                     chunkPtr->markDirty();
+                    pending.meshInProgress = false;
                     return;
                 }
                 auto neighborFunc = [&snapshot](int wx, int wy, int wz) -> BlockId {
@@ -210,14 +211,14 @@ void ChunkMeshPipeline::enqueueMeshBuilds(int maxInFlight) {
                 auto lightFunc = [&snapshot](int wx, int wy, int wz) -> LightSample {
                     return snapshot.sampleLight(wx, wy, wz);
                 };
-                chunkPtr->m_pendingMesh.build(
+                pending.m_pendingMesh.build(
                     chunkPtr->worldX(), chunkPtr->worldZ(),
                     snapshot.targetBlocks.data(), snapshot.columnData(),
-                    neighborFunc, lightFunc, chunkClimate(*chunkPtr, m_world.generator()));
-                chunkPtr->pendingMeshRevision = revision;
+                    neighborFunc, lightFunc, chunkClimate(pending, *chunkPtr, m_world.generator()), chunkPtr->content());
+                pending.pendingMeshRevision = revision;
 
                 // Signal completion
-                chunkPtr->meshReady = true;
+                pending.meshReady = true;
             }, 500000 - distance2);
     }
 }
@@ -234,10 +235,10 @@ void ChunkMeshPipeline::processCompletedMeshes(IChunkMeshDevice* renderer,
         active.reserve(store.activeChunks().size());
         for (Chunk* chunk : store.activeChunks()) {
             active.insert(chunk);
-            if (chunk->meshReady.load()) ready.push_back(chunk);
+            if (meshState(*chunk).meshReady.load()) ready.push_back(chunk);
         }
         store.forEachSharedUnlocked([&](Chunk* chunk) {
-            if (active.count(chunk) == 0 && chunk->meshReady.load())
+            if (active.count(chunk) == 0 && meshState(*chunk).meshReady.load())
                 ready.push_back(chunk);
         });
     });
@@ -250,33 +251,33 @@ void ChunkMeshPipeline::processCompletedMeshes(IChunkMeshDevice* renderer,
     for (int i = 0; i < uploadCount; ++i) {
         Chunk* chunk = ready[static_cast<size_t>(i)];
 
-        if (chunk->pendingMeshRevision.load() != chunk->dataRevision()) {
-            chunk->meshReady = false;
-            chunk->meshInProgress = false;
+        if (slot(chunk).pendingMeshRevision.load() != chunk->dataRevision()) {
+            slot(chunk).meshReady = false;
+            slot(chunk).meshInProgress = false;
             chunk->markDirty();
             continue;
         }
 
-        const size_t bytes = chunk->m_pendingMesh.uploadBytes();
+        const size_t bytes = slot(chunk).m_pendingMesh.uploadBytes();
         if (uploadedBytes > 0 && uploadedBytes + bytes > maxUploadBytes) break;
 
         // Swap pending mesh into active
         {
-            std::lock_guard meshLock(chunk->getMeshMutex());
-            chunk->getMesh().adoptCpuGeometry(chunk->m_pendingMesh);
+            std::lock_guard meshLock(slot(chunk).getMeshMutex());
+            slot(chunk).getMesh().adoptCpuGeometry(slot(chunk).m_pendingMesh);
         }
 
         // Upload on main thread (GL context)
-        renderer->uploadChunkMesh(chunk->getMesh());
+        renderer->uploadChunkMesh(slot(chunk).getMesh());
         uploadedBytes += bytes;
 
-        chunk->meshReady = false;
-        chunk->meshInProgress = false;
-        if (chunk->pendingFluidMeshRevision() == chunk->fluidRevision())
-            chunk->markFluidMeshRevision(chunk->pendingFluidMeshRevision());
-        if (chunk->pendingNonFluidMeshRevision() == chunk->nonFluidRevision())
-            chunk->markNonFluidMeshRevision(
-                chunk->pendingNonFluidMeshRevision());
+        slot(chunk).meshReady = false;
+        slot(chunk).meshInProgress = false;
+        if (slot(chunk).pendingFluidMeshRevision() == chunk->fluidRevision())
+            slot(chunk).markFluidMeshRevision(slot(chunk).pendingFluidMeshRevision());
+        if (slot(chunk).pendingNonFluidMeshRevision() == chunk->nonFluidRevision())
+            slot(chunk).markNonFluidMeshRevision(
+                slot(chunk).pendingNonFluidMeshRevision());
         chunk->lifecycle = Chunk::LifecycleState::Renderable;
     }
 }
@@ -299,13 +300,13 @@ void ChunkMeshPipeline::buildMeshesSync(IChunkMeshDevice* renderer, int maxCount
             };
 
             {
-                std::lock_guard meshLock(chunk->getMeshMutex());
-                ChunkMesh& mesh = chunk->getMesh();
+                std::lock_guard meshLock(slot(chunk).getMeshMutex());
+                ChunkMesh& mesh = slot(chunk).getMesh();
                 mesh.build(
                     chunk->worldX(), chunk->worldZ(),
                     chunk->rawBlocks(),
                     chunk->getColumnMaxYData(),
-                    neighborFunc, lightFunc, chunkClimate(*chunk, m_world.generator())
+                    neighborFunc, lightFunc, chunkClimate(slot(chunk), *chunk, m_world.generator()), chunk->content()
                 );
                 renderer->uploadChunkMesh(mesh);
             }
@@ -336,14 +337,14 @@ void ChunkMeshPipeline::buildAtomicMeshes(IChunkMeshDevice* renderer,const std::
         prepared.build(target->worldX(),target->worldZ(),snapshot.targetBlocks.data(),snapshot.columnData(),
             [&](int x,int y,int z){return snapshot.block(x,y,z);},
             [&](int x,int y,int z){return snapshot.sampleLight(x,y,z);},
-            chunkClimate(*target, m_world.generator()));
+            chunkClimate(slot(target), *target, m_world.generator()), target->content());
         if(target->dataRevision()!=revision){target->markDirty();continue;}
         {
-            std::lock_guard lock(target->getMeshMutex());
-            target->getMesh().adoptCpuGeometry(prepared);
-            renderer->uploadChunkMesh(target->getMesh());
+            std::lock_guard lock(slot(target).getMeshMutex());
+            slot(target).getMesh().adoptCpuGeometry(prepared);
+            renderer->uploadChunkMesh(slot(target).getMesh());
         }
-        target->markClean();target->markFluidMeshRevision(target->fluidRevision());target->markNonFluidMeshRevision(target->nonFluidRevision());
+        target->markClean();slot(target).markFluidMeshRevision(target->fluidRevision());slot(target).markNonFluidMeshRevision(target->nonFluidRevision());
         target->lifecycle=Chunk::LifecycleState::Renderable;
     }
 }
@@ -351,11 +352,12 @@ void ChunkMeshPipeline::buildAtomicMeshes(IChunkMeshDevice* renderer,const std::
 void ChunkMeshPipeline::invalidateGpuMeshes() {
     m_chunks.withShared([&](ChunkStore& store) {
         store.forEachSharedUnlocked([&](Chunk* chunk) {
-            std::lock_guard meshLock(chunk->getMeshMutex());
+            if (!m_slots.contains(chunk)) return;
+            std::lock_guard meshLock(slot(chunk).getMeshMutex());
             if (m_renderer)
-                m_renderer->releaseChunkMesh(chunk->getMesh());
+                m_renderer->releaseChunkMesh(slot(chunk).getMesh());
             else
-                chunk->getMesh().abandonGpuResources();
+                slot(chunk).getMesh().abandonGpuResources();
         });
     });
 }
@@ -363,23 +365,22 @@ void ChunkMeshPipeline::invalidateGpuMeshes() {
 void ChunkMeshPipeline::restoreGpuMeshes() {
     m_chunks.withShared([&](ChunkStore&) {
         for (Chunk* chunk : m_chunks.activeChunks()) {
-            std::lock_guard meshLock(chunk->getMeshMutex());
-            if (!chunk->getMesh().empty() && m_renderer)
-                m_renderer->uploadChunkMesh(chunk->getMesh());
+            if (!m_slots.contains(chunk)) continue;
+            std::lock_guard meshLock(slot(chunk).getMeshMutex());
+            if (!slot(chunk).getMesh().empty() && m_renderer)
+                m_renderer->uploadChunkMesh(slot(chunk).getMesh());
         }
     });
 }
 
 void ChunkMeshPipeline::releaseChunkMesh(Chunk* chunk) {
-    std::lock_guard meshLock(chunk->getMeshMutex());
-    if (m_renderer) m_renderer->releaseChunkMesh(chunk->getMesh());
+    if (!m_slots.contains(chunk)) return;
+    if (m_renderer) m_renderer->releaseChunkMesh(slot(chunk).getMesh());
+    m_slots.erase(chunk);
 }
 
 void ChunkMeshPipeline::releaseAllMeshes() {
     m_chunks.withUnique([&](ChunkStore& store) {
-        store.forEachUniqueUnlocked([this](Chunk* chunk) {
-            std::lock_guard meshLock(chunk->getMeshMutex());
-            if (m_renderer) m_renderer->releaseChunkMesh(chunk->getMesh());
-        });
+        store.forEachUniqueUnlocked([this](Chunk* chunk) { releaseChunkMesh(chunk); });
     });
 }

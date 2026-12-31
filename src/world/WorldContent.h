@@ -2,8 +2,9 @@
 
 #include "plugins/ContentTypes.h"
 
-// Standalone startup input. Install once, before constructing any worlds or
-// stores. Numeric IDs are local to this process. Durable identity uses keys.
+#include "world/ContentContext.h"
+
+// Numeric IDs belong to a snapshot. Durable identity uses namespaced keys.
 struct WorldContent {
     std::vector<std::pair<std::string, std::string>> requirements;
     std::map<uint16_t, Plugins::BlockContent> blocks;
@@ -17,4 +18,4 @@ struct WorldContent {
     std::map<std::string, Plugins::GeneratorContent> generators;
 };
 
-void installWorldContent(WorldContent definitions);
+WorldContentSnapshot freezeWorldContent(WorldContent definitions);

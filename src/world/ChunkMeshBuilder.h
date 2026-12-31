@@ -26,7 +26,8 @@
                const uint16_t* blocks,
                const int columnMaxY[Config::CHUNK_SIZE_X][Config::CHUNK_SIZE_Z],
                NeighborFunc&& getNeighbor, LightFunc&& getLight,
-               const SurfaceClimate* climate)
+               const SurfaceClimate* climate,
+               const Plugins::ContentState& registry)
     {
         clear();
         std::vector<unsigned int> opaqueIndices;
@@ -57,7 +58,7 @@
             BlockId id = static_cast<BlockId>(blocks[localIdx(x, y, z)]);
             if (id == BlockId::AIR) return BlockId::AIR;
 
-            const BlockProperties& props = getBlockProps(id);
+            const BlockProperties& props = getBlockProps(id, registry);
             if (props.shape == RenderShape::Cross ||
                 props.shape == RenderShape::CeilingCross) return BlockId::AIR;
 
@@ -68,15 +69,15 @@
 
             BlockId nid = getNeighbor(nx, ny, nz);
 
-            return shouldRenderCubeFace(id, nid) ? id : BlockId::AIR;
+            return shouldRenderCubeFace(id, nid, registry) ? id : BlockId::AIR;
         };
 
         const auto& surfaceTypes = naturalSurfaceTypes();
         auto surfaceKind = [&](BlockId id, FaceDir face) -> uint8_t {
-            if (id == BlockId::AIR || getBlockProps(id).shape != RenderShape::Cube ||
-                getBlockProps(id).layer != RenderLayer::Opaque || getBlockProps(id).alpha != 1.0f)
+            if (id == BlockId::AIR || getBlockProps(id, registry).shape != RenderShape::Cube ||
+                getBlockProps(id, registry).layer != RenderLayer::Opaque || getBlockProps(id, registry).alpha != 1.0f)
                 return 0;
-            const auto tile = getFaceTextureIndex(id, face);
+            const auto tile = getFaceTextureIndex(id, face, registry);
             return tile < surfaceTypes.size() ? surfaceTypes[tile] : 0;
         };
         struct MaskCell {
@@ -96,9 +97,9 @@
             }
         };
 
-        auto occludesAO = [](BlockId id) {
+        auto occludesAO = [&](BlockId id) {
             if (id == BlockId::AIR) return false;
-            const auto& props = getBlockProps(id);
+            const auto& props = getBlockProps(id, registry);
             return props.shape == RenderShape::Cube &&
                    props.layer == RenderLayer::Opaque;
         };
@@ -212,7 +213,7 @@
                                         const uint8_t kind = surfaceKind(adjacent, face);
                                         const auto outside = pos + normal;
                                         if (kind && kind != 5 && kind != cell.kind &&
-                                            shouldRenderCubeFace(adjacent, getNeighbor(outside.x,outside.y,outside.z)))
+                                            shouldRenderCubeFace(adjacent, getNeighbor(outside.x,outside.y,outside.z), registry))
                                             cell.edges |= static_cast<uint16_t>(kind << shift);
                                     }
                                     shift += 3;
@@ -300,17 +301,17 @@
                         // Using standard Minecraft greedy meshing convention
 
                         MeshVertex vtx[4];
-                        float alpha = getBlockProps(bid).alpha;
+                        float alpha = getBlockProps(bid, registry).alpha;
                         int flatSky=0,flatBlock=0;
                         for(int i=0;i<4;++i){flatSky+=cell.sky[i];flatBlock+=cell.light[i];}
                         const float encodedTile=encodeFlatLight(
-                            static_cast<float>(getFaceTextureIndex(bid,face)),
+                            static_cast<float>(getFaceTextureIndex(bid,face, registry)),
                             static_cast<uint8_t>((flatSky+2)/4),
                             static_cast<uint8_t>((flatBlock+2)/4));
                         for (int i = 0; i < 4; ++i)
                             vtx[i] = {0,0,0, 1.0f, 0.0f, 0.0f, alpha, 0, 0,
                                       encodedTile,
-                                      blockFaceRenderData(bid, face)};
+                                      blockFaceRenderData(bid, face, registry)};
 
                         auto setPos = [&](int vi, float px, float py, float pz) {
                             vtx[vi].px = px; vtx[vi].py = py; vtx[vi].pz = pz;
@@ -393,9 +394,9 @@
 
                         // Push vertices and indices (2 triangles = 6 indices)
                         for (int i = 0; i < 4; ++i) vertices.push_back(vtx[i]);
-                        auto& target = getBlockProps(bid).layer == RenderLayer::Translucent
+                        auto& target = getBlockProps(bid, registry).layer == RenderLayer::Translucent
                             ? translucentIndices : opaqueIndices;
-                        const bool castsShadow = getBlockProps(bid).layer != RenderLayer::Translucent ||
+                        const bool castsShadow = getBlockProps(bid, registry).layer != RenderLayer::Translucent ||
                             bid == BlockId::LEAVES || bid == BlockId::BIRCH_LEAVES ||
                             bid == BlockId::SPRUCE_LEAVES || bid == BlockId::JUNGLE_LEAVES ||
                             bid == BlockId::ACACIA_LEAVES;
@@ -424,7 +425,7 @@
             for (int z = 0; z < Config::CHUNK_SIZE_Z; ++z) {
                 for (int x = 0; x < Config::CHUNK_SIZE_X; ++x) {
                     const BlockId id = static_cast<BlockId>(blocks[localIdx(x, y, z)]);
-                    const RenderShape shape = getBlockProps(id).shape;
+                    const RenderShape shape = getBlockProps(id, registry).shape;
                     if (shape != RenderShape::Slab && shape != RenderShape::Stair &&
                         shape != RenderShape::Spike && shape != RenderShape::Door &&
                         shape != RenderShape::Button && shape != RenderShape::Boxes)
@@ -456,7 +457,7 @@
                         const BlockId neighborId = getNeighbor(
                             chunkWorldX + x + off.x, y + off.y,
                             chunkWorldZ + z + off.z);
-                        const BlockProperties& neighbor = getBlockProps(neighborId);
+                        const BlockProperties& neighbor = getBlockProps(neighborId, registry);
                         if ((!neighbor.solid && neighbor.shape!=RenderShape::Boxes) ||
                             neighbor.layer != RenderLayer::Opaque) return false;
                         const BlockCollisionBoxes neighborBoxes =
@@ -542,7 +543,7 @@
                         auto emitSpikeFace = [&](FaceDir face,
                                                  const glm::vec3 (&p)[4]) {
                             const float tile = encodeFlatLight(
-                                static_cast<float>(getFaceTextureIndex(id, face)),
+                                static_cast<float>(getFaceTextureIndex(id, face, registry)),
                                 static_cast<uint8_t>(std::round(sampled.x * 15.0f)),
                                 static_cast<uint8_t>(std::round(sampled.y * 15.0f)));
                             const unsigned int base =
@@ -631,7 +632,7 @@
                         const bool redTorch = torch && Redstone::native(id);
                         const bool shaft = redTorch && box.max.y <= .5f;
                         const float tile = encodeFlatLight(
-                            static_cast<float>(getFaceTextureIndex(shaft ? BlockId::PLANKS : id, face)),
+                            static_cast<float>(getFaceTextureIndex(shaft ? BlockId::PLANKS : id, face, registry)),
                             static_cast<uint8_t>(std::round(sampled.x * 15.0f)),
                             static_cast<uint8_t>(std::round(sampled.y * 15.0f)));
                         const unsigned int base =
@@ -662,13 +663,13 @@
                                 }
                             }
                             vertices.push_back({p[i].x,p[i].y,p[i].z,1.0f,
-                                sampled.x,sampled.y,getBlockProps(id).alpha,tex.x,tex.y,tile,
+                                sampled.x,sampled.y,getBlockProps(id, registry).alpha,tex.x,tex.y,tile,
                                 static_cast<float>(face)});
                         }
-                        auto& indices=getBlockProps(id).layer==RenderLayer::Translucent?translucentIndices:opaqueIndices;
+                        auto& indices=getBlockProps(id, registry).layer==RenderLayer::Translucent?translucentIndices:opaqueIndices;
                         for (unsigned int index : {0u,1u,2u,0u,2u,3u}) {
                             indices.push_back(base + index);
-                            if(getBlockProps(id).layer!=RenderLayer::Translucent)shadowIndices.push_back(base + index);
+                            if(getBlockProps(id, registry).layer!=RenderLayer::Translucent)shadowIndices.push_back(base + index);
                         }
                     };
                     if(shape==RenderShape::Boxes) {
@@ -714,8 +715,8 @@
                     const float h10 = cornerHeight(x + 1, z);
                     const float h01 = cornerHeight(x, z + 1);
                     const float h11 = cornerHeight(x + 1, z + 1);
-                    const float baseTile = static_cast<float>(getFaceTextureIndex(id, FaceDir::TOP));
-                    const float alpha = getBlockProps(id).alpha;
+                    const float baseTile = static_cast<float>(getFaceTextureIndex(id, FaceDir::TOP, registry));
+                    const float alpha = getBlockProps(id, registry).alpha;
                     const glm::vec2 sampled=normalizedLight(x,y,z);
                     const float sky=sampled.x;
                     const float light = lava ? 1.0f : sampled.y;
@@ -761,7 +762,7 @@
                         const BlockId neighbor = getNeighbor(wx, wy, wz);
                         if ((lava && isLava(neighbor)) || (!lava && isWater(neighbor)))
                             return false;
-                        return !isSolid(neighbor);
+                        return !isSolid(neighbor, registry);
                     };
                     if (visibleSide(chunkWorldX+x, y, chunkWorldZ+z-1)) {
                         const glm::vec3 p[4] = {{x1,y0+h10,z0},{x1,y0,z0},
@@ -784,7 +785,7 @@
                         emit(FaceDir::LEFT, p);
                     }
                     const BlockId below = getNeighbor(chunkWorldX+x, y-1, chunkWorldZ+z);
-                    if (!isSolid(below) && !same(chunkWorldX+x, y-1, chunkWorldZ+z)) {
+                    if (!isSolid(below, registry) && !same(chunkWorldX+x, y-1, chunkWorldZ+z)) {
                         const glm::vec3 p[4] = {{x0,y0,z1},{x0,y0,z0},
                                                 {x1,y0,z0},{x1,y0,z1}};
                         emit(FaceDir::BOTTOM, p);
@@ -798,7 +799,7 @@
         auto emitCrossPlane = [&](float x0, float z0, float x1, float z1,
                                   float y, float sky, const BlockProperties& props) {
             unsigned int base = static_cast<unsigned int>(vertices.size());
-            const float baseTile = static_cast<float>(getFaceTextureIndex(props.id, FaceDir::FRONT));
+            const float baseTile = static_cast<float>(getFaceTextureIndex(props.id, FaceDir::FRONT, registry));
             constexpr float CROSS_FACE = 6.0f;
             const glm::vec2 sampled=normalizedLight(static_cast<int>(x0),
                 static_cast<int>(y),static_cast<int>(z0));
@@ -824,7 +825,7 @@
             for (int z = 0; z < Config::CHUNK_SIZE_Z; ++z) {
                 for (int x = 0; x < Config::CHUNK_SIZE_X; ++x) {
                     BlockId id = static_cast<BlockId>(blocks[localIdx(x, y, z)]);
-                    const BlockProperties& props = getBlockProps(id);
+                    const BlockProperties& props = getBlockProps(id, registry);
                     if (props.shape != RenderShape::Cross &&
                         props.shape != RenderShape::CeilingCross) continue;
                     float fx = static_cast<float>(x);

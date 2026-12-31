@@ -169,7 +169,7 @@ void GameUiController::render(
         if (session.showSimulationStats && !session.joiningLan() &&
             !session.metadata().gameRules.boolean(GameRuleId::ReducedDebugInfo)) {
             const auto stats=session.simulationStats();
-            const auto& world=session.worldState();
+            const auto& world=session.worldDiagnostics();
             const auto& counts=world.updateStats();
             const auto decimal=[](double v) {
                 const auto s=std::to_string(v);
@@ -202,7 +202,7 @@ void GameUiController::render(
             }
             const auto pos=session.presentedPlayer().getPosition();
             for(int z=-4;z<=4;++z)for(int x=-4;x<=4;++x) {
-                const auto pressure=world.timerPressure(World::worldToChunkX(pos.x)+x,World::worldToChunkZ(pos.z)+z);
+                const auto pressure=world.timerPressure(ChunkCoordinates::worldToChunkX(pos.x)+x,ChunkCoordinates::worldToChunkZ(pos.z)+z);
                 const float t=std::min(1.f,std::log2(1.f+float(pressure))/8);
                 renderer.drawRect(8.f+(x+4)*9,float(uiHeight)-180.f-(z+4)*9,8,8,
                     glm::vec4(.1f+.9f*t,.23f+.42f*t,.36f*(1-t),.85f));

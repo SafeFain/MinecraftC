@@ -950,29 +950,29 @@ std::vector<const CraftingRecipe*> availableCraftingRecipes(
     return result;
 }
 
-const SmeltingRecipe* findSmeltingRecipe(ItemId input) {
-    for (const auto& entry : Plugins::content().smelting)
+const SmeltingRecipe* findSmeltingRecipe(ItemId input, const Plugins::ContentState& registry) {
+    for (const auto& entry : registry.smelting)
         if (entry.second.input == input) return &entry.second;
     for (size_t i=0;i<SMELTING.size();++i) {
         const auto key="minecraftc:smelting_"+std::to_string(i);
-        const auto& removed=Plugins::content().removeSmelting;
-        if (SMELTING[i].output.id!=ItemId::EMPTY&&Plugins::availableItem(input)&&Plugins::availableItem(SMELTING[i].output.id)&&SMELTING[i].input==input && std::find(removed.begin(),removed.end(),key)==removed.end()) return &SMELTING[i];
+        const auto& removed=registry.removeSmelting;
+        if (SMELTING[i].output.id!=ItemId::EMPTY&&Plugins::availableItem(input, registry)&&Plugins::availableItem(SMELTING[i].output.id, registry)&&SMELTING[i].input==input && std::find(removed.begin(),removed.end(),key)==removed.end()) return &SMELTING[i];
     }
-    for (const auto& [key, recipe] : Plugins::content().smeltingV1)
+    for (const auto& [key, recipe] : registry.smeltingV1)
         if (recipe.input == input) return &recipe;
     return nullptr;
 }
 
-uint16_t fuelTicks(ItemId fuel) {
+uint16_t fuelTicks(ItemId fuel, const Plugins::ContentState& registry) {
     if(fuel==ItemId::CRIMSON_PLANKS||fuel==ItemId::WARPED_PLANKS||(fuel>=ItemId::CRIMSON_DOOR&&fuel<=ItemId::WARPED_STAIRS))return 0;
-    if(const auto* b=Plugins::itemBehavior(fuel))if(b->fields&MC_ITEM_FUEL)return static_cast<uint16_t>(b->fuel);
+    if(const auto* b=Plugins::itemBehavior(fuel, registry))if(b->fields&MC_ITEM_FUEL)return static_cast<uint16_t>(b->fuel);
     if(isWoodPlankItem(fuel)) return 300;
     if(fuel>=ItemId::OAK_DOOR && fuel<=ItemId::ACACIA_DOOR)return 200;
     if(fuel>=ItemId::OAK_BUTTON && fuel<=ItemId::ACACIA_BUTTON)return 100;
     if (fuel == ItemId::COAL) return 1600;
     if (fuel == ItemId::STICK) return 100;
     if (fuel == ItemId::OAK_PLANKS) return 300;
-    const auto& props = getItemProps(fuel);
+    const auto& props = getItemProps(fuel, registry);
     if (props.tool != ToolKind::None && props.tier == ToolTier::Wood) return 200;
     return 0;
 }
@@ -1009,12 +1009,12 @@ float durabilityRemaining(const ItemStack& stack) {
     return std::clamp(1.0f - static_cast<float>(stack.damage) / maximum, 0.0f, 1.0f);
 }
 
-std::string smeltingRecipeKey(const SmeltingRecipe& recipe) {
-    for (const auto& entry : Plugins::content().smelting)
+std::string smeltingRecipeKey(const SmeltingRecipe& recipe, const Plugins::ContentState& registry) {
+    for (const auto& entry : registry.smelting)
         if (&entry.second == &recipe) return entry.first;
     for (size_t i=0;i<SMELTING.size();++i)
         if (&SMELTING[i] == &recipe) return "minecraftc:smelting_"+std::to_string(i);
-    for (const auto& [key, entry] : Plugins::content().smeltingV1)
+    for (const auto& [key, entry] : registry.smeltingV1)
         if (&entry == &recipe) return key;
     throw std::runtime_error("Unregistered smelting recipe");
 }

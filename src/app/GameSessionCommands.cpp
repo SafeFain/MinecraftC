@@ -26,8 +26,8 @@ GameSession::CommandResult GameSession::executeCommand(
                 loadingGenerationComplete = false;
                 loadingNewWorld = false;
             }
-            world().update(player.getPosition());
-            world().enqueueGeneration();
+            world().streaming.update(player.getPosition());
+            world().streaming.enqueueGeneration();
             worldLoadingStarted = now;
         },
         [this, now](DimensionId target) { return switchDimension(target, now); }

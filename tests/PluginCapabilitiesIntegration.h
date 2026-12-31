@@ -102,7 +102,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         Plugins::actionDispatcher()=[&](uint64_t id,const std::string& key){return hostSession.pluginExecuteAction(id,key);};
         check(hostSession.openLanRoom(0,2,true),"capability LAN host opens");clientSession.configureLod({false,16,LodAggressiveness::PowerSaver,LodPrecision::Low});
         check(clientSession.joinLanRoom("::1",hostSession.lanPort(),0),"capability LAN join");
-        double now=0;auto pump=[&]{now+=.005;hostSession.pollLan(now);clientSession.pollLan(now);SessionScenario::world(clientSession).processCompletedGenerations();std::this_thread::sleep_for(std::chrono::milliseconds(1));};
+        double now=0;auto pump=[&]{now+=.005;hostSession.pollLan(now);clientSession.pollLan(now);SessionScenario::world(clientSession).streaming.processCompletedGenerations();std::this_thread::sleep_for(std::chrono::milliseconds(1));};
         for(int i=0;i<500&&!clientSession.lanWorldReady();++i)pump();
         check(clientSession.lanWorldReady(),"capability LAN ready");
         const auto peer=SessionScenario::replicaPeer(clientSession);auto& guest=SessionScenario::guest(hostSession,peer);

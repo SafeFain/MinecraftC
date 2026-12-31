@@ -3,7 +3,7 @@
 #include "world/RedstoneBlocks.h"
 #include "game/SurvivalRules.h"
 #include "game/NetherProgression.h"
-bool tickFurnace(BlockEntity& entity);
+bool tickFurnace(BlockEntity& entity, const Plugins::ContentState& registry = Plugins::content());
 
 inline std::optional<BlockEntityType> blockEntityTypeForBlock(BlockId block) {
     if(const auto state=Redstone::blockState(block)) {

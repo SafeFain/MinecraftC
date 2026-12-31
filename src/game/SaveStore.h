@@ -4,6 +4,7 @@
 #include "game/WorldCompatibility.h"
 #include "game/WorldMetadata.h"
 #include "world/WorldStorage.h"
+#include "world/ContentContext.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -24,6 +25,7 @@ public:
     explicit SaveStore(std::filesystem::path worldDirectory,
                        SaveReadPolicy policy = SaveReadPolicy::Strict,
                        std::vector<PluginCompatibilityIssue>* issues = nullptr);
+    SaveStore(std::filesystem::path worldDirectory, ContentContext content);
     WorldCompatibilityReport inspectCompatibility() const;
     // Convert one known durable partition, or copy a private file unchanged.
     void recoverFileTo(const std::filesystem::path& relative, const std::filesystem::path& destination) const;
@@ -68,6 +70,7 @@ private:
     std::shared_ptr<std::mutex> m_pistonMutex=std::make_shared<std::mutex>();
     void writePistonJournal(const std::filesystem::path&,const std::vector<Redstone::PistonMotion>&) const;
     std::vector<Redstone::PistonMotion> readPistonJournal(const std::filesystem::path&) const;
+    ContentContext m_content;
     std::filesystem::path m_worldDirectory;
     SaveReadPolicy m_policy;
     std::vector<PluginCompatibilityIssue>* m_issues;

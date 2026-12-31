@@ -1,4 +1,5 @@
 #pragma once
+#include "world/ChunkMeshState.h"
 #include "player/PlayerRenderer.h"
 #include <chrono>
 #include <cstdlib>
@@ -96,20 +97,21 @@ inline int naturalTextureVulkanSmoke(Window& window,VulkanRenderer& renderer,
         auto generator=std::make_unique<WorldGenerator>(645108391);
         auto left=std::make_unique<Chunk>(-1,-1);
         auto right=std::make_unique<Chunk>(0,-1);
-        const auto* a=chunkClimate(*left,*generator);
-        const auto* b=chunkClimate(*right,*generator);
-        if(!a||!b||a!=chunkClimate(*left,*generator))
+        ChunkMeshState leftMesh, rightMesh, reloadMesh;
+        const auto* a=chunkClimate(leftMesh, *left,*generator);
+        const auto* b=chunkClimate(rightMesh, *right,*generator);
+        if(!a||!b||a!=chunkClimate(leftMesh, *left,*generator))
             throw std::runtime_error("Missing or uncached Overworld climate");
         for(int z=0;z<=16;++z){
             if(a->encode(16,180,float(z),1,0)!=b->encode(0,180,float(z),1,0))
                 throw std::runtime_error("Climate seam at negative chunk boundary");
         }
         auto reload=std::make_unique<Chunk>(-1,-1);
-        const auto* again=chunkClimate(*reload,*generator);
+        const auto* again=chunkClimate(reloadMesh, *reload,*generator);
         if(!again||a->encode(7,180,9,3,0)!=again->encode(7,180,9,3,0))
             throw std::runtime_error("Climate changed on reload");
         generator=std::make_unique<WorldGenerator>(645108391,WorldType::Normal,DimensionId::Nether);
-        if(chunkClimate(*left,*generator))
+        if(chunkClimate(leftMesh, *left,*generator))
             throw std::runtime_error("Overworld climate leaked into Nether");
     }
     bool borderStone=true;

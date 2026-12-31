@@ -54,10 +54,10 @@ void pluginCase(std::string_view mode, const std::filesystem::path& path) {
         registry.validBlocks[raw] = registry.validItems[raw] = 1;
     }
     Plugins::freezeContent();
-#else
-    installWorldContent(std::move(content));
-#endif
     SaveStore store(path);
+#else
+    SaveStore store(path, freezeWorldContent(std::move(content)));
+#endif
     if (mode == "missing") return verifyRejected(store);
     constexpr auto version = WorldGenContext::GENERATION_VERSION;
     if (writing) {
@@ -108,6 +108,26 @@ int main(int argc, char** argv) try {
         return 0;
     }
     TestSupport::TemporaryDirectory directory;
+#ifndef WORLD_CLIENT_FIXTURE
+    // Interleave worlds using the same ID for different keys. A worker copy
+    // must retain its own palette even after the original store is destroyed.
+    auto palette = [](uint16_t id, const char* key) {
+        WorldContent content;
+        content.blocks[id].key = key;
+        return freezeWorldContent(std::move(content));
+    };
+    const auto root = directory.path();
+    const auto lamp = palette(4096, "sample:lamp");
+    const auto stone = palette(4096, "sample:stone");
+    SaveStore(root / "a", lamp).saveChunkOverrides(0, 0, {{0, BlockId(4096)}});
+    auto worker = SaveStore(root / "a", palette(4100, "sample:lamp")).workerSession();
+    SaveStore(root / "b", stone).saveChunkOverrides(0, 0, {{0, BlockId(4096)}});
+    require(worker->loadChunkOverrides(0, 0).at(0).block == BlockId(4100), "Worker lost palette");
+    bool refused = false;
+    try { (void)SaveStore(root / "b", lamp).loadChunkOverrides(0, 0); }
+    catch (const std::runtime_error&) { refused = true; }
+    require(refused, "Same numeric ID bypassed namespaced content checks");
+#endif
     SaveStore store(directory.path());
     store.saveChunkOverrides(-1, 2, {{17, BlockId::STONE}});
     require(store.loadChunkOverrides(-1, 2).at(0).block == BlockId::STONE, "Round trip");

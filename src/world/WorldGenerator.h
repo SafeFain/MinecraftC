@@ -55,7 +55,7 @@ public:
     explicit WorldGenerator(uint64_t seed = 1234567890ULL,
                              WorldType worldType = WorldType::Normal,
                              DimensionId dimension = DimensionId::Overworld,
-                             Plugins::GenerationConfig config = {});
+                             Plugins::GenerationConfig config = {}, ContentContext content = {});
 
     // ── Singleton chunk generation (fallback) ────────────────────────────
     void generate(Chunk& chunk,
@@ -118,6 +118,7 @@ public:
         return isNether() ? NetherGenerator::VERSION : m_dimension==DimensionId::Heaven ? HEAVEN_GENERATION_VERSION :
                             WorldGenContext::GENERATION_VERSION;
     }
+    const auto& content() const { return m_content.state(); }
     const Plugins::GenerationConfig& generationConfig() const {return m_pluginConfig;}
     bool customGenerator() const {return !m_pluginConfig.generator.empty();}
     BlockId samplePluginBlock(int x,int y,int z) const;
@@ -155,6 +156,7 @@ private:
     std::optional<NetherStructure> locateOverworldPortal(int,int,int) const;
     void generatePluginChunk(Chunk&) const;
     void applyPluginModifiers(Chunk&) const;
+    ContentContext m_content;
     Plugins::GenerationConfig m_pluginConfig;
     uint64_t m_seed;
     WorldType m_worldType = WorldType::Normal;

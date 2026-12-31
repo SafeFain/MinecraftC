@@ -40,7 +40,7 @@ inline int run() {
               "P1 environment intensity differs from independent frozen reference");
     }
     for(uint64_t seed:{123ULL,987654321ULL,0xffffffffffffffffULL}) {
-        World world;world.resetForNewSeed(seed,WorldType::Normal,DimensionId::Heaven);
+        WorldRuntime world;world.resetForNewSeed(seed,WorldType::Normal,DimensionId::Heaven);
         FrozenHeavenReference::FrozenHeavenV9 generator(WorldGenContext(seed).derive(0x484556454E5F5345ULL));
         WorldGenerator runtime(seed,WorldType::Normal,DimensionId::Heaven);
         std::set<std::pair<int,int>> locations;

@@ -263,14 +263,14 @@ int main(int argc, char** argv) try {
         Config::RENDER_DISTANCE = 0;
         const auto emptyRoot = root / "empty-entity-stream";
         SaveStore store(emptyRoot);
-        World world;
+        WorldRuntime world;
         EntityManager entities(world);
         entities.setSaveStore(&store);
-        world.update({0.5, 64.0, 0.5}, 1);
+        world.streaming.update({0.5, 64.0, 0.5}, 1);
         Chunk* chunk = world.getChunk(0, 0);
         chunk->generated = true;
         entities.syncChunks();
-        world.update({16.5, 64.0, 0.5}, 1);
+        world.streaming.update({16.5, 64.0, 0.5}, 1);
         entities.syncChunks();
         require(!std::filesystem::exists(
                     emptyRoot / "entities" / "e.0.0.bin") &&
@@ -642,6 +642,43 @@ int main(int argc, char** argv) try {
                 "superflat spawn is directly above the grass layer");
         drainGeneration(flat);
         flat.leaveWorld();
+
+        // Reopen an interrupted push through the real dimension manager.
+        SaveStore files(root / "flat-saves" / id);
+        Redstone::PistonMotion pending;
+        pending.id = 1;
+        pending.base = {-1, 210, 8};
+        pending.piston.facing = Redstone::Face::East;
+        pending.age = 1;
+        pending.moves.push_back({{0, 210, 8}, {1, 210, 8}, static_cast<uint16_t>(BlockId::STONE)});
+        files.savePistonMotion(pending);
+        flat.startWorld(id, false, clock.now());
+        auto& terrain = SessionScenario::world(flat);
+        require(terrain.pistonMotions().size() == 1 && terrain.pistonReserved({-1, 210, 8}) &&
+                terrain.pistonReserved({1, 210, 8}), "dimension open missed journal reservations");
+        const int distance = Config::RENDER_DISTANCE;
+        Config::RENDER_DISTANCE = 1;
+        terrain.streaming.update({0.5, 70.0, 8.5}, 16);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        do {
+            terrain.streaming.enqueueGeneration();
+            terrain.streaming.waitForInitialGeneration(5);
+            terrain.streaming.processCompletedGenerations();
+        } while ((!terrain.getLoadedBlock(-1, 210, 8) || !terrain.getLoadedBlock(1, 210, 8)) &&
+                 std::chrono::steady_clock::now() < deadline);
+        Config::RENDER_DISTANCE = distance;
+        while (!terrain.tickInteractiveBlocks([](const auto&) { return false; }, {}))
+            require(std::chrono::steady_clock::now() < deadline, "journal recovery timed out");
+        require(terrain.pistonMotions().empty() && !terrain.pistonReserved({1, 210, 8}) &&
+                terrain.getBlock(1, 210, 8) == BlockId::STONE && files.loadPistonMotions().empty(),
+                "recovered push did not commit before journal removal");
+        const auto saved = files.loadChunkOverrides(0, 0);
+        const auto target = 1u + 8u * 16 + Config::worldYToStorageY(210) * 256;
+        require(std::any_of(saved.begin(), saved.end(), [&](const BlockOverride& edit) {
+            return edit.localIndex == target && edit.block == BlockId::STONE;
+        }), "recovered push did not reach the destination partition");
+        drainGeneration(flat);
+        flat.leaveWorld();
     }
 
     {
@@ -655,7 +692,7 @@ int main(int argc, char** argv) try {
         runCommand(dimensions, localization, "/gamerule DayNightDuration 73");
         SessionScenario::markTerrainReady(dimensions);
         SessionScenario::setNight(dimensions);
-        World* retainedOverworld = &SessionScenario::world(dimensions);
+        WorldRuntime* retainedOverworld = &SessionScenario::world(dimensions);
         retainedOverworld->setBlock(0, 200, 0, BlockId::DIAMOND_ORE);
         SessionScenario::entities(dimensions).spawnItem({.5, 202, .5}, {ItemId::DIAMOND, 1, 0});
         const uint64_t retainedItem = dimensions.entityState().entities().back().id;
@@ -687,7 +724,7 @@ int main(int argc, char** argv) try {
         SessionScenario::markTerrainReady(dimensions);
         SessionScenario::setDay(dimensions);
         auto& heavenWorld=SessionScenario::world(dimensions);
-        heavenWorld.update({8.5,128.01,-3.5});heavenWorld.enqueueGeneration();heavenWorld.waitForInitialGeneration(1500);heavenWorld.processCompletedGenerations(false);
+        heavenWorld.streaming.update({8.5,128.01,-3.5});heavenWorld.streaming.enqueueGeneration();heavenWorld.streaming.waitForInitialGeneration(1500);heavenWorld.streaming.processCompletedGenerations(false);
         heavenWorld.setBlock(8,127,-4,BlockId::STONE);
         heavenWorld.setBlock(8,128,-4,BlockId::AIR);heavenWorld.setBlock(8,129,-4,BlockId::AIR);
         const auto groundedHeaven=SessionScenario::setHeavenSafePosition(dimensions, {8, 128, -4});
@@ -718,7 +755,7 @@ int main(int argc, char** argv) try {
     {
         // Milestone B: the entity simulation owns no renderer or model stack.
         // A no-op presentation must still support update, persistence and copy.
-        World world;
+        WorldRuntime world;
         Player noRenderPlayer(world);
         EntityManager noRenderEntities(world);
         NullEntityPresentation presentation;

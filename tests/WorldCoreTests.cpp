@@ -1,6 +1,6 @@
 #include "TestSupport.h"
 #include "threading/ThreadPool.h"
-#include "world/World.h"
+#include "world/WorldRuntime.h"
 #include "world/WorldContent.h"
 #include "world/WorldStorage.h"
 
@@ -17,6 +17,10 @@ public:
         ReadFailure() : std::runtime_error("Injected durable partition error") {}
     };
     bool failReads = false;
+    struct WriteFailure : std::runtime_error {
+        WriteFailure() : std::runtime_error("Injected durable write failure") {}
+    };
+    mutable bool failNextWrite = false;
     std::shared_ptr<const IWorldStorage> workerSession() const override { return shared_from_this(); }
     const std::filesystem::path& worldDirectory() const override { return root; }
     void indexNetherPortal(const glm::ivec3&) const override {}
@@ -27,6 +31,10 @@ public:
     }
     void saveChunkOverrides(int x, int z, const std::vector<BlockOverride>& edits) const override {
         std::lock_guard lock(mutex);
+        if (failNextWrite && x == -1 && z == 1) {
+            failNextWrite = false;
+            throw WriteFailure();
+        }
         saved[{x,z}].overrides = edits;
     }
     void saveBlockEntities(int x, int z, const std::vector<PersistedBlockEntity>& entities,
@@ -70,7 +78,7 @@ int main() try {
     invalid.entities[5000].key = "sample:native";
     invalid.entities[5000].callback = [](uint32_t, const MC_EntitySnapshot&, MC_EntityIntent&) {};
     bool rejected = false;
-    try { installWorldContent(std::move(invalid)); }
+    try { freezeWorldContent(std::move(invalid)); }
     catch (const std::invalid_argument&) { rejected = true; }
     require(rejected, "Native code accepted in a standalone registry");
 
@@ -81,14 +89,31 @@ int main() try {
     lamp.name = "Lamp";
     lamp.emission = 13;
     lamp.properties.solid = true;
-    installWorldContent(std::move(content));
-    rejected = false;
-    try { installWorldContent({}); }
-    catch (const std::logic_error&) { rejected = true; }
-    require(rejected, "Frozen definitions were replaced");
+    auto lights = freezeWorldContent(std::move(content));
+    WorldContent other;
+    auto& stone = other.blocks[Plugins::FIRST_CONTENT_ID];
+    stone.key = "other:stone";
+    stone.name = "Stone";
+    stone.properties.solid = true;
+    auto rocks = freezeWorldContent(std::move(other));
+    require(lights->blocks.at(4096).emission == 13 && rocks->blocks.at(4096).emission == 0,
+            "Freezing another registry changed existing content");
     ThreadPool pool(2);
+    // Pausing unrelated work must not stall an instance reset or teardown.
+    std::promise<void> release;
+    auto unrelated = pool.enqueue([ready = release.get_future().share()] { ready.wait(); });
+    auto close = std::async(std::launch::async, [&] {
+        WorldRuntime temporary(rocks);
+        temporary.setThreadPool(&pool);
+        temporary.resetForNewSeed(37);
+    });
+    const auto status = close.wait_for(std::chrono::seconds(3));
+    release.set_value();
+    unrelated.get();
+    close.get();
+    require(status == std::future_status::ready, "World drained unrelated work");
     auto storage = std::make_shared<MemoryStorage>();
-    World world;
+    WorldRuntime world(lights);
     world.setSaveStore(storage.get());
     world.setThreadPool(&pool);
     world.resetForNewSeed(999, WorldType::Superflat);
@@ -97,22 +122,31 @@ int main() try {
             !read.getLoadedBlock(-1, 80, 16) && !world.findResidentChunk(-1, 1),
             "Reading an unknown negative chunk must not allocate it");
     Config::RENDER_DISTANCE = 0;
-    const auto load = [&] {
-        world.update({-8.5, 64.0, 20.5}, 1);
+    const auto load = [&](WorldRuntime& terrain) {
+        terrain.streaming.update({-8.5, 64.0, 20.5}, 1);
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
         do {
-            world.enqueueGeneration();
-            world.waitForInitialGeneration(5);
-            world.processCompletedGenerations();
-            if (world.isGeneratedAt(-8, 20)) return;
+            terrain.streaming.enqueueGeneration();
+            terrain.streaming.waitForInitialGeneration(5);
+            terrain.streaming.processCompletedGenerations();
+            if (terrain.isGeneratedAt(-8, 20)) return;
         } while (std::chrono::steady_clock::now() < deadline);
         throw std::runtime_error("Chunk loading timed out");
     };
-    load();
+    load(world);
     require(read.getLoadedBlock(-8, 210, 20) == BlockId::AIR, "Generated air");
     IPlayerWorld& player = world;
     player.setBlock(-8, 210, 20, static_cast<BlockId>(Plugins::FIRST_CONTENT_ID));
     require(world.getBlockLight(-8, 210, 20) == 13, "Registry emission");
+    {
+        WorldRuntime second(rocks);
+        second.setThreadPool(&pool);
+        second.resetForNewSeed(999, WorldType::Superflat);
+        load(second);
+        second.setBlock(-8, 210, 20, static_cast<BlockId>(Plugins::FIRST_CONTENT_ID));
+        require(second.getBlockLight(-8, 210, 20) == 0 && world.getBlockLight(-8, 210, 20) == 13,
+                "Two worlds resolved the same number through the same registry");
+    }
     player.setBlock(-8, 210, 20, BlockId::STONE);
     require(world.getBlockLight(-8, 210, 20) == 0, "Light removal");
     ButtonState button;
@@ -121,20 +155,30 @@ int main() try {
     require(player.placeButton({-8, 211, 20}, button) &&
             player.activateButton({-8, 211, 20}), "Button placement");
     world.tickInteractiveBlocks([](const auto&) { return false; });
+    storage->failNextWrite = true;
+    bool retried = false;
     // A generated chunk remains pinned until its asynchronous cache write
     // has been acknowledged by the owner thread.
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     do {
-        world.enqueueGeneration();
-        world.processCompletedGenerations();
-        world.update({300.5, 64.0, 20.5}, 1);
+        world.streaming.enqueueGeneration();
+        world.streaming.processCompletedGenerations();
+        try {
+            world.streaming.update({300.5, 64.0, 20.5}, 1);
+        } catch (const MemoryStorage::WriteFailure&) {
+            require(!retried && world.findResidentChunk(-1, 1) &&
+                    read.getBlock(-8, 210, 20) == BlockId::STONE &&
+                    world.hasModifiedChunks(), "Write failure discarded resident edits");
+            retried = true;
+        }
         if (!world.findResidentChunk(-1, 1)) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     } while (std::chrono::steady_clock::now() < deadline);
+    require(retried, "Retirement skipped the failing write");
     require(!world.findResidentChunk(-1, 1), "Old resident was not retired");
     const auto saved = storage->loadChunkLoadBundle(-1, 1, 0, 0);
     require(!saved.overrides.empty() && !saved.blockEntities.empty(), "Retirement lost durable edits");
-    load();
+    load(world);
     require(read.getBlock(-8, 210, 20) == BlockId::STONE &&
             decodeButton(read.getBlock(-8, 211, 20), button) && button.pressed, "Button reload");
     for (int i = 0; i < 32; ++i)
@@ -147,7 +191,7 @@ int main() try {
     world.resetForNewSeed(999, WorldType::Superflat);
     storage->failReads = true;
     rejected = false;
-    try { load(); }
+    try { load(world); }
     catch (const MemoryStorage::ReadFailure&) { rejected = true; }
     require(rejected && !world.isGeneratedAt(-8, 20), "Read error published an unmodified chunk");
     return 0;
