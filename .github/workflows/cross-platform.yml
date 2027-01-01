@@ -26,7 +26,7 @@ jobs:
         run: |
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             git show HEAD^1:VERSION > "$RUNNER_TEMP/previous-version"
-            cmake -DPREVIOUS_VERSION_FILE="$RUNNER_TEMP/previous-version" -P tools/ci_version.cmake
+            cmake -DREQUIRE_VERSION_BUMP=ON -DPREVIOUS_VERSION_FILE="$RUNNER_TEMP/previous-version" -P tools/ci_version.cmake
             echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
           else
             cmake -P tools/ci_version.cmake

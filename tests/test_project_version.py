@@ -12,7 +12,8 @@ CMAKE = "cmake"
 
 
 class ProjectVersionTests(unittest.TestCase):
-    def parse(self, version, ref="refs/heads/main", ref_name="main", previous=None):
+    def parse(self, version, ref="refs/heads/main", ref_name="main", previous=None,
+              require_bump=False):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             version_file = directory / "VERSION"
@@ -22,6 +23,8 @@ class ProjectVersionTests(unittest.TestCase):
             environment = dict(os.environ, GITHUB_REF=ref, GITHUB_REF_NAME=ref_name,
                                GITHUB_OUTPUT=str(output_file), GITHUB_ENV=str(env_file))
             args = [CMAKE, f"-DMINECRAFTC_VERSION_FILE={version_file}"]
+            if require_bump:
+                args.append("-DREQUIRE_VERSION_BUMP=ON")
             if previous is not None:
                 old = directory / "previous"
                 old.write_text(previous + "\n", encoding="utf-8")
@@ -113,6 +116,21 @@ class ProjectVersionTests(unittest.TestCase):
         result, values = self.parse("1.5.0-rc.2", previous="1.5.0-release")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(values, {})
+
+    def test_pr_requires_a_higher_version_than_its_base(self):
+        base = "1.5.0-rc.2"
+        for previous, version in [(None, base), (base, base), (base, "1.5.0-rc.1"),
+                                  ("1.5.0-release", "1.5.0-release")]:
+            with self.subTest(previous=previous, version=version):
+                result, values = self.parse(version, previous=previous, require_bump=True)
+                self.assertNotEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(values, {})
+        for previous, version in [(base, "1.5.0-rc.3"), (base, "1.5.0-release"),
+                                  ("1.5.0-release", "1.5.1-release")]:
+            with self.subTest(previous=previous, version=version):
+                result, values = self.parse(version, previous=previous, require_bump=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(values["changed"], "true")
 
     def test_crlf_version_files(self):
         values = self.valid("1.3.4-beta.2\r")
