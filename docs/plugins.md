@@ -26,8 +26,9 @@ optional plugins for diagnosis. A world that requires one of them will fail the
 ordinary compatibility check. Cancel recovery and restart normally to keep its content.
 
 Optional `mod.json` field `description` accepts a string or a language-code object
-such as `{"en_us":"Adds crystal recipes.","zh_cn":"添加水晶配方。"}`. Objects
-require `en_us` as fallback; each translation is limited to 4096 UTF-8 bytes, with
+such as `{"en_us":"Adds crystal recipes."}`. Add translations under their
+language codes, such as `zh_cn`. Objects require `en_us` as the fallback.
+Each translation is limited to 4096 UTF-8 bytes, with
 at most 32 languages. Descriptions are available even when a plugin is disabled.
 Official descriptions come from `assets/plugins/descriptions.json`, keyed by plugin
 ID, and remain visible in safe mode. This presentation catalog sits outside the

@@ -31,6 +31,8 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_ci_sccache.py)
     minecraftc_add_test(NAME ci_ios_configuration_and_smoke_guards
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_ci_ios.py)
+    minecraftc_add_test(NAME task_state_activity
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_task_state.py)
     add_executable(pixel_readback_tests tests/PixelReadbackTests.cpp)
     minecraftc_add_test(NAME pixel_readback_negative_controls COMMAND pixel_readback_tests)
     minecraftc_add_test(NAME test_harness_isolation_and_readback_guards

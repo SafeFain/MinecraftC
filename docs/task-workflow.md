@@ -2,6 +2,8 @@
 
 These rules complement AGENTS.md. Task state and evidence remain local under the
 existing ignore rules. Follow the [branch and PR policy](#git-completion-policy) below.
+Use English for all [project writing](development.md), including local task records.
+Preserve the user's exact wording in checkpoint evidence.
 
 ## Start or resume
 
@@ -68,12 +70,13 @@ For local-only work, finish after the applicable local checks.
    - Status, start/completion dates, related commits, branch and any PR URL and outcome.
    - Goal, final implementation, meaningful changed files and lasting decisions.
    - Useful rejected approaches, actual check commands/results, warnings and limits.
-4. Unknown historical values must say `未记录` / `not recorded`. A filename date,
+4. Use `not recorded` for unknown historical values. A filename date,
    current branch or nearby commit is not evidence of a historical task date/branch/commit.
    Label retrospective metadata with its original source and preserve original outcomes.
 5. Add exactly one row for the archive in TASKS.md; preserve diagnosis-only, local-only,
    historical or other validation boundaries in its status. Promote lasting rules to AGENTS.md.
-6. Rotate PLAN.md / PROGRESS.md to idle entries and set TASKS.md Active Task to none.
+6. Rotate PLAN.md and PROGRESS.md to idle entries with the line `No active task.`
+   and set the Active Task entry in TASKS.md to `None`.
    Preserve CLAUDE.md and every state entry; do not delete them or force-add ignored
    local task records to a commit without an explicit request.
 7. Run `python3 tools/task_state.py check` and `git diff --check`, then capture the
@@ -107,7 +110,8 @@ commit or PR. Never publish private task records or credentials.
 ### Commit and publish
 
 1. Make focused local commits at verified milestones, including requested CI fixes.
-   A commit does not close a task. Review the branch, staged diff and
+   Write commit subjects and bodies in English. A commit does not close a task.
+   Review the branch, staged diff and
    `git diff --cached --check` each time. Stage only task-related changes,
    including relevant user edits. Preserve unrelated staged and unstaged work.
 2. Before final validation, apply the [per-task version bump](releasing.md) once.
@@ -121,8 +125,9 @@ commit or PR. Never publish private task records or credentials.
    and stop on ambiguous conflicts. A green run on an old base can be stale.
 4. Push only the named task branch to the intended remote with a normal push.
    Open a PR targeting `main` with `gh pr create`, or update the existing PR
-   for that branch. Include purpose, scope, checks run, skips, risks and any
-   outstanding decisions. No additional permission is needed for these steps.
+   for that branch. Write the title and description in English. Include the
+   purpose, scope, checks run, skips, risks and any outstanding decisions.
+   No additional permission is needed for these steps.
 
 ### Pause after creating or updating a PR
 

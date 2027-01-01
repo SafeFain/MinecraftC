@@ -5,6 +5,9 @@ prerequisites and [testing](testing.md) for test selection and failure triage.
 The [local task workflow](task-workflow.md) uses ignored workspace files.
 A clean checkout can build and run CTest without those files.
 
+Write all project documentation, task records, commit subjects and bodies,
+pull request titles and descriptions, review comments and release notes in English.
+
 For the ordering of startup, world loading, gameplay frames and saves,
 start with [runtime architecture](runtime.md).
 
