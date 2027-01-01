@@ -15,8 +15,11 @@ remain supported; `release` does not take an iteration.
 | `1.4.0-release` | `1.4.0-Release` | `v1.4.0-release` | Release |
 
 CMake, Android/iOS/macOS metadata, runtime output, package names, and release CI
-all derive from this file. Branch pushes, pull requests, and manual workflow runs
-build and test; desktop CI continues to run CTest. A `v*` tag push publishes all
+all derive from this file. Pushes to `main`, pull requests targeting
+`main` and manual runs build and test. A task branch push has no separate build.
+Updates to its open PR run CI through the pull request event. See the
+[branch and PR policy](task-workflow.md#git-completion-policy).
+Desktop CI continues to run CTest. A `v*` tag push publishes all
 platform packages only if the tag exactly matches `v<VERSION>` and every platform
 job passes. Manual runs do not publish, including runs on a tag. Package filenames include the full version
 (for example `MinecraftC-1.4.0-beta.2-linux-x86_64.tar.gz`).
