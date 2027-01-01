@@ -125,6 +125,42 @@ int main() try {
     unrelated.get();
     close.get();
     require(status == std::future_status::ready, "World drained unrelated work");
+    // The streamer stages generated entities before applying player edits.
+    // A cold reload must restore contents without reviving a removed chest.
+    {
+        WorldRuntime terrain;
+        terrain.setThreadPool(&pool);
+        terrain.streaming.setRenderDistance(1);
+        terrain.resetForNewSeed(42, WorldType::Normal);
+        const glm::ivec3 p{-143,98,31};
+        const auto visit = [&](bool nearHut) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+            do {
+                terrain.streaming.update({nearHut ? -142.5 : 497.5,98.,31.5},1);
+                terrain.streaming.enqueueGeneration();
+                terrain.streaming.waitForInitialGeneration(10);
+                terrain.streaming.processCompletedGenerations();
+                const auto* chunk = terrain.findResidentChunk(-9,1);
+                if (nearHut ? chunk && chunk->hasBaseSnapshot() : !chunk) return;
+            } while (std::chrono::steady_clock::now() < deadline);
+            throw std::runtime_error("Hut residency timeout");
+        };
+        visit(true);
+        require(terrain.getBlockEntity(p), "Generated hut chest missing");
+        auto chest = *terrain.getBlockEntity(p);
+        chest.chest[0] = {ItemId::APPLE,3,0};
+        terrain.edits.commitContainer(p, std::move(chest));
+        visit(false);
+        visit(true);
+        const auto* restored = terrain.getBlockEntity(p);
+        require(restored && restored->chest[0].id == ItemId::APPLE &&
+                restored->chest[0].count == 3, "Streaming lost an in-memory chest");
+        terrain.setBlock(p.x,p.y,p.z,BlockId::AIR);
+        visit(false);
+        visit(true);
+        require(terrain.getLoadedBlock(p.x,p.y,p.z) == BlockId::AIR &&
+                !terrain.getBlockEntity(p), "Streaming revived a removed chest");
+    }
     auto storage = std::make_shared<MemoryStorage>();
     WorldRuntime world(lights);
     world.setSaveStore(storage.get());
@@ -163,6 +199,19 @@ int main() try {
         second.setThreadPool(&pool);
         second.resetForNewSeed(999, WorldType::Superflat);
         load(second);
+        auto stale = second.edits.beginBlockEditBatch();
+        stale.setBlock({-8,210,20}, BlockId::STONE);
+        second.resetForNewSeed(1000, WorldType::Superflat);
+        load(second);
+        const auto revision = second.findResidentChunk(-1,1)->blockRevision();
+        require(!stale.commit() && second.getLoadedBlock(-8,210,20) == BlockId::AIR &&
+                second.findResidentChunk(-1,1)->blockRevision() == revision,
+                "Batch from an earlier world modified the new seed");
+        auto beforeReplica = second.edits.beginBlockEditBatch();
+        beforeReplica.setBlock({-8,210,20}, BlockId::STONE);
+        second.setReplicaMode(true);
+        second.setReplicaMode(false);
+        require(!beforeReplica.commit(), "Batch survived authority change");
         second.setBlock(-8, 210, 20, static_cast<BlockId>(Plugins::FIRST_CONTENT_ID));
         require(second.getBlockLight(-8, 210, 20) == 0 && world.getBlockLight(-8, 210, 20) == 13,
                 "Two worlds resolved the same number through the same registry");

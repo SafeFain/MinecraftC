@@ -286,7 +286,7 @@ public:
 
     bool replicaMode() const override { return m_replicaMode; }
     void setBlockMutationCallback(std::function<void(int, int, uint64_t, uint32_t, BlockId, bool)> callback) {
-        m_blockMutationCallback = std::move(callback);
+        m_edit.setObserver(std::move(callback));
     }
     std::optional<std::vector<BlockOverride>> copyKnownOverrides(int x, int z) const { return m_persistence.copyKnownOverrides(x, z); }
     // ── Raycast ──────────────────────────────────────────────────────
@@ -357,7 +357,6 @@ private:
     }
     bool circuitPublishing() const override { return m_circuits.diagnostics().publishing; }
     bool m_replicaMode = false;
-    std::function<void(int, int, uint64_t, uint32_t, BlockId, bool)> m_blockMutationCallback;
     GameRuleSet m_gameRules;
     BlockUpdateScheduler& fluidTimers() override { return m_timeline.events(); }
     bool fluidBatchActive() const override { return m_fluidBatchActive; }

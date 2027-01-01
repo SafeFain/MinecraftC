@@ -45,14 +45,17 @@ std::unique_ptr<World> customWorld(float height) {
 
 bool checkNestedCommit(World& world) {
     std::vector<BlockId> changes;
+    std::vector<uint64_t> revisions;
     bool nested = false;
-    world.setBlockMutationCallback([&](int, int, uint64_t, uint32_t, BlockId id, bool) {
+    world.setBlockMutationCallback([&](int, int, uint64_t revision, uint32_t, BlockId id, bool) {
+        revisions.push_back(revision);
         changes.push_back(id);
         if (changes.size() != 1) return;
         // The second outer write must be visible before the first notification.
         if (world.getBlock(9,240,8) != BlockId::GLASS) return;
         auto inner = world.beginBlockEditBatch();
-        inner.setBlock({10,240,8}, BlockId::DIRT);
+        inner.setBlock({9,240,8}, BlockId::DIRT);
+        inner.setBlock({10,240,8}, BlockId::STONE);
         nested = inner.commit();
     });
     auto outer = world.beginBlockEditBatch();
@@ -60,8 +63,58 @@ bool checkNestedCommit(World& world) {
     outer.setBlock({9,240,8}, BlockId::GLASS);
     const bool committed = outer.commit();
     world.setBlockMutationCallback({});
-    return committed && nested && world.getBlock(10,240,8) == BlockId::DIRT &&
-           changes == std::vector<BlockId>{BlockId::STONE, BlockId::DIRT, BlockId::GLASS};
+    return committed && nested && world.getBlock(9,240,8) == BlockId::DIRT &&
+           world.getBlock(10,240,8) == BlockId::STONE &&
+           changes == std::vector<BlockId>{BlockId::STONE, BlockId::GLASS, BlockId::DIRT, BlockId::STONE} &&
+           revisions == std::vector<uint64_t>{revisions[0], revisions[0]+1, revisions[0]+2, revisions[0]+3};
+}
+
+bool checkMemoryWorld() {
+    auto w = std::make_unique<World>(ContentContext{}, 42, WorldType::Superflat);
+    const glm::ivec3 p{-8,240,8};
+    w->generateChunk(-1,0);
+    w->setBlock(p.x,p.y,p.z,BlockId::CHEST);
+    auto* chest = w->getBlockEntity(p);
+    if (!chest) return false;
+    chest->chest[0] = {ItemId::APPLE,3,0};
+    w->setBlock(-6,240,8,BlockId::STONE);
+    ButtonState button;
+    button.material = DoorMaterial::Iron;
+    button.attachment = FaceDir::TOP;
+    if (!w->placeButton({-6,241,8},button) || !w->activateButton({-6,241,8})) return false;
+    w->tickInteractiveBlocks([](const auto&) { return false; });
+    w->beginModifiedChunkAutosave();
+    if (!w->flushModifiedChunks() || w->hasModifiedChunks() || w->hasPendingModifiedChunkSaves()) return false;
+    for (int cycle=0; cycle<2; ++cycle) {
+        if (!w->unloadChunk(-1,0) || std::as_const(*w).getBlockEntity(p)) return false;
+        w->generateChunk(-1,0);
+        const auto* restored = std::as_const(*w).getBlockEntity(p);
+        if (w->getLoadedBlock(p.x,p.y,p.z) != BlockId::CHEST || !restored ||
+            restored->chest[0].id != ItemId::APPLE || restored->chest[0].count != 3) return false;
+    }
+    if (!decodeButton(w->getBlock(-6,241,8),button) || !button.pressed) return false;
+    for (int tick=0; tick<32; ++tick) w->tickInteractiveBlocks([](const auto&) { return false; });
+    return decodeButton(w->getBlock(-6,241,8),button) && !button.pressed;
+}
+
+bool checkStructureEntities() {
+    // Native v23 TravelerHut, including negative world coordinates.
+    auto w = std::make_unique<World>(ContentContext{}, 42, WorldType::Normal);
+    const glm::ivec3 p{-143,98,31};
+    w->generateChunk(-9,1);
+    auto* chest = w->getBlockEntity(p);
+    if (w->getLoadedBlock(p.x,p.y,p.z) != BlockId::CHEST || !chest ||
+        !chest->lootInitialized || chest->type != BlockEntityType::Chest) return false;
+    chest->chest = {};
+    if (!w->unloadChunk(-9,1)) return false;
+    w->generateChunk(-9,1);
+    const auto* empty = std::as_const(*w).getBlockEntity(p);
+    if (!empty || !empty->lootInitialized) return false;
+    for (const auto& item : empty->chest) if (!item.empty()) return false;
+    w->setBlock(p.x,p.y,p.z,BlockId::AIR);
+    if (!w->unloadChunk(-9,1)) return false;
+    w->generateChunk(-9,1);
+    return !std::as_const(*w).getBlockEntity(p) && w->getLoadedBlock(p.x,p.y,p.z) == BlockId::AIR;
 }
 
 bool checkDrops(World& world, ItemId expected) {
@@ -93,7 +146,9 @@ int main() try {
     auto full = customWorld(1);
     auto half = customWorld(.5f);
     if (!checkDrops(*half, ItemId::BREAD) || !checkDrops(*full, ItemId::APPLE)) return 9;
-    if (!checkNestedCommit(*full)) return 10;
+    if (!checkNestedCommit(*full)) throw std::runtime_error("Nested mutation order");
+    if (!checkMemoryWorld()) throw std::runtime_error("In-memory saves and retirement");
+    if (!checkStructureEntities()) throw std::runtime_error("Synchronous structure entities");
     const auto revision = full->findResidentChunk(0, 0)->blockRevision();
     auto invalid = full->beginBlockEditBatch();
     invalid.setBlock({5,240,5}, BlockId::AIR);

@@ -2,6 +2,7 @@
 
 #include "world/BlockUpdateSystem.h"
 #include "world/BlockEdit.h"
+#include <deque>
 
 class WorldLighting;
 class IBlockMutationHost : public virtual IBlockView {
@@ -24,6 +25,18 @@ class BlockMutationService {
     struct Change { glm::ivec3 position; BlockId previous,current; bool record; uint64_t revision; };
     bool writing = false, inCommit = false, pairing = false;
     std::vector<Change> changes;
+    uint64_t epoch = 0;
+    using Observer = std::function<void(int,int,uint64_t,uint32_t,BlockId,bool)>;
+    struct Notice {
+        int cx, cz;
+        uint64_t revision;
+        uint32_t index;
+        BlockId block;
+        bool record;
+    };
+    Observer observer;
+    std::deque<Notice> notices;
+    bool notifying = false;
     IBlockMutationHost& m_host;
     BlockUpdateSystem& updates;
     WorldLighting& lighting;
@@ -36,7 +49,20 @@ public:
     BlockMutationService(IBlockMutationHost& host, BlockUpdateSystem& u, WorldLighting& l,
                          ChunkStore& c, IWorldDiagnostics::NaturalStats& counters)
         : m_host(host), updates(u), lighting(l), chunks(c), stats(counters) {}
-    void reset() { changes.clear(); writing = inCommit = pairing = false; }
+    void reset() {
+        ++epoch;
+        changes.clear();
+        notices.clear();
+        writing = inCommit = pairing = false;
+    }
+    void setObserver(Observer next) {
+        notices.clear();
+        observer = std::move(next);
+    }
+    void recordWrite(int cx, int cz, uint64_t revision, uint32_t index, BlockId id, bool record) {
+        if (observer) notices.push_back({cx,cz,revision,index,id,record});
+    }
+    void publishWrites();
     bool committing() const { return inCommit; }
     bool paired() const { return pairing; }
     bool collect(glm::ivec3 p, BlockId before, BlockId after, bool record, uint64_t revision) {
@@ -55,7 +81,8 @@ public:
     void setSink(TransactionSink sink) { m_sink = std::move(sink); }
     class BlockEditBatch {
     public:
-        explicit BlockEditBatch(BlockMutationService& owner,BlockEditMode kind):service(owner),mode(kind) {
+        explicit BlockEditBatch(BlockMutationService& owner,BlockEditMode kind)
+            : service(owner), epoch(owner.epoch), mode(kind) {
             if(kind==BlockEditMode::Generation || kind==BlockEditMode::Restore)
                 throw std::invalid_argument("Silent edits require a chunk installation");
         }
@@ -63,6 +90,7 @@ public:
         bool commit();
     private:
         BlockMutationService& service;
+        uint64_t epoch;
         BlockEditMode mode;
         std::map<Redstone::Position,BlockId> edits;
     };

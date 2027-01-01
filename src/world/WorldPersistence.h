@@ -73,7 +73,7 @@ public:
     // Persist dirty overrides / block entities for one chunk.
     // Caller must hold the ChunkStore lock.
     void saveOverrides(int cx, int cz);
-    void saveBlockEntities(int cx, int cz);
+    void saveBlockEntities(int cx, int cz, bool retiring = false);
 
     // Load persisted block entities for a freshly generated chunk.
     // Caller must hold the ChunkStore lock.
@@ -114,6 +114,7 @@ public:
         m_pendingOverrideSaves.clear();
         m_overridesApplied.clear();
         m_blockEntities.clear();
+        m_retiredEntities.clear();
         m_dirtyBlockEntityChunks.clear();
         m_pendingBlockEntitySaves.clear();
         m_blockEntitiesApplied.clear();
@@ -154,6 +155,8 @@ private:
                 static_cast<uint32_t>(p.second));
         }
     };
+    // Detached snapshots are invisible to simulation until the column returns.
+    std::map<std::pair<int,int>,std::vector<PersistedBlockEntity>> m_retiredEntities;
     std::map<std::pair<int,int>,std::set<uint32_t>> m_fires;
     using OverrideMap = std::unordered_map<uint32_t, BlockId>;
     using BlockEntityMap = std::unordered_map<uint32_t, BlockEntity>;

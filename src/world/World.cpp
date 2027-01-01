@@ -129,7 +129,7 @@ void World::retireChunkUnlocked(Chunk& chunk, bool keepWarm) {
     // The streamer holds the chunk-store lock. Persist the live chunk before
     // releasing its GPU mesh or erasing any in-memory save bookkeeping.
     m_persistence.saveOverrides(cx, cz);
-    m_persistence.saveBlockEntities(cx, cz);
+    m_persistence.saveBlockEntities(cx, cz, !keepWarm);
     releaseRetiringMesh(chunk);
     if (keepWarm) {
         chunk.markDirty();
@@ -506,8 +506,11 @@ void World::setBlockInternal(int worldX, int worldY, int worldZ, BlockId id,
         m_persistence.recordOverride(cx, cz, localIndex, id);
     }
     const glm::ivec3 position{worldX,worldY,worldZ};
-    if (m_edit.collect(position,previous,id,recordOverride,chunk->blockRevision())) return;
+    const auto revision = chunk->blockRevision();
+    m_edit.recordWrite(cx,cz,revision,localIndex,id,recordOverride);
+    if (m_edit.collect(position,previous,id,recordOverride,revision)) return;
     finishBlockChange(position,previous,id,recordOverride);
+    if (!m_edit.committing() && !m_edit.paired()) m_edit.publishWrites();
 }
 
 void World::finishBlockChange(const glm::ivec3& position,BlockId previous,BlockId id,bool recordOverride,uint64_t revision) {
@@ -520,7 +523,6 @@ void World::finishBlockChange(const glm::ivec3& position,BlockId previous,BlockI
     auto* chunk=m_chunks.find(cx,cz);
     if(m_edit.committing() && !m_circuits.diagnostics().publishing)invalidateTogether(cx,cz);
     const bool fluidMutation=isFluid(id)||(isFluid(previous)&&id==BlockId::AIR);
-    if(m_blockMutationCallback)m_blockMutationCallback(cx,cz,revision?revision:chunk->blockRevision(),localIndex,id,recordOverride);
     onRemoved(position,previous);
     onPlaced(position,id);
     m_edit.publishRevision(*chunk, position, fluidMutation, m_currentFluidTick,
@@ -993,12 +995,33 @@ void World::resetBlocks(uint64_t newSeed, WorldType worldType, DimensionId dimen
 void World::generateChunk(int cx, int cz) {
     auto& chunk = *m_chunks.get(cx, cz);
     if (chunk.generated) return;
-    m_generator.generate(chunk);
+    // The synchronous path has no streamer to consume the structure callback.
+    // Keep metadata only for this column. Check the final voxel after overrides.
+    using Pending = RegionGenerationData::PendingBlock;
+    std::vector<Pending> nativeEntities;
+    m_generator.generate(chunk, {}, {}, [&](int x, int y, int z, BlockId id,
+                                             StructureLootProfile loot, uint64_t seed) {
+        if ((id == BlockId::CHEST || id == BlockId::FURNACE) &&
+            worldToChunkX(x) == cx && worldToChunkZ(z) == cz)
+            nativeEntities.push_back({x,y,z,id,true,true,loot,seed});
+    });
     chunk.captureBaseSnapshot();
     chunk.generated = true;
     chunk.lifecycle = Chunk::LifecycleState::Resident;
     m_chunks.withUnique([&](ChunkStore&) {
         applySavedChunkDataUnlocked(cx, cz);
+        const auto install = [&](const Pending& entry) {
+            if (!entry.needsBlockEntity) return;
+            const int x = entry.worldX - chunk.worldX(), z = entry.worldZ - chunk.worldZ();
+            if (chunk.getBlock(x,entry.worldY,z) != entry.id) return;
+            const auto index = static_cast<uint32_t>(x + Config::CHUNK_SIZE_X *
+                (z + Config::CHUNK_SIZE_Z * Config::worldYToStorageY(entry.worldY)));
+            registerGeneratedBlockEntityUnlocked(cx,cz,index,entry.id,entry.lootProfile,
+                                                 entry.lootSeed,&entry);
+        };
+        // Final decorations (including Nether structures) take precedence.
+        for (const auto& entry : chunk.pluginStructures) install(entry);
+        for (const auto& entry : nativeEntities) install(entry);
         scheduleLoadedTorchesUnlocked(chunk);
     });
     m_chunks.rebuildActiveChunks(cx, cz);

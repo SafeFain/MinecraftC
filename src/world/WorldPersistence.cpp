@@ -130,6 +130,14 @@ void WorldPersistence::registerGeneratedBlockEntityUnlocked(
     const RegionGenerationData::PendingBlock* metadata) {
     const auto kind=blockEntityTypeForBlock(id);
     if(!kind)return;
+    // On first streaming installation the generated base is published before
+    // player overrides. A removed/replaced container must never respawn here.
+    const auto edits = m_blockOverrides.find({cx,cz});
+    if (edits != m_blockOverrides.end() && edits->second.contains(localIndex)) return;
+    if (const auto saved = m_retiredEntities.find({cx,cz}); saved != m_retiredEntities.end()) {
+        for (const auto& entry : saved->second)
+            if (entry.localIndex == localIndex) return;
+    }
     auto& entities = m_blockEntities[{cx, cz}];
     if (entities.count(localIndex) != 0) return;
     BlockEntity entity;
@@ -252,8 +260,13 @@ void WorldPersistence::applySavedOverridesUnlocked(int cx, int cz) {
 }
 
 void WorldPersistence::saveOverrides(int cx, int cz) {
-    if (!m_saveStore) return;
     const std::pair<int, int> key{cx, cz};
+    if (!m_saveStore) {
+        // The override map itself is the backing store for an in-memory world.
+        m_dirtyOverrideChunks.erase(key);
+        m_pendingOverrideSaves.erase(key);
+        return;
+    }
     if (m_dirtyOverrideChunks.count(key) == 0 &&
         m_pendingOverrideSaves.count(key) == 0) return;
     const auto it = m_blockOverrides.find(key);
@@ -277,10 +290,17 @@ void WorldPersistence::saveOverrides(int cx, int cz) {
     m_pendingOverrideSaves.erase(key);
 }
 
-void WorldPersistence::saveBlockEntities(int cx, int cz) {
+void WorldPersistence::saveBlockEntities(int cx, int cz, bool retiring) {
     const std::pair<int,int> key{cx,cz};
-    if (!m_saveStore || (m_dirtyBlockEntityChunks.count(key) == 0 &&
-                         m_pendingBlockEntitySaves.count(key) == 0)) return;
+    // Resident data already lives in memory. Only eviction needs a snapshot,
+    // even if an earlier autosave has acknowledged all changes.
+    if (!m_saveStore && !retiring) {
+        m_dirtyBlockEntityChunks.erase(key);
+        m_pendingBlockEntitySaves.erase(key);
+        return;
+    }
+    if (m_saveStore && !m_dirtyBlockEntityChunks.contains(key) &&
+        !m_pendingBlockEntitySaves.contains(key)) return;
     std::vector<PersistedBlockEntity> persisted;
     auto it = m_blockEntities.find({cx, cz});
     if (it != m_blockEntities.end()) {
@@ -293,11 +313,16 @@ void WorldPersistence::saveBlockEntities(int cx, int cz) {
     }
     std::vector<SavedBlockTick> ticks;
     if(snapshotTimers)snapshotTimers(cx,cz,persisted,ticks);
-    SimulationCheckpoint::Encoding::onFailure([this,key] {
-        m_dirtyBlockEntityChunks.insert(key);
-        m_pendingBlockEntitySaves.insert(key);
-    });
-    m_saveStore->saveBlockEntities(cx, cz, persisted,ticks);
+    if (m_saveStore) {
+        SimulationCheckpoint::Encoding::onFailure([this,key] {
+            m_dirtyBlockEntityChunks.insert(key);
+            m_pendingBlockEntitySaves.insert(key);
+        });
+        m_saveStore->saveBlockEntities(cx, cz, persisted,ticks);
+    } else {
+        if (!persisted.empty()) m_retiredEntities[key] = std::move(persisted);
+        if (!ticks.empty()) pendingTicks[key] = std::move(ticks);
+    }
     m_dirtyBlockEntityChunks.erase({cx, cz});
     m_pendingBlockEntitySaves.erase({cx, cz});
 }
@@ -305,6 +330,11 @@ void WorldPersistence::saveBlockEntities(int cx, int cz) {
 void WorldPersistence::loadBlockEntities(int cx, int cz) {
     const std::pair<int, int> key{cx, cz};
     if (m_blockEntitiesApplied.count(key)) return;
+    if (auto retired = m_retiredEntities.extract(key)) {
+        auto& target = m_blockEntities[key];
+        for (auto& entry : retired.mapped())
+            target[entry.localIndex] = std::move(entry.value);
+    }
     if (m_saveStore && m_prefetchedChunks.count(key) == 0) {
         auto& target = m_blockEntities[key];
         for (const auto& persisted : m_saveStore->loadBlockEntities(cx, cz,&pendingTicks[key]))

@@ -17,7 +17,7 @@ using ChunkCoordinates::worldToChunkZ;
 
 bool BlockMutationService::BlockEditBatch::commit() {
     auto& world = service.m_host;
-    if (!world.acceptsEdit()) return false;
+    if (epoch != service.epoch || !world.acceptsEdit()) return false;
     if(mode==BlockEditMode::Normal && edits.size()>1)return false;
     if(mode==BlockEditMode::Bulk && edits.size()>Config::BULK_EDIT_SLICE)return false;
     std::vector<Position> partners;
@@ -88,6 +88,18 @@ bool BlockMutationService::BlockEditBatch::commit() {
     return true;
 }
 
+// Enqueue at the raw write, publish after the effects. A callback can commit
+// another batch, but its revisions must follow all earlier writes in the FIFO.
+void BlockMutationService::publishWrites() {
+    if (notifying || notices.empty() || !changes.empty()) return;
+    FlagScope guard(notifying);
+    while (!notices.empty()) {
+        const auto next = notices.front();
+        notices.pop_front();
+        observer(next.cx, next.cz, next.revision, next.index, next.block, next.record);
+    }
+}
+
 bool BlockMutationService::effects(size_t& cursor, size_t& work) {
     FlagScope guard(pairing);
     while (cursor < changes.size() && work) {
@@ -98,6 +110,7 @@ bool BlockMutationService::effects(size_t& cursor, size_t& work) {
     if (cursor < changes.size()) return false;
     cursor = 0;
     changes.clear();
+    publishWrites();
     return true;
 }
 
@@ -155,6 +168,7 @@ void BlockMutationService::apply(const std::map<Position,BlockId>& edits,BlockEd
         }
     }
     m_host.drainNeighbors();
+    publishWrites();
     if (m_host.circuitPublishing()) return;
     ChunkGroup affected;
     for(const auto& edit:edits) {

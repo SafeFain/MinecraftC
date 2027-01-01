@@ -37,6 +37,13 @@ if (!world.unloadChunk(-1, 0)) {
 }
 ```
 
+Without a storage backend, block overrides, container contents and scheduled
+block ticks survive chunk eviction in memory until the world is reset or
+destroyed. Flushing an autosave acknowledges queued changes in memory only.
+Attach storage before editing if the changes must survive a restart.
+Synchronous generation registers structure containers with their loot metadata.
+Revisiting a column preserves emptied chests and player replacements.
+
 Use `freezeWorldContent` to validate each standalone content definition.
 Keep namespaced keys stable across opens. Explicit snapshots own the
 definitions they reference. The default context uses the built-ins in a
@@ -78,6 +85,12 @@ converted to `World&`. Select the smallest interface needed by the caller.
 | Saves and effect drains | Use `terrain.saves` for dirty partitions and `terrain.effects` for drops, sounds, ignitions and piston sweeps. |
 | Landing, host subscriptions and LOD corrections | Borrow `ILandingView` with a streaming handle, `ITransactionSource` or `IOverrideSource`. Copy data before queuing worker jobs. |
 | Mesh and replica state | Submit mesh work through `terrain.presentation`. Install validated columns and motions through `terrain.replication`. |
+
+Commit edit batches while their owner is alive. Reopening the world or
+switching replica authority invalidates outstanding batches, even if the same
+coordinates are resident again. Mutation notifications follow write order.
+Edits started inside a notification append their notifications after those
+already queued.
 
 Borrowed views expire with the dimension. Reacquire resident pointers after
 streaming or a reset. The mesh pipeline owns the double buffers per residency.
