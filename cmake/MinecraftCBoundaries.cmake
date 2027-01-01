@@ -44,6 +44,8 @@ function(minecraftc_header_boundary header owner)
     set(header_manifest "${header_manifest}" PARENT_SCOPE)
 endfunction()
 
+minecraftc_header_boundary(src/platform/native/WindowsUrl.h minecraftc_platform_sdl
+    src/platform/native/WindowsUrl.cpp src/platform/sdl/SdlWindow.cpp)
 minecraftc_header_boundary(src/app/DimensionManager.h minecraftc_app_session
     src/app/DimensionManager.cpp src/app/GameSession.h src/app/HostLodScheduler.cpp
     src/app/SessionPersistence.cpp tests/SessionHostTests.h)

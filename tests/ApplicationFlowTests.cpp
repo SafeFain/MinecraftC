@@ -1147,6 +1147,57 @@ int main(int argc,char** argv) try {
     }
 
     {
+        Harness harness(root / "about-links", *window);
+        auto& ui = harness.ui;
+        std::vector<std::string> opened;
+        ui.menuCallbacks.onOpenUrl = [&](const std::string& url) { opened.push_back(url); };
+        harness.flow.showMainMenu();
+        harness.router.bind();
+        const auto safe = window->safeArea();
+        const auto point = [&](const std::string& label) {
+            const auto p = drawnLabels.at(label) + glm::vec2(1, 1);
+            return glm::vec2((safe.x + p.x * ui.guiScale) * window->windowWidth() / window->width(),
+                (window->height() - safe.y - p.y * ui.guiScale) * window->windowHeight() / window->height());
+        };
+        const auto render = [&] {
+            drawnLabels.clear();
+            recordUi = true;
+            ui.activeMenu->render(ui.renderer, safe.width / ui.guiScale, safe.height / ui.guiScale);
+            recordUi = false;
+        };
+        const auto mouse = [&](SDL_EventType type, glm::vec2 p) {
+            SDL_Event event{};
+            event.type = type;
+            event.button.button = SDL_BUTTON_LEFT;
+            event.button.x = p.x;
+            event.button.y = p.y;
+            window->handleEvent(&event);
+        };
+        ui.guiScale = 2;
+        render();
+        const auto about = point("menu.home.about");
+        mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, about);
+        mouse(SDL_EVENT_MOUSE_BUTTON_UP, about);
+        render();
+        const auto project = point("SafeFain/MinecraftC");
+        const std::string sdl = "https://github.com/libsdl-org/SDL";
+        const auto credit = point(sdl);
+        mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, project);
+        mouse(SDL_EVENT_MOUSE_BUTTON_UP, credit);
+        mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, project);
+        require(opened.empty(), "About links ignore cancelled clicks and wait for release");
+        mouse(SDL_EVENT_MOUSE_BUTTON_UP, project);
+        mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, credit);
+        mouse(SDL_EVENT_MOUSE_BUTTON_UP, credit);
+        require(opened == std::vector<std::string>{"https://github.com/SafeFain/MinecraftC", sdl},
+                "Scaled desktop clicks open the project and credit once each");
+        harness.settings.controlMode = ControlMode::Touch;
+        harness.router.handleTouch({{9,1}, TouchPhase::Begin, credit.x, credit.y});
+        harness.router.handleTouch({{9,1}, TouchPhase::End, credit.x, credit.y});
+        require(opened.size() == 3 && opened.back() == sdl, "Touch opens the same repository once");
+    }
+
+    {
         ClientSettings menuSettings;
         Localization menuLocalization;
         std::string openedUrl;
