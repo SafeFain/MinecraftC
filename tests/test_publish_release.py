@@ -26,8 +26,8 @@ class ReleaseTests(unittest.TestCase):
         self.wrong_version = False
         for mock in [
             patch.dict(os.environ, GITHUB_REPOSITORY="owner/repo", MERGE_SHA="merged",
-                       PR_HEAD="head", PR_NUMBER="3", MINECRAFTC_VERSION="1.5.0-rc.2",
-                       RELEASE_TAG="v1.5.0-rc.2", PRERELEASE="true"),
+                       PR_HEAD="head", PR_NUMBER="3", MINECRAFTC_VERSION="1.5.0-release",
+                       RELEASE_TAG="v1.5.0-release", PRERELEASE="false"),
             patch.object(release, "output", side_effect=self.output),
             patch.object(release.subprocess, "run", side_effect=self.command),
             patch.object(release.time, "sleep"),
@@ -69,15 +69,32 @@ class ReleaseTests(unittest.TestCase):
                          [f"{digest}  {path.name}" for path in args[-8:-1]])
         self.published.append(args)
 
-    def test_prerelease_and_latest(self):
+    def test_prereleases_skip_before_git_or_github_access(self):
+        for suffix in ("alpha", "alpha.1", "beta", "beta.2", "rc", "rc.2"):
+            version = "1.5.0-" + suffix
+            for flag in ("true", "false"):
+                with self.subTest(version=version, flag=flag), patch.dict(
+                        os.environ, MINECRAFTC_VERSION=version, RELEASE_TAG="v" + version,
+                        PRERELEASE=flag):
+                    release.publish()
+        release.output.assert_not_called()
+        release.subprocess.run.assert_not_called()
+
+    def test_stable_requires_explicit_non_prerelease_metadata(self):
+        for flag in ("true", "", "unknown"):
+            with patch.dict(os.environ, PRERELEASE=flag):
+                release.publish()
+        with patch.dict(os.environ):
+            del os.environ["PRERELEASE"]
+            release.publish()
+        release.output.assert_not_called()
+        release.subprocess.run.assert_not_called()
+
+    def test_stable_publishes_as_latest(self):
         release.publish()
-        self.assertIn("--prerelease", self.published[0])
-        self.assertNotIn("--latest", self.published[0])
-        os.environ.update(RELEASE_TAG="v1.5.0-release", MINECRAFTC_VERSION="1.5.0-release",
-                          PRERELEASE="false")
-        release.publish()
-        self.assertIn("--latest", self.published[1])
-        self.assertNotIn("--prerelease", self.published[1])
+        self.assertEqual(len(self.published), 1)
+        self.assertIn("--latest", self.published[0])
+        self.assertNotIn("--prerelease", self.published[0])
 
     def test_wrong_source_or_failed_build(self):
         for key, value in [("head_sha", "old"), ("head_repository", {"full_name": "fork/repo"}),

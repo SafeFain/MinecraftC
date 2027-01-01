@@ -1,4 +1,4 @@
-name: Publish merged version
+name: Publish merged stable version
 
 on:
   pull_request:
@@ -28,7 +28,7 @@ jobs:
           git show HEAD^1:VERSION > "$RUNNER_TEMP/previous-version"
           cmake -DPREVIOUS_VERSION_FILE="$RUNNER_TEMP/previous-version" -P tools/ci_version.cmake
       - name: Publish packages from the matching successful PR build
-        if: steps.version.outputs.changed == 'true'
+        if: steps.version.outputs.changed == 'true' && steps.version.outputs.channel == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.number }}

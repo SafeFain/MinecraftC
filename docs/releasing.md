@@ -15,33 +15,38 @@ Keep fixes, retries and follow-up commits on that PR at the same version.
   Respect an explicit version requested by the owner. Ask before changing channels
   or exceeding the supported range. Read-only and local-only work needs no bump.
 
-| VERSION | Runtime display | Release tag | GitHub release type |
+| VERSION | Runtime display | Automatic tag | GitHub publication |
 |---|---|---|---|
-| `1.4.0-beta.1` | `1.4.0-Beta.1` | `v1.4.0-beta.1` | Prerelease |
-| `1.4.0-beta.2` | `1.4.0-Beta.2` | `v1.4.0-beta.2` | Prerelease |
-| `1.4.0-rc.1` | `1.4.0-RC.1` | `v1.4.0-rc.1` | Prerelease |
-| `1.4.0-release` | `1.4.0-Release` | `v1.4.0-release` | Release |
+| `1.5.0-alpha.1` | `1.5.0-Alpha.1` | None | Paused |
+| `1.5.0-beta.2` | `1.5.0-Beta.2` | None | Paused |
+| `1.5.0-rc.2` | `1.5.0-RC.2` | None | Paused |
+| `1.5.0-release` | `1.5.0-Release` | `v1.5.0-release` | Latest |
 
 ## Automatic publication
 
 CMake, mobile metadata, runtime output and package names derive from `VERSION`.
 The [build workflow](../.github/workflows/cross-platform.yml) runs on PRs targeting
 `main` and on manual dispatch. It checks for version regressions and records
-the tested merge tree for a bump. Branch and tag pushes do not trigger it.
+the tested merge tree for a stable bump. Branch and tag pushes do not trigger it.
 
-The owner controls publication by merging the version PR. The separate
+Automatic prerelease publication is paused. Alpha, beta and rc still receive
+version increments, PR checks and downloadable CI artifacts. Merging them
+creates neither a tag nor a GitHub Release.
+
+The owner controls stable publication by merging the version PR. The separate
 [publisher](../.github/workflows/release.yml) runs for merged, same-repository
 PRs targeting `main` that change `VERSION`. It compares the version code with
-the first parent of the actual merge. An unchanged version, a closed unmerged
-PR or a manual build cannot publish.
+the first parent of the actual merge. Only a higher version in the `release`
+channel can publish. An unchanged version, a closed unmerged PR or a manual
+build cannot publish.
 
 - The publisher matches the successful PR workflow by repository, head SHA,
   PR number and Git tree. The squash commit can have a different commit ID
   while containing exactly the tested files. No second build runs.
 - All seven platform packages must exist and match the version. The publisher
   generates `SHA256SUMS`, uses GitHub-generated notes and creates `v<VERSION>`
-  at the merge commit. Alpha, beta and rc publish as prereleases. Stable
-  versions publish as Latest. No manual tag push is needed.
+  at the merge commit. The stable release is marked Latest. No manual tag
+  push is needed.
 - PR artifacts expire after 14 days. Refresh stale branches and rerun the PR
   build before merging if necessary. A mismatched tree or missing artifact
   stops publication. For a transient failure, rerun the failed publisher

@@ -1,4 +1,4 @@
-"""Publish a tested PR's packages after its version bump lands on main."""
+"""Publish a tested PR's packages after a stable version bump lands on main."""
 import hashlib
 import json
 import os
@@ -61,10 +61,14 @@ def packages(root, version):
 
 
 def publish():
+    version = os.environ["MINECRAFTC_VERSION"]
+    if not version.endswith("-release") or os.environ.get("PRERELEASE") != "false":
+        print(f"Skipping publication for {version}. Only stable releases are enabled.")
+        return
+
     repo = os.environ["GITHUB_REPOSITORY"]
     sha = os.environ["MERGE_SHA"]
     tag = os.environ["RELEASE_TAG"]
-    version = os.environ["MINECRAFTC_VERSION"]
     if output("git", "rev-parse", "HEAD") != sha or tag != "v" + version:
         raise RuntimeError("Release target or version mismatch")
     if output("git", "tag", "--list", tag):
@@ -94,9 +98,8 @@ def publish():
                         checksum.update(block)
                     digest = checksum.hexdigest()
                 stream.write(f"{digest}  {path.name}\n")
-        flag = "--prerelease" if os.environ["PRERELEASE"] == "true" else "--latest"
         subprocess.run(["gh", "release", "create", tag, "--repo", repo, "--target", sha,
-                        "--title", f"MinecraftC {tag}", "--generate-notes", flag,
+                        "--title", f"MinecraftC {tag}", "--generate-notes", "--latest",
                         *assets, sums], check=True)
 
 

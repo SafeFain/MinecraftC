@@ -110,7 +110,7 @@ commit or PR. Never publish private task records or credentials.
    `git diff --cached --check` each time. Stage only task-related changes,
    including relevant user edits. Preserve unrelated staged and unstaged work.
 2. Before final validation, apply the [per-task version bump](releasing.md) once.
-   Include the version and release type in the PR and mention that merging publishes it.
+   State the version in the PR and whether merging it will publish a stable release.
    Before publishing the branch, run the applicable [local checks](development.md#validation-and-tools),
    `python3 tools/task_state.py check` and `git diff --check`. Inspect the full
    `git log origin/main..HEAD` and `git diff origin/main...HEAD` for scope.
@@ -130,8 +130,9 @@ commit or PR. Never publish private task records or credentials.
   failures and external blockers with links. Keep blocked tasks recoverable.
 - The [cross-platform workflow](../.github/workflows/cross-platform.yml) runs
   on PRs targeting `main` and manual dispatch. Neither branch nor tag pushes
-  trigger builds. Merging a version bump invokes only the
-  [publisher](../.github/workflows/release.yml), reusing the tested packages.
+  trigger builds. Only a merged `-release` increase publishes the tested packages.
+  The [publisher](../.github/workflows/release.yml) skips alpha, beta and rc.
+  Continue bumping and validating those versions without creating tags or releases.
   Expect `version`, `linux`, `Windows x86_64`, `Windows arm64`, `macos-universal`,
   `ios-arm64` and `android-arm64` to pass on PRs. The post-merge `release` job
   must stay outside required PR checks. See [release rules](releasing.md).
@@ -139,7 +140,7 @@ commit or PR. Never publish private task records or credentials.
   task to **awaiting user merge** and checkpoint it. The user decides whether
   and when to squash merge. Never merge, enable auto-merge or bypass review
   on the strength of green CI. A new push requires fresh validation.
-- After confirming the PR merged, record the merge SHA. For version bumps,
+- After confirming the PR merged, record the merge SHA. For stable version bumps,
   verify publication separately and report any failure. Fetch and fast-forward
   local `main` only when safe. Preserve divergent commits and report them.
   GitHub may delete the merged head branch if configured by the owner.
