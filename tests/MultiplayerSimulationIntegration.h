@@ -19,6 +19,7 @@ inline void twoMechanicalReplicas(const std::filesystem::path& assets) {
     terrain.setBlock(4,18,3,BlockId::SAND);
     require(terrain.placeRedstone({-2,3,3},Redstone::block({Redstone::Kind::Piston,Redstone::Face::East})),
             "replica piston placement");
+    host.setLocalSkin(Skins::preset(2));
     require(host.openLanRoom(0,3,true),"mechanical host starts");
     std::array<std::unique_ptr<ScenarioSession>,2> peers;
     double now=0;
@@ -26,6 +27,10 @@ inline void twoMechanicalReplicas(const std::filesystem::path& assets) {
         auto& peer=peers[i];
         peer=std::make_unique<ScenarioSession>(root/("client"+std::to_string(i))/"saves");
         peer->initializeEntityModels(assets,renderer);
+        if(!i) {
+            auto pixels=std::make_shared<Skins::Pixels>(Skins::visible(Skins::preset(1)));
+            peer->setLocalSkin({Skins::Custom,true,59,pixels});
+        }
         peer->setLanNickname("Replica"+std::to_string(i));
         require(peer->joinLanRoom("::1",host.lanPort(),now),"mechanical replica joins");
     }
@@ -50,6 +55,18 @@ inline void twoMechanicalReplicas(const std::filesystem::path& assets) {
         return world.getLoadedBlock(-1,3,3)==BlockId::STONE &&
                world.getLoadedBlock(0,3,3)==BlockId::AIR && world.getLoadedBlock(4,18,3)==BlockId::SAND;
     },"both replicas must see the original cross-chunk structure");
+    const auto otherId=[&]() {
+        for(const auto& player:host.roomRoster()) if(player.nickname=="Replica0") return player.id;
+        throw std::runtime_error("Missing guest");
+    };
+    const auto firstId=otherId();
+    waitFor([&](GameSession& peer){
+        return peer.peerSkin(0) && peer.peerSkin(0)->preset==2 &&
+            peers[1]->peerSkin(firstId) && host.peerSkin(firstId);
+    },"room skins were not delivered");
+    require(peers[1]->peerSkin(firstId)->layers==59 && peers[1]->peerSkin(firstId)->slim &&
+            Skins::visible(*peers[1]->peerSkin(firstId))==Skins::visible(peers[0]->playerSkin()),
+            "custom skin did not survive host relay");
     require(terrain.placeRedstone({-3,3,3},Redstone::block({Redstone::Kind::Block,Redstone::Face::North,15})),
             "replica piston power");
     const auto falling=[](const GameSession& session) {
@@ -106,6 +123,8 @@ inline void twoMechanicalReplicas(const std::filesystem::path& assets) {
         peers[1]->pollLan(now);
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
+    require(!host.peerSkin(firstId) && !peers[0]->peerSkin(0),"stale room appearance");
+    peers[0]->setLocalSkin(Skins::preset(3));
     require(host.lanGuestCount()==1 && peers[0]->joinLanRoom("::1",host.lanPort(),now),
             "replica reconnect failed");
     waitFor([&](GameSession& peer){
@@ -114,6 +133,11 @@ inline void twoMechanicalReplicas(const std::filesystem::path& assets) {
                world.getLoadedBlock(0,3,3)==BlockId::STONE && world.getLoadedBlock(4,1,3)==BlockId::SAND &&
                !falling(peer) && world.pistonMotions().empty();
     },"reconnect did not restore the committed mechanical state");
+    const auto secondId=otherId();
+    waitFor([&](GameSession& peer) {
+        return peer.peerSkin(0) && peers[1]->peerSkin(secondId) &&
+               peers[1]->peerSkin(secondId)->preset==3 && !peers[1]->peerSkin(firstId);
+    },"rejoining player kept a stale skin");
     for(auto& peer:peers)peer->leaveWorld();
     host.closeLanRoom();
     host.leaveWorld();

@@ -36,7 +36,7 @@ reads v5–v7 and writes v7. Compatible local identities retain their credential
 
 ## What the host replicates
 
-Protocol v12 carries dimension keys, scoped particles, cooldowns and time
+Protocol v13 carries dimension keys, scoped particles, cooldowns and time
 policies. Owner updates include experience, equipment and workstation previews.
 Circuit changes and piston moves use [block transactions](redstone.md#pistons).
 A receiver waits for every fragment before applying a split transaction.
@@ -46,12 +46,28 @@ freeze profession, level, juvenile and saddle state, so a late snapshot can
 render the dying entity after its live record disappears. See the
 [animation contract](entity-animation-engine.md#multiplayer).
 
+### Player skins
+
+Players confirm their [skin](project-features.md#player-skins) before opening or joining a room.
+After admission, the host sends its appearance and any existing guest appearances on
+the control stream. A guest submits one appearance with owner zero. The host assigns
+the authenticated connection ID, validates the payload and forwards it to other guests.
+Late joiners receive the current set. An owner ID without an appearance removes a
+departed guest. Routine state snapshots never include image bytes.
+
+Each appearance carries a preset ID, arm width flag and six outer-layer bits.
+Custom outfits add exactly 16 KiB of normalized RGBA pixels. Disabled outer regions
+and unused pixels are cleared. Names, file paths and original PNG metadata stay local.
+The room cache survives dimension changes and is released on exit. A missing skin
+uses the default model. Peers must use the same protocol. Neither local identity nor
+world and guest save formats change.
+
 ## Transport and host authority
 
 - `Platform::NetworkSocket` owns nonblocking native TCP handles. IPv4/IPv6 numeric
   connections, a dual-stack listener, bounded reads/writes and closure/error
   handling are isolated inside the native adapter. Windows links Winsock.
-- `Lan::Decoder` parses fragmented/coalesced TCP frames. Protocol v12 uses a
+- `Lan::Decoder` parses fragmented/coalesced TCP frames. Protocol v13 uses a
   little-endian, 20-byte header (magic, protocol, type, length, sequence), a 1 MiB
   payload limit, a 4 MiB connection queue limit and 128 ready-frame limit.
   Scalars reject non-finite values; strings reject NUL and invalid UTF-8.

@@ -307,7 +307,7 @@ Family policies and geometry participate in the gameplay handshake.
 
 ## Compatibility and regression checks
 
-Save v27 stores keyed entities and dimension state. Other versions cannot open. LAN protocol v12 uses dimension keys for entity, player and terrain replication.
+Save v27 stores keyed entities and dimension state. Other versions cannot open. LAN protocol v13 uses dimension keys for entity, player and terrain replication.
 Peers must agree on the generation table and protocol version. Registrations and author behavior identifiers
 participate in the existing exact gameplay handshake. Visual-only render packages
 can differ across peers, while entity/generator registrations require gameplay scope.

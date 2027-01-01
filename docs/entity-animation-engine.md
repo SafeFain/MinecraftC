@@ -38,7 +38,7 @@ before composing joint globals. Attached ears, snouts and tusks inherit it.
 
 ## Multiplayer
 
-LAN v12 requires matching peers. Entity batch schema 3 carries look angles
+LAN v13 requires matching peers. Entity batch schema 3 carries look angles
 in units of 0.0001 radians, grounded and gaze flags, and an action sequence
 with elapsed milliseconds. A new sequence starts the current action at its
 reported time without replaying earlier events. Older ticks are ignored. Ordered

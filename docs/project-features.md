@@ -9,6 +9,20 @@ Jump to [terrain](#terrain-and-graphics), [player and LAN](#player-inventory-and
 [menus and audio](#menus-accessibility-and-audio), [villages](#village-lifecycle-generation-v19),
 [fishing](#classic-fishing), [equipment](enchanting.md) or [redstone](redstone.md).
 
+## Player skins
+
+Open **Skin library** from the main menu. Choose a preset or import a 64×64 or
+legacy 64×32 PNG up to 1 MiB. The arrows page through built-in and personal skins.
+Drag the model or use the left and right keys to rotate it. Check the suggested
+arm width and toggle the hat, jacket, sleeves and trouser legs independently.
+**Apply skin** saves that outfit and its options. Back discards unconfirmed edits.
+Return to the main menu before changing a skin during play.
+
+The library stores up to 252 imports alongside four presets. Imported pixels are
+copied into the user data directory under `skins/library.cbor`. Renaming or deleting
+an entry leaves the original PNG untouched. Removing the active entry selects the
+first preset. Guests see only the [selected appearance](lan-multiplayer.md#player-skins).
+
 ## Terrain and graphics
 
 - Infinite chunk loading around the player with a runtime-selectable render distance.

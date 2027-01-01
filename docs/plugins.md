@@ -413,7 +413,7 @@ and configuration; builtin plugins carry a fixed behavior identifier. The networ
 signature is a discovery hint, not an authentication mechanism. Existing world-save
 fingerprints remain unchanged, including native files and configuration.
 
-LAN protocol v12 uses canonical IDs sorted by namespaced content key and maps them to
+LAN protocol v13 uses canonical IDs sorted by namespaced content key and maps them to
 each process's frozen local registry. SDK IDs are never reassigned. Guest profiles
 store an item palette and per-dimension state. The host reads versions 5–7
 and writes v7. Unknown content,
@@ -518,7 +518,7 @@ See [native dimension example](../examples/plugins/dimension_demo/README.md).
 Save v27 stores dimension keys, policy revisions, generation selections and player
 states. The main world and Heaven retain existing directories; other dimension keys
 use segmented hex-encoded directories. Ordinary loads with missing dimensions/plugins/revisions refuse
-loading without writes. LAN v12 sends keys rather than local dimension handles and
+loading without writes. LAN v13 sends keys rather than local dimension handles and
 includes canonical dimension policy descriptions in admission fingerprints. Older
 protocols cannot join. Position and bed records use dimension keys.
 See [LAN profile compatibility](lan-multiplayer.md#playing-on-a-lan).

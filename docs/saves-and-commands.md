@@ -38,7 +38,7 @@ Check these versions separately when diagnosing a refused load or connection.
 | World storage | **v27 only** | Earlier and future headers remain listed as incompatible. Opening never migrates them. |
 | Global generation | **v23 only** | A readable save header cannot override a different terrain version. Native Nether uses v1 and optional Heaven uses v9. |
 | Gameplay plugins | Saved requirements and generation selections | Review the local recovery options below. LAN admission stays strict. |
-| LAN wire format | **v12**, entity batch schema 3 | Peers must also match the game and generation versions. |
+| LAN wire format | **v13**, entity batch schema 3 | Peers must also match the game and generation versions. |
 | Guest profile and local LAN identity | Read v5, v6 or v7, write **v7** | Earlier formats are refused. Profile compatibility does not make an old world playable. |
 | Client settings | Current format 27 | Older settings use the [controls backup procedure](controls.md#local-profiles). |
 

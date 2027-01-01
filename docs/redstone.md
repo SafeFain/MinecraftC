@@ -76,7 +76,7 @@ redstone signal. Underground slime chunks provide the three slime sizes and
 slimeballs; Peaceful suppresses spawning/splitting. Sticky pistons and all circuit
 components have survival recipes; redstone blocks can be packed/unpacked.
 
-World storage v27 and LAN protocol v12 carry circuit state. See
+World storage v27 and LAN protocol v13 carry circuit state. See
 [compatibility and recovery](saves-and-commands.md#compatibility-and-recovery)
 for generation and player profile requirements.
 
