@@ -2,6 +2,13 @@
 
 Describe the trigger and the observable behavior after this change.
 
+## Version and publication
+
+- `VERSION` on the latest `main` → proposed `VERSION`:
+- Expected outcome on merge (CI artifacts only, or stable release with tag):
+
+Check the [version rules](../docs/releasing.md) again if `main` advances.
+
 ## Test review
 
 For each added or substantially rewritten scenario, state:

@@ -14,12 +14,11 @@ Android. The full version remains in the runtime display and package filenames.
 See the root [version rules](../docs/releasing.md) for the formula
 and supported limits.
 
-Only a pushed tag exactly matching `v<VERSION>` publishes the unsigned device
-IPA and Simulator ZIP after all platform jobs pass. For `v1.4.0-beta.1`, the
-files are `MinecraftC-1.4.0-beta.1-ios-arm64-unsigned.ipa` and
-`MinecraftC-1.4.0-beta.1-ios-simulator-arm64.zip`. Alpha/beta/rc tags create GitHub
-prereleases; `release` creates a normal release. Branch pushes and manual runs
-build without publishing.
+PR and manual builds produce an unsigned device IPA and a Simulator ZIP.
+For `1.4.0-beta.1`, the CI artifacts contain
+`MinecraftC-1.4.0-beta.1-ios-arm64-unsigned.ipa` and
+`MinecraftC-1.4.0-beta.1-ios-simulator-arm64.zip`. Only a stable `-release`
+bump merged into `main` from this repository publishes the tested packages.
 
 ## Dependencies
 

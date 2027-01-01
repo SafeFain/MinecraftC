@@ -10,9 +10,7 @@ Keep fixes, retries and follow-up commits on that PR at the same version.
   `1.5.0-rc.2`. Start an unnumbered prerelease at `.1`. Iterations run through 999.
 - For a stable release, increment the patch, for example `1.5.0-release` to
   `1.5.1-release`. Stable releases have no iteration.
-- Compare with current `origin/main` before merging. If another PR has claimed
-  that version, update the branch and validate the next available version.
-  Respect an explicit version requested by the owner. Ask before changing channels
+- Respect an explicit version requested by the owner. Ask before changing channels
   or exceeding the supported range. Read-only and local-only work needs no bump.
 
 | VERSION | Runtime display | Automatic tag | GitHub publication |
@@ -22,12 +20,27 @@ Keep fixes, retries and follow-up commits on that PR at the same version.
 | `1.5.0-rc.2` | `1.5.0-RC.2` | None | Paused |
 | `1.5.0-release` | `1.5.0-Release` | `v1.5.0-release` | Latest |
 
+## Concurrent PRs
+
+Prefer one task at a time. The required `version` check compares the proposed
+merge commit's mobile version code with its first parent's code. Equal and lower
+codes fail. Manual builds have no base-version requirement.
+
+Fetch `origin/main` before publishing and again before handing off for merge.
+If another PR lands first, refresh the task branch against the new base and
+check `git show origin/main:VERSION`. Keep a still-valid bump. If the version
+is taken or lower, replace it with the next iteration or patch from the new
+base. For example, if both PRs chose `1.5.0-rc.3`, the second now needs
+`1.5.0-rc.4`. This replaces the original choice for that PR. Ask the owner
+if the new base conflicts with a requested version or changes the channel.
+Update the PR description and repeat validation on the refreshed head.
+
 ## Automatic publication
 
 CMake, mobile metadata, runtime output and package names derive from `VERSION`.
 The [build workflow](../.github/workflows/cross-platform.yml) runs on PRs targeting
-`main` and on manual dispatch. It checks for version regressions and records
-the tested merge tree for a stable bump. Branch and tag pushes do not trigger it.
+`main` and on manual dispatch. It records the tested merge tree for a stable
+PR bump. Branch and tag pushes do not trigger it.
 
 Automatic prerelease publication is paused. Alpha, beta and rc still receive
 version increments, PR checks and downloadable CI artifacts. Merging them
@@ -38,7 +51,8 @@ The owner controls stable publication by merging the version PR. The separate
 PRs targeting `main` that change `VERSION`. It compares the version code with
 the first parent of the actual merge. Only a higher version in the `release`
 channel can publish. An unchanged version, a closed unmerged PR or a manual
-build cannot publish.
+build cannot publish. On the stable channel even a documentation-only patch
+bump publishes when merged.
 
 - The publisher matches the successful PR workflow by repository, head SHA,
   PR number and Git tree. The squash commit can have a different commit ID
@@ -66,8 +80,8 @@ both ZIPs are included in the release assets and `SHA256SUMS`.
 ## Which version to compare
 
 For a source value of `1.5.0-rc.1`, the menu and `--version` display
-`1.5.0-RC.1`, the tag is `v1.5.0-rc.1` and the mobile build number is
-`105003001`. Plugin game-version checks use the source prerelease string
+`1.5.0-RC.1` and the mobile build number is `105003001`. No automatic tag
+is created for this RC. Plugin game-version checks use the source prerelease string
 or the numeric core for a release. A release bump alone does not change the
 [world, LAN or profile formats](saves-and-commands.md#compatibility-and-recovery).
 Reconfigure the build after editing `VERSION` so compiled metadata matches.

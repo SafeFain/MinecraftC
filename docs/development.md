@@ -1,8 +1,9 @@
 # Development
 
-Follow the architecture boundaries and checks below, together with the
-[task workflow](task-workflow.md). See [building](building.md)
-for platform prerequisites; run commands from the repository root.
+Run commands from the repository root. See [building](building.md) for platform
+prerequisites and [testing](testing.md) for test selection and failure triage.
+The [local task workflow](task-workflow.md) uses ignored workspace files.
+A clean checkout can build and run CTest without those files.
 
 For the ordering of startup, world loading, gameplay frames and saves,
 start with [runtime architecture](runtime.md).
@@ -25,20 +26,38 @@ start with [runtime architecture](runtime.md).
 | UI and localization | `src/ui/`, `assets/lang/` |
 | Assets and tools | [asset pipeline](../ASSET_PIPELINE.md), `tools/` |
 
-Register each new production implementation in its owning target in
-`cmake/MinecraftCTargets.cmake` or the application entry list in `CMakeLists.txt`.
-Test targets are declared in `cmake/MinecraftCTests.cmake`. Reconfigure after
-changing those lists. To protect a header, list it in its owning target and
-declare its permitted includers in
-[MinecraftCBoundaries.cmake](../cmake/MinecraftCBoundaries.cmake). The
-`module_dependency_boundaries` test checks source and header ownership, target
-dependency direction, and header consumers. See the
-[module boundaries and named-module builds](modularization.md).
+## Registering sources and tests
 
-Keep SDL, native OS and Vulkan APIs inside their existing adapters. Public
-gameplay, UI and rendering contracts stay backend-neutral. GPU resources
-belong to the main/render thread. Preserve serialized IDs and generation
-determinism.
+| Change | Where to register it |
+|---|---|
+| Shared world simulation, terrain or runtime source | [WorldSources.cmake](../cmake/WorldSources.cmake), shared by the game and [standalone world libraries](world-libraries.md) |
+| Other production source | Owning target in [MinecraftCTargets.cmake](../cmake/MinecraftCTargets.cmake) or the application entry list in [CMakeLists.txt](../CMakeLists.txt) |
+| Protected header | Owning target and permitted includers in [MinecraftCBoundaries.cmake](../cmake/MinecraftCBoundaries.cmake) |
+| Regression test | [MinecraftCTests.cmake](../cmake/MinecraftCTests.cmake) for the game or [MinecraftCWorld.cmake](../cmake/MinecraftCWorld.cmake) for the standalone build |
+
+Reconfigure after changing CMake inputs or source discovery. The
+`module_dependency_boundaries` test checks source and header ownership, target
+dependency direction and header consumers. See [module boundaries](modularization.md).
+
+## Implementation rules
+
+- Follow the surrounding C++20 style. Match `class` and `struct` forward declarations
+  to definitions to avoid MSVC C4099 and cross-translation-unit link failures.
+  Use RAII for threads and GPU resources. Route diagnostics through logging.
+- Keep global tuning values in [Config.h](../src/Config.h) and generation-specific
+  constants with the algorithm they version. Explain invariants in comments.
+- Keep public interfaces backend-neutral. The [API boundary check](../tools/check_api_boundaries.py)
+  confines SDL to `src/platform/sdl/`, native OS calls to `src/platform/native/`
+  and Vulkan to `src/renderer/backend/vulkan/` plus surface integration in
+  `src/platform/sdl/SdlWindow.cpp`. OpenGL, GLES and GLAD are forbidden.
+- Workers build CPU meshes. Only the main/render thread uploads or releases GPU
+  resources. [ChunkMesh::adoptCpuGeometry](../src/world/ChunkMesh.h) transfers
+  geometry and all opaque, translucent and shadow ranges while the renderer
+  retains ownership of GPU handles. Reject stale revisions before upload.
+- Preserve serialized [BlockId](../src/world/Block.h) values. Append new IDs
+  immediately before `COUNT`. Storage and seeded generation have independent
+  compatibility checks. Record a generation-version decision for every change
+  to seeded output and update determinism tests.
 
 ## Keeping contracts in sync
 
@@ -51,13 +70,39 @@ determinism.
 
 ## Validation and tools
 
-```bash
-ctest --test-dir build-local --output-on-failure
+For code changes, configure a fresh tree or refresh changed CMake inputs,
+build affected targets and run the full configured suite. Use the platform
+options from [building](building.md) when creating a build tree.
+
+```sh
+cmake -S . -B build-local -DCMAKE_BUILD_TYPE=Release
+cmake --build build-local --config Release -j2
+ctest --test-dir build-local -C Release --output-on-failure
 git diff --check
+```
+
+`CMAKE_BUILD_TYPE` selects Release for single-config generators. Visual Studio
+uses `--config Release` for the build and `-C Release` for CTest.
+
+| Change | Additional checks |
+|---|---|
+| World generation | Same-seed determinism, variation across seeds, negative coordinates and region/singleton equivalence across boundaries |
+| Renderer | Check index ranges through upload and match `MeshVertex` fields, Vulkan vertex attributes and shader inputs. Regenerate and check SPIR-V after GLSL edits. |
+| Renderer or UI | Start the game with Vulkan on a real or virtual display when available. |
+| Documentation only | Check changed links, commands and claims against the repository. Inspect ignored files separately because Git omits them from the diff. |
+
+Report warnings, skipped tests, exclusions and unrun checks separately. Focused
+runs help diagnose failures. They do not replace the full suite for code changes.
+
+### Optional terrain tools (single-config build)
+
+```sh
 # seed originX originZ pixelSize blockStep outputPrefix
 ./build-local/terrain_preview 1234567890 -2048 -2048 512 8 terrain-preview
 ./build-local/terrain_benchmark 1592615476 9
 ```
+
+### Vulkan checks
 
 The default desktop CTest suite includes CPU, LAN and Vulkan regressions; LAN
 tests require local loopback/multicast access. Existing build caches that disabled
@@ -65,8 +110,8 @@ GPU checks can enable them with:
 
 ```bash
 cmake -S . -B build-local -DMINECRAFTC_VULKAN_TESTS=ON
-cmake --build build-local -j2
-ctest --test-dir build-local -L vulkan --output-on-failure
+cmake --build build-local --config Release -j2
+ctest --test-dir build-local -C Release -L vulkan --output-on-failure
 ```
 
 Readbacks cover GI, model fog and UV sampling, equipment, redstone, Natural Pixels,
@@ -91,14 +136,12 @@ python3 tools/vulkan_shaders.py --root . --generate
 python3 tools/vulkan_shaders.py --root . --check
 ```
 
+### Assets and releases
+
 Texture definitions live in `assets/textures/definitions/`. See
 [ASSET_PIPELINE.md](../ASSET_PIPELINE.md) for atlas generation and material
 authoring. Entity model sources and regeneration instructions are documented in
 [assets/models/entities/README.md](../assets/models/entities/README.md).
 
-Use `ctest --test-dir build-local -C Release --output-on-failure` with Visual Studio.
-A normal code change requires affected builds and the complete CTest suite;
-renderer/UI changes additionally require real Vulkan startup where a display is
-available. Generation changes require seed variation, determinism, negative
-coordinates and region/singleton equivalence. Report warnings and unrun checks.
+For a normal application version bump, change only [VERSION](../VERSION).
 Version and publishing rules live in [releasing.md](releasing.md).

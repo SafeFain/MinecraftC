@@ -64,10 +64,12 @@ LAN requires matching gameplay plugins and protocol v12. Guest profiles write v7
 
 ## Versioning and releases
 
-`VERSION` is the single application version source. Tags matching
-`v<VERSION>` publish packages after all platform jobs pass; manual runs build
-without publishing. Windows packages are available separately for x86-64 and
-ARM64. [Full version rules](docs/releasing.md).
+Each PR to `main` must increase [VERSION](VERSION). Merging a stable
+`-release` bump from this repository publishes the tested PR packages under
+`v<VERSION>`. Alpha, beta and rc builds are available as CI artifacts only.
+Manual builds never publish. Branch and tag pushes do not trigger builds.
+Windows packages are available separately for x86-64 and ARM64.
+See [version and release rules](docs/releasing.md).
 
 ## License
 

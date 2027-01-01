@@ -21,6 +21,11 @@ if(DEFINED PREVIOUS_VERSION_FILE)
         set(version_changed true)
     endif()
 endif()
+if(REQUIRE_VERSION_BUMP AND NOT version_changed)
+    message(FATAL_ERROR
+        "PR builds require a base VERSION and a strictly higher version. "
+        "Update VERSION against the latest main.")
+endif()
 if(NOT "$ENV{GITHUB_OUTPUT}" STREQUAL "")
     file(APPEND "$ENV{GITHUB_OUTPUT}"
         "changed=${version_changed}\nversion=${MINECRAFTC_VERSION}\nchannel=${MINECRAFTC_VERSION_CHANNEL}\nprerelease=${MINECRAFTC_VERSION_PRERELEASE}\nrelease_tag=${MINECRAFTC_RELEASE_TAG}\n")
