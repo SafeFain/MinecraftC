@@ -1,6 +1,9 @@
 #include "core/Window.h"
 
 #include "debug/Log.h"
+#if defined(MINECRAFTC_WINDOWS_URI_LAUNCHER)
+#include "platform/native/WindowsUrl.h"
+#endif
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -368,6 +371,9 @@ void Window::setTextInputArea(const WindowTextInputArea* area) {
 }
 
 bool Window::openUrl(const std::string& url) const {
+#if defined(MINECRAFTC_WINDOWS_URI_LAUNCHER)
+    if (Platform::tryLaunchUri(url)) return true;
+#endif
     if (SDL_OpenURL(url.c_str())) return true;
     LOG_WARN("Could not open URL '" << url << "': " << SDL_GetError());
     return false;

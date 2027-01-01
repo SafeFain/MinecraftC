@@ -38,6 +38,8 @@ add_library(minecraftc_json INTERFACE)
 target_include_directories(minecraftc_json INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/external")
 
 set(MINECRAFTC_SDL_BACKEND_SOURCES
+    src/platform/native/WindowsUrl.cpp
+    src/platform/native/WindowsUrl.h
     src/platform/sdl/SdlAudioSystem.cpp
     src/platform/sdl/SdlClipboard.cpp
     src/platform/sdl/SdlGamepadManager.cpp
@@ -355,6 +357,10 @@ target_link_libraries(minecraftc_render_data
             minecraftc_json minecraftc_log minecraftc_simulation_common)
 
 add_library(minecraftc_platform_sdl STATIC ${MINECRAFTC_SDL_BACKEND_SOURCES})
+if(WIN32 AND MSVC)
+    target_compile_definitions(minecraftc_platform_sdl PRIVATE MINECRAFTC_WINDOWS_URI_LAUNCHER)
+    target_link_libraries(minecraftc_platform_sdl PRIVATE windowsapp)
+endif()
 minecraftc_enable_module_imports(minecraftc_platform_sdl
     src/platform/sdl/SdlAudioSystem.cpp
     src/platform/sdl/SdlGamepadManager.cpp)
