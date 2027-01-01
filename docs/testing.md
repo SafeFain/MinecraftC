@@ -1,32 +1,8 @@
 # Test contracts and execution
 
-Run commands from the repository root. Use the configured build directory; the
-examples use `build-local` (Windows multi-config builds also need `-C Release`).
-
-```sh
-ctest --test-dir build-local -L fast --output-on-failure
-ctest --test-dir build-local -L worldgen --output-on-failure
-ctest --test-dir build-local -L assets --output-on-failure
-ctest --test-dir build-local -L vulkan --output-on-failure
-ctest --test-dir build-local --output-on-failure
-```
-
-`fast` excludes the known expensive asset/regeneration, terrain and GPU checks;
-it is a feedback subset, not a substitute for the complete suite. `slow`,
-`assets`, `worldgen`, `integration` and `vulkan` are overlapping labels.
-Every test has an explicit timeout. Asset regeneration and terrain checks retain
-larger bounds rather than being silently omitted from the full suite.
-Audio engine checks and Natural manifest/coverage checks are separate from their
-complete regeneration tests, so the fast subset still exercises those components.
-
-Desktop test builds register Vulkan readbacks by default. Explicitly configure
-`-DMINECRAFTC_VULKAN_TESTS=OFF` for a CPU-only job; this excludes GPU coverage and
-must be reported. Linux CI runs them with Xvfb and Mesa Lavapipe; Windows/macOS
-CI explicitly select CPU/package coverage. Locally the runner skips only when
-there is no display and no Xvfb; device, shader and readback errors fail. Vulkan
-tests share the `vulkan_device` resource lock. Their runner has a 220-second
-budget, including both default and Natural texture runs; CTest allows 240 seconds
-so the runner can print a timeout diagnostic before the outer timeout.
+Run commands from the repository root with a configured build directory.
+Follow the [local validation rules](development.md#validation-and-tools).
+Start with named scenarios for a narrow change.
 
 ## Finding a focused scenario
 
@@ -37,8 +13,13 @@ in a configured desktop build.
 
 ```sh
 cmake --build build-local --config Release --target session_flow_tests
-ctest --test-dir build-local -C Release -R '^enchantment_integration$' --output-on-failure
+ctest --test-dir build-local -C Release -N -R '^enchantment_integration$'
+ctest --test-dir build-local -C Release -R '^enchantment_integration$' --no-tests=error --output-on-failure
 ```
+
+Check the preview against the expected names. `--no-tests=error` catches an
+empty selection, but a partial match can still miss a test. If a scenario is
+missing, check the build configuration and registrations before reporting coverage.
 
 | Change | Registered examples |
 |---|---|
@@ -58,6 +39,40 @@ See [test registrations](../cmake/MinecraftCTests.cmake) for the owning
 targets and [simulation workloads](block-updates.md#reproducing-simulation-workloads)
 for timing and replay tools. A performance report describes a workload.
 A regression scenario checks a particular contract.
+
+## Broader coverage
+
+After building the relevant targets, preview a label and check the list
+against the affected behavior.
+
+```sh
+ctest --test-dir build-local -C Release -N -L worldgen
+ctest --test-dir build-local -C Release -L worldgen --no-tests=error --output-on-failure
+```
+
+`fast` is optional broad feedback. It excludes expensive asset regeneration,
+terrain and GPU checks. Labels such as `slow`, `assets`, `worldgen`, `integration`
+and `vulkan` overlap and can omit related scenarios. For example, changes to
+cave generation need `cavegen_determinism_and_boundaries` even though it falls
+outside `worldgen`. Every test has an explicit timeout.
+Audio engine checks and Natural manifest/coverage checks are separate from their
+complete regeneration tests, so the fast subset still exercises those components.
+
+When a full local run is needed, build all targets first.
+
+```sh
+cmake --build build-local --config Release -j2
+ctest --test-dir build-local -C Release --no-tests=error --output-on-failure
+```
+
+Desktop test builds register Vulkan readbacks by default. Explicitly configure
+`-DMINECRAFTC_VULKAN_TESTS=OFF` for a CPU-only job and report the exclusion.
+Linux CI runs them with Xvfb and Mesa Lavapipe. Windows/macOS
+CI explicitly select CPU/package coverage. Locally the runner skips only when
+there is no display and no Xvfb. Device, shader and readback errors fail. Vulkan
+tests share the `vulkan_device` resource lock. Their runner has a 220-second
+budget, including both default and Natural texture runs. CTest allows 240 seconds
+so the runner can print a timeout diagnostic before the outer timeout.
 
 ## Files and failure diagnosis
 

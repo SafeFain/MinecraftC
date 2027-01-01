@@ -46,7 +46,7 @@ def check(root: Path) -> list[str]:
     else:
         idle = bool(re.match(r"(?:无[。\s]|None\b)", active.group(1).strip(), re.I))
         for name in ("PLAN.md", "PROGRESS.md"):
-            is_idle = "当前没有活动任务。" in texts[name]
+            is_idle = "No active task." in texts[name].splitlines() or "当前没有活动任务。" in texts[name]
             if idle != is_idle:
                 errors.append(f"{name}: disagrees with TASKS.md activity state")
         if not idle:
@@ -117,7 +117,7 @@ def checkpoint(root: Path, task: str, stage: str, authorization: str,
         "utc": now.isoformat(), "task": task, "stage": stage,
         "head": git_output(root, "rev-parse", "HEAD").decode().strip(),
         "branch": git_output(root, "branch", "--show-current").decode().strip(),
-        "authorization_quote_supplied_by_caller": authorization or "未记录",
+        "authorization_quote_supplied_by_caller": authorization or "not recorded",
         "note": "A checkpoint records present evidence; it does not prove earlier actions or validate caller claims.",
         "sha256": {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()},
     }

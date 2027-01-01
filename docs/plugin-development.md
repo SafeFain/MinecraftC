@@ -179,11 +179,12 @@ For native cross-platform LAN, `network_compatibility` is an author promise of
 equivalent behavior, not a bypass of world-save fingerprints. Change it when
 behavior changes. Test host/guest actions and mismatches with matching builds.
 
-From a configured application source build:
+For [local validation](development.md#validation-and-tools), select affected
+scenarios from a configured application build. This example runs the plugin group.
 
 ```sh
-ctest --test-dir build-local -C Release -R plugin_ --output-on-failure
-ctest --test-dir build-local -C Release --output-on-failure
+ctest --test-dir build-local -C Release -N -R plugin_
+ctest --test-dir build-local -C Release -R plugin_ --no-tests=error --output-on-failure
 ```
 
 Render plugins additionally need actual Vulkan execution. Ensure the desktop

@@ -5,6 +5,9 @@ prerequisites and [testing](testing.md) for test selection and failure triage.
 The [local task workflow](task-workflow.md) uses ignored workspace files.
 A clean checkout can build and run CTest without those files.
 
+Write all project documentation, task records, commit subjects and bodies,
+pull request titles and descriptions, review comments and release notes in English.
+
 For the ordering of startup, world loading, gameplay frames and saves,
 start with [runtime architecture](runtime.md).
 
@@ -70,29 +73,27 @@ dependency direction and header consumers. See [module boundaries](modularizatio
 
 ## Validation and tools
 
-For code changes, configure a fresh tree or refresh changed CMake inputs,
-build affected targets and run the full configured suite. Use the platform
-options from [building](building.md) when creating a build tree.
+Use focused checks locally. The required [PR workflow](../.github/workflows/cross-platform.yml)
+runs the full desktop suite including Vulkan on Linux and tests the standalone
+world libraries. The routine [version bump](releasing.md) alone does not require
+a full local build or test run.
 
-```sh
-cmake -S . -B build-local -DCMAKE_BUILD_TYPE=Release
-cmake --build build-local --config Release -j2
-ctest --test-dir build-local -C Release --output-on-failure
-git diff --check
-```
-
-`CMAKE_BUILD_TYPE` selects Release for single-config generators. Visual Studio
-uses `--config Release` for the build and `-C Release` for CTest.
+For code changes, [configure](building.md) a new tree or refresh changed CMake
+inputs. Build the affected production and test targets. Select [CTest scenarios](testing.md#finding-a-focused-scenario)
+for the changed behavior and its consumers, including relevant slow tests.
+For shared interfaces, include integration and boundary checks. Expand coverage
+if failures suggest a wider impact. Run the full suite locally when requested,
+when the impact cannot be bounded or when code changes lack full PR CI coverage.
 
 | Change | Additional checks |
 |---|---|
 | World generation | Same-seed determinism, variation across seeds, negative coordinates and region/singleton equivalence across boundaries |
 | Renderer | Check index ranges through upload and match `MeshVertex` fields, Vulkan vertex attributes and shader inputs. Regenerate and check SPIR-V after GLSL edits. |
 | Renderer or UI | Start the game with Vulkan on a real or virtual display when available. |
-| Documentation only | Check changed links, commands and claims against the repository. Inspect ignored files separately because Git omits them from the diff. |
+| Documentation only | Check changed links, commands and claims against the repository. Inspect ignored files separately. No game build or CTest is required for prose alone. |
 
-Report warnings, skipped tests, exclusions and unrun checks separately. Focused
-runs help diagnose failures. They do not replace the full suite for code changes.
+Run `git diff --check`. Report which checks ran and why, their results, warnings,
+skips, exclusions and coverage left to CI. Keep unverified CI results explicit.
 
 ### Optional terrain tools (single-config build)
 
