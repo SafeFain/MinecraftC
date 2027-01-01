@@ -2,6 +2,7 @@
 #include "world/WorldRuntime.h"
 #include "world/ChunkCoordinates.h"
 #include "app/GameSession.h"
+#include "network/SkinProtocol.h"
 #include "network/LodProtocol.h"
 #include "network/PistonProtocol.h"
 #include "network/EntityProtocol.h"
@@ -39,6 +40,7 @@ void GameSession::closeReplica() {
         replicaLodRoot.clear();
     }
     player.setRoomPlayerId(0);player.clearPluginCooldowns();
+    roomSkins.clear(); skinSubmitted=false;
     lanClient.close(); lanJoining = false; replicaWorldInfo = replicaOwnerState = false;
     replica.reset();
     for (auto [id, runtime] : dimensions.ordered()) runtime.world.presentation.clearReplicaLod();
@@ -180,6 +182,14 @@ void GameSession::pollReplica(double now) {
                 description.gameRules = info.rules;
                 persistence.beginReplica(std::move(description));
                 replicaWorldInfo = true;
+            } else if(message.type==Lan::MessageType::Skin) {
+                const auto update=Lan::readSkin(message.payload);
+                if(!replicaWorldInfo || update.id==lanClient.peerId())
+                    throw Lan::ProtocolError("Unexpected skin owner");
+                if(!update.skin) roomSkins.erase(update.id);
+                else if(roomSkins.size()>=Lan::MAX_PLAYERS-1 ||
+                        !roomSkins.emplace(update.id,*update.skin).second)
+                    throw Lan::ProtocolError("Invalid room skin count");
             } else if (message.type == Lan::MessageType::PlayerState) applyReplicaState(Lan::decodeAuthorityState(message.payload));
             else if (message.type == Lan::MessageType::Chat) chat.receiveHost(message.payload);
             else if (message.type == Lan::MessageType::Event) {
@@ -206,6 +216,10 @@ void GameSession::pollReplica(double now) {
             } else throw Lan::ProtocolError("Unexpected host control message");
         }
         if (lanClient.state() == Lan::Client::State::Failed) { lanFailure = lanClient.error(); return; }
+        if(replicaWorldInfo && !skinSubmitted && lanClient.state()==Lan::Client::State::Connected) {
+            if(!lanClient.send(Lan::skinMessage(0,&localSkin))) throw Lan::ProtocolError("Skin upload failed");
+            skinSubmitted=true;
+        }
         if (!lanWorldReady()) return;
         world().streaming.update(player.getPosition());
         const int cx = ChunkCoordinates::worldToChunkX(player.getPosition().x), cz = ChunkCoordinates::worldToChunkZ(player.getPosition().z);

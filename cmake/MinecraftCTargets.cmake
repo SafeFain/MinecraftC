@@ -133,6 +133,8 @@ endfunction()
 minecraftc_add_engine_library(minecraftc_log
     src/debug/Log.cpp)
 minecraftc_add_engine_library(minecraftc_core
+    src/core/PlayerSkin.cpp
+    src/core/SkinLibrary.cpp
     src/core/Input.cpp
     src/core/InputCodes.cpp
     src/core/TextEditBuffer.cpp
@@ -161,7 +163,7 @@ minecraftc_add_engine_library(minecraftc_atlas_bindings
 target_link_libraries(minecraftc_content_registry PUBLIC minecraftc_sdk glm::glm)
 target_link_libraries(minecraftc_plugin_runtime PUBLIC minecraftc_sdk)
 target_link_libraries(minecraftc_log PRIVATE minecraftc_platform)
-target_link_libraries(minecraftc_core PRIVATE minecraftc_log)
+target_link_libraries(minecraftc_core PRIVATE minecraftc_log minecraftc_image_decoder minecraftc_json minecraftc_platform)
 target_link_libraries(minecraftc_threading PRIVATE minecraftc_log Threads::Threads)
 target_include_directories(minecraftc_image_decoder PUBLIC external/stb)
 target_link_libraries(minecraftc_model_animation PUBLIC glm::glm)
@@ -309,12 +311,13 @@ set(MINECRAFTC_NETWORK_SOURCES
     src/network/GameplayProtocol.cpp
     src/network/PlayerProfile.cpp
     src/network/Protocol.cpp
+    src/network/SkinProtocol.cpp
     src/network/Session.cpp
     src/network/StateProtocol.cpp)
 minecraftc_add_engine_library(minecraftc_network ${MINECRAFTC_NETWORK_SOURCES})
 target_link_libraries(minecraftc_network
     PUBLIC minecraftc_sdk glm::glm
-    PRIVATE minecraftc_content_registry minecraftc_json minecraftc_log
+    PRIVATE minecraftc_core minecraftc_content_registry minecraftc_json minecraftc_log
             minecraftc_platform minecraftc_simulation_common)
 
 set(MINECRAFTC_TEXT_SOURCES
@@ -352,7 +355,7 @@ minecraftc_enable_module_imports(minecraftc_render_data
     src/renderer/TexturedCubeScene.cpp)
 target_link_libraries(minecraftc_render_data
     PUBLIC minecraftc_sdk glm::glm
-    PRIVATE minecraftc_animation_graph minecraftc_assets minecraftc_atlas_bindings
+    PRIVATE minecraftc_core minecraftc_animation_graph minecraftc_assets minecraftc_atlas_bindings
             minecraftc_content_registry minecraftc_gltf minecraftc_image_decoder
             minecraftc_json minecraftc_log minecraftc_simulation_common)
 

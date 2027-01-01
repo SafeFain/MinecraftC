@@ -2,6 +2,7 @@
 #include "world/WorldRuntime.h"
 #include "world/ChunkCoordinates.h"
 #include "app/GameSession.h"
+#include "network/SkinProtocol.h"
 #include <utility>
 #include "debug/Log.h"
 #include "game/SurvivalSession.h"
@@ -70,7 +71,11 @@ void GameSession::admitLanPlayer(uint64_t id) {
                         metadata().worldType, metadata().difficulty, metadata().gameRules,metadata().generation};
     if (!lanHost.send(id, {Lan::MessageType::Environment, 0, Lan::encodeWorldInfo(info)}))
         lanHost.disconnect(id);
-    else chat.joined(peer->second.identity.nickname);
+    else {
+        chat.joined(peer->second.identity.nickname);
+        lanHost.send(id,Lan::skinMessage(0,&localSkin));
+        for(const auto& [owner,skin]:roomSkins) lanHost.send(id,Lan::skinMessage(owner,&skin));
+    }
 }
 
 void GameSession::saveLanPlayer(LanPlayerRuntime& guest) {
@@ -103,6 +108,9 @@ void GameSession::removeLanPlayer(uint64_t id) {
     const auto nickname = guest.profile.identity.nickname;
     runtime.entities.dismount(id);portalStates.erase(id);
     guests.remove(id);
+    if(roomSkins.erase(id) && hostingLan()) {
+        for(const auto& entry:guests.ordered()) lanHost.send(entry.first,Lan::skinMessage(id,nullptr));
+    }
     if (hostingLan()) chat.left(nickname);
 }
 
@@ -114,6 +122,7 @@ void GameSession::closeLanRoom() {
     if (hostingLan()) hostWindow.close(player, simulation());
     hostLod.clear();
     lanHost.close(Plugins::runtimeFault());
+    roomSkins.clear();
     hostEvents.clear();
     dimensions.forEach([](DimensionId, DimensionSimulation& runtime) {
         runtime.world.setBlockMutationCallback({});
@@ -164,6 +173,16 @@ void GameSession::pollLan(double now) {
             }
             if (received.message.type == Lan::MessageType::LodRequest) {
                 HostLodScheduler::request(guest, Lan::decodeLodUpdate(received.message.payload, false)); continue;
+            }
+            if (received.message.type == Lan::MessageType::Skin) {
+                if(roomSkins.contains(received.peer)) throw Lan::ProtocolError("Duplicate skin");
+                auto update=Lan::readSkin(received.message.payload);
+                if(update.id || !update.skin) throw Lan::ProtocolError("Invalid skin owner");
+                roomSkins.emplace(received.peer,*update.skin);
+                const auto outgoing=Lan::skinMessage(received.peer,&*update.skin);
+                for(const auto& entry:guests.ordered())
+                    if(entry.first!=received.peer) lanHost.send(entry.first,outgoing);
+                continue;
             }
             if (received.message.type == Lan::MessageType::Chat) {
                 chat.receiveGuest(guest, received.message.payload, now);
