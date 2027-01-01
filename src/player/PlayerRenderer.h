@@ -16,6 +16,11 @@ struct PlayerHandTransforms {
 
 class PlayerRenderer {
 public:
+    static model::ModelHandle uploadSkinRig(const EntityModelRegistry&,model::ModelRenderer&,bool slim);
+    void setSkin(model::ModelHandle model,RenderMaterialHandle material) {
+        m_skinRig=model;
+        m_skinMaterial=material;
+    }
     void bind(const EntityModelRegistry& registry);
     void renderFirstPerson(IGameRenderer& renderer, const glm::mat4& projection,
                            const glm::mat4& right, const std::optional<glm::mat4>& left,
@@ -32,6 +37,9 @@ public:
 private:
     std::shared_ptr<const EntityModelDefinition> m_definition;
     EntityModelInstance m_actor;
+    model::ModelHandle m_skinRig{};
+    RenderMaterialHandle m_skinMaterial{};
+    void queue(IGameRenderer&,model::ModelDraw) const;
     struct Arm {
         int bone = -1;
         int hand = -1;

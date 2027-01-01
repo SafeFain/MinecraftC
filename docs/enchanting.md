@@ -16,7 +16,7 @@ Mending considers the selected main hand, offhand and armor, randomly choosing d
 
 Frost Walker creates persisted, scheduled frosted ice without loading distant chunks. Mining, melee, arrows, armor protection, breathing, movement and fishing consume their relevant enchantment levels. `/enchant <targets> <enchantment> [level]` requires cheats; Creative provides all stored book variants.
 
-Worlds require storage v27 and generation v23. LAN uses protocol v12.
+Worlds require storage v27 and generation v23. LAN uses protocol v13.
 Guest profiles write v7 and also read v5/v6. See [compatibility and recovery](saves-and-commands.md#compatibility-and-recovery).
 
 Cursor, crafting and station inputs are durable player state and are returned when the window closes. The plugin ABI remains 1.

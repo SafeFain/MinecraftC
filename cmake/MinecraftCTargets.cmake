@@ -133,6 +133,8 @@ endfunction()
 minecraftc_add_engine_library(minecraftc_log
     src/debug/Log.cpp)
 minecraftc_add_engine_library(minecraftc_core
+    src/core/PlayerSkin.cpp
+    src/core/SkinLibrary.cpp
     src/core/Input.cpp
     src/core/InputCodes.cpp
     src/core/TextEditBuffer.cpp
@@ -161,7 +163,7 @@ minecraftc_add_engine_library(minecraftc_atlas_bindings
 target_link_libraries(minecraftc_content_registry PUBLIC minecraftc_sdk glm::glm)
 target_link_libraries(minecraftc_plugin_runtime PUBLIC minecraftc_sdk)
 target_link_libraries(minecraftc_log PRIVATE minecraftc_platform)
-target_link_libraries(minecraftc_core PRIVATE minecraftc_log)
+target_link_libraries(minecraftc_core PRIVATE minecraftc_log minecraftc_image_decoder minecraftc_json minecraftc_platform)
 target_link_libraries(minecraftc_threading PRIVATE minecraftc_log Threads::Threads)
 target_include_directories(minecraftc_image_decoder PUBLIC external/stb)
 target_link_libraries(minecraftc_model_animation PUBLIC glm::glm)
@@ -309,12 +311,13 @@ set(MINECRAFTC_NETWORK_SOURCES
     src/network/GameplayProtocol.cpp
     src/network/PlayerProfile.cpp
     src/network/Protocol.cpp
+    src/network/SkinProtocol.cpp
     src/network/Session.cpp
     src/network/StateProtocol.cpp)
 minecraftc_add_engine_library(minecraftc_network ${MINECRAFTC_NETWORK_SOURCES})
 target_link_libraries(minecraftc_network
     PUBLIC minecraftc_sdk glm::glm
-    PRIVATE minecraftc_content_registry minecraftc_json minecraftc_log
+    PRIVATE minecraftc_core minecraftc_content_registry minecraftc_json minecraftc_log
             minecraftc_platform minecraftc_simulation_common)
 
 set(MINECRAFTC_TEXT_SOURCES
@@ -352,11 +355,24 @@ minecraftc_enable_module_imports(minecraftc_render_data
     src/renderer/TexturedCubeScene.cpp)
 target_link_libraries(minecraftc_render_data
     PUBLIC minecraftc_sdk glm::glm
-    PRIVATE minecraftc_animation_graph minecraftc_assets minecraftc_atlas_bindings
+    PRIVATE minecraftc_core minecraftc_animation_graph minecraftc_assets minecraftc_atlas_bindings
             minecraftc_content_registry minecraftc_gltf minecraftc_image_decoder
             minecraftc_json minecraftc_log minecraftc_simulation_common)
 
+list(APPEND MINECRAFTC_SDL_BACKEND_SOURCES
+    src/platform/native/IosSkinPicker.mm src/platform/sdl/SdlSkinPicker.cpp)
+if(IOS)
+    enable_language(OBJCXX)
+    set_source_files_properties(src/platform/sdl/SdlSkinPicker.cpp PROPERTIES HEADER_FILE_ONLY TRUE)
+else()
+    set_source_files_properties(src/platform/native/IosSkinPicker.mm PROPERTIES HEADER_FILE_ONLY TRUE)
+endif()
 add_library(minecraftc_platform_sdl STATIC ${MINECRAFTC_SDL_BACKEND_SOURCES})
+if(IOS)
+    set_target_properties(minecraftc_platform_sdl PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
+    set_source_files_properties(src/platform/native/IosSkinPicker.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(minecraftc_platform_sdl PRIVATE "-framework UIKit" "-framework UniformTypeIdentifiers")
+endif()
 if(WIN32 AND MSVC)
     target_compile_definitions(minecraftc_platform_sdl PRIVATE MINECRAFTC_WINDOWS_URI_LAUNCHER)
     target_link_libraries(minecraftc_platform_sdl PRIVATE windowsapp)
@@ -405,6 +421,7 @@ set(MINECRAFTC_UI_SOURCES
     src/ui/LanMenu.cpp
     src/ui/Menu.cpp
     src/ui/PluginMenu.cpp
+    src/ui/SkinMenu.cpp
     src/ui/SettingsMenu.cpp
     src/ui/SurvivalInventory.cpp
     src/ui/TouchControls.cpp

@@ -7,6 +7,14 @@ retain their original versions and licenses; consult generated manifests for the
 current seed, formats and hashes. Optional Heaven authoring resources now live
 under `assets/plugins/official_heaven/`; shared atlases are derived output.
 
+## Player outfits
+
+Ranger, Navigator, Maple and Starlight are original procedural outfits defined
+by the palettes and face drawing rules in [PlayerSkin.cpp](src/core/PlayerSkin.cpp).
+They are generated locally at runtime under the project license (GPL-3.0-only).
+They use the existing player skeleton. Imported PNGs remain user content and
+are not bundled with the game.
+
 ## Natural Pixels (2026-10-25)
 
 - Logical names: all 342 runtime block materials and 458 item icons, including

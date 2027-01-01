@@ -126,7 +126,7 @@ void VulkanRenderer::Impl::drawModels(VkCommandBuffer command,bool depthOnly,boo
         if(boundModelVertex!=primitive.vertex.handle) {vkCmdBindVertexBuffers(command,0,1,&primitive.vertex.handle,&offset);boundModelVertex=primitive.vertex.handle;++performance.vertexBufferBinds;}
         if(boundModelIndex!=primitive.index.handle) {vkCmdBindIndexBuffer(command,primitive.index.handle,0,VK_INDEX_TYPE_UINT32);boundModelIndex=primitive.index.handle;++performance.vertexBufferBinds;}
         const int texture=material.texture>=0?material.texture:material.image;
-        const auto textureMaterial=texture>=0 && static_cast<size_t>(texture)<resource.textureMaterials.size()?resource.textureMaterials[texture]:modelFallbackMaterial;
+        const auto textureMaterial=batch.skinMaterial ? batch.skinMaterial : texture>=0 && static_cast<size_t>(texture)<resource.textureMaterials.size()?resource.textureMaterials[texture]:modelFallbackMaterial;
         const auto descriptor=materials.find(textureMaterial.value); if(descriptor==materials.end()) continue;
         if(boundModelMaterial!=descriptor->second.descriptorSet) {
             boundModelMaterial=descriptor->second.descriptorSet;

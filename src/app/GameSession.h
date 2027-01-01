@@ -1,4 +1,6 @@
 #pragma once
+#include "core/PlayerSkin.h"
+#include <map>
 
 #include "app/CommandExecutor.h"
 #include "app/DimensionManager.h"
@@ -105,6 +107,14 @@ public:
     bool lanWorldReady() const { return replicaWorldInfo && replicaOwnerState; }
     bool lanConnectionFailed() const { return lanJoining && !lanFailure.empty(); }
     const std::vector<Lan::PlayerView>& remotePlayers() const { return replicaOthers; }
+    void setLocalSkin(const Skins::Appearance& value) {
+        if(!hostingLan() && !joiningLan()) localSkin=value;
+    }
+    const Skins::Appearance& playerSkin() const { return localSkin; }
+    const Skins::Appearance* peerSkin(uint64_t id) const {
+        auto it=roomSkins.find(id);
+        return it==roomSkins.end()?nullptr:&it->second;
+    }
     void pollLan(double now);
     bool hostingLan() const { return lanHost.port() != 0; }
     uint16_t lanPort() const { return lanHost.port(); }
@@ -280,6 +290,9 @@ private:
     GuestRegistry guests;
     std::unique_ptr<Lan::Host> ownedLanHost;
     Lan::Host& lanHost;
+    Skins::Appearance localSkin;
+    std::map<uint64_t,Skins::Appearance> roomSkins;
+    bool skinSubmitted=false;
     HostEventQueue hostEvents;
     HostReplication replication;
     InventoryController hostWindow;

@@ -69,6 +69,10 @@ public:
     float titleUpdateSeconds = 0.0f;
 
 private:
+    struct SkinResource;
+    std::map<uint64_t,std::shared_ptr<SkinResource>> skins;
+    model::ModelHandle skinRigs[2]{};
+    void prepareSkins(const GameSession&,IGameRenderer&);
     struct RemotePlayer {
         PlayerRenderer model;
         glm::dvec3 position{0};

@@ -1067,6 +1067,16 @@ if(Python3_Interpreter_FOUND)
 endif()
 
 if(BUILD_TESTING AND NOT ANDROID AND NOT IOS)
+    add_executable(player_skin_tests tests/PlayerSkinTests.cpp)
+    target_link_libraries(player_skin_tests PRIVATE minecraftc_network minecraftc_core
+        minecraftc_sdk minecraftc_content_registry glm::glm)
+    target_include_directories(player_skin_tests PRIVATE src)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(player_skin_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    minecraftc_add_test(NAME player_skin_library_and_transfer
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_player_skins.py $<TARGET_FILE:player_skin_tests>)
+
     add_executable(network_tests tests/NetworkTests.cpp)
     target_link_libraries(network_tests PRIVATE
         minecraftc_assets minecraftc_json minecraftc_sdk minecraftc_platform glm::glm

@@ -164,7 +164,7 @@ wear. Survival wear requires a durable held item. Cooldowns are per actor/action
 for the session, continue across travel and clear when leaving/reopening a world.
 There are at most 256 action definitions. The explicit `teleport` API queues a host-authorized
 safe same-dimension move. Dimension switching remains available through the dimensions API.
-LAN v12 synchronizes host cooldowns and time policies. Use actions route through host actor input.
+LAN v13 synchronizes host cooldowns and time policies. Use actions route through host actor input.
 Client preview and its target marker use the local replica and never consume items or cooldown.
 
 ### Action V2

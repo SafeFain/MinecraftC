@@ -29,6 +29,59 @@
 import minecraftc.core.window;
 #endif
 
+struct GameScenePresenter::SkinResource {
+    IGameRenderer& renderer;
+    Skins::Appearance appearance;
+    RenderTextureHandle texture{};
+    RenderMaterialHandle material{};
+    SkinResource(IGameRenderer& device,const Skins::Appearance& skin)
+        :renderer(device),appearance(skin) {}
+    ~SkinResource() {
+        // Rooms are immutable between joins. Retire only on departure or graphics reset.
+        if(texture) {
+            renderer.waitIdle();
+            if(material) renderer.destroyMaterial(material);
+            renderer.destroyTexture(texture);
+        }
+    }
+    void upload() {
+        const auto pixels=Skins::visible(appearance);
+        TextureData data;
+        data.width=data.height=64;
+        data.pixels.assign(pixels.begin(),pixels.end());
+        TextureSamplerDesc sampler;
+        sampler.addressU=sampler.addressV=TextureAddressMode::ClampToEdge;
+        texture=renderer.createTexture(data,sampler);
+        MaterialDesc desc;
+        desc.pipeline=MaterialPipeline::UiTextured;
+        desc.baseColorTexture=texture;
+        material=renderer.createMaterial(desc);
+    }
+};
+
+void GameScenePresenter::prepareSkins(const GameSession& session,IGameRenderer& renderer) {
+    if(!playerModels.playerDefinition()) return;
+    // Remote ID zero belongs to the host when rendering a guest's view.
+    constexpr uint64_t local=UINT64_MAX;
+    std::erase_if(skins,[&](const auto& entry) {
+        return entry.first!=local && !session.peerSkin(entry.first);
+    });
+    const auto prepare=[&](uint64_t id,const Skins::Appearance& appearance) {
+        auto& slot=skins[id];
+        if(slot && slot->appearance==appearance) return;
+        auto next=std::make_shared<SkinResource>(renderer,appearance);
+        auto& rig=skinRigs[appearance.slim];
+        if(!rig) rig=PlayerRenderer::uploadSkinRig(playerModels,renderer.modelRenderer(),appearance.slim);
+        next->upload();
+        slot=std::move(next);
+    };
+    prepare(local,session.playerSkin());
+    const auto& own=*skins.at(local);
+    playerRenderer.setSkin(skinRigs[own.appearance.slim],own.material);
+    for(const auto& peer:session.remotePlayers())
+        if(const auto* skin=session.peerSkin(peer.id)) prepare(peer.id,*skin);
+}
+
 void GameScenePresenter::render(
     const GameSession& session, IGameRenderer& renderer,
     const ClientSettings& settings, Window& window,
@@ -37,6 +90,7 @@ void GameScenePresenter::render(
     // ── 3D Rendering ──────────────────────────────────────────
     if (state == GameState::Playing ||
         state == GameState::Paused) {
+        prepareSkins(session,renderer);
         glm::mat4 view       = cameraEffects.viewTransform(
                                    perspective ==
                                        CameraPerspective::FirstPerson) *
@@ -236,6 +290,9 @@ void GameScenePresenter::render(
                 found = remotePlayerModels.find(remote.id);
             }
             auto& visual = found->second;
+            if(auto it=skins.find(remote.id);it!=skins.end())
+                visual.model.setSkin(skinRigs[it->second->appearance.slim],it->second->material);
+            else visual.model.setSkin({},{});
             const float blend = session.joiningLan() ? 1 - std::exp(-std::max(0.0f, dt) / .05f) : 1;
             visual.position = glm::distance(visual.position, remote.position) > 4 ? remote.position : glm::mix(visual.position, remote.position, static_cast<double>(blend));
             visual.yaw += std::remainder(remote.yaw - visual.yaw, 360.0f) * blend;
@@ -403,6 +460,8 @@ void GameScenePresenter::render(
                 "MinecraftC [" + localization.text("window.paused") + "]");
         }
     } else {
+        skins.clear();
+        remotePlayerModels.clear();
         // MainMenu: just clear the screen
         renderer.beginFrame();
         renderer.finishScene({});
@@ -446,6 +505,8 @@ void GameScenePresenter::initialize(
 }
 
 void GameScenePresenter::resetGraphics() {
+    skins.clear();
+    skinRigs[0]=skinRigs[1]={};
     remotePlayerModels.clear();
     heldItemRenderer.reset();
 }

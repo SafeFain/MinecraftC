@@ -13,6 +13,7 @@
 #include "core/AssetStore.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include "ui/PluginMenu.h"
+#include "ui/SkinMenu.h"
 #include "ui/LanMenu.h"
 #include <fstream>
 #include "core/Window.h"
@@ -435,7 +436,7 @@ int main(int argc,char** argv) try {
         Hotbar hotbar;hotbar.setInventory(&items);
         TouchControls touch;touch.configure(width,height,{});
         const auto draw=[&](const std::string& name,const std::function<void()>& render,int frames=12) {
-            const bool menuCapture=name=="home" || name=="home-full" || name=="home-drift" || name.rfind("nether-",0)==0 || name=="quality-zh_cn" || name=="quality-scrolled" ||
+            const bool menuCapture=name=="skin-library" || name=="skin-rotated" || name=="home" || name=="home-full" || name=="home-drift" || name.rfind("nether-",0)==0 || name=="quality-zh_cn" || name=="quality-scrolled" ||
                 name=="settings" || name=="settings-audio" || name=="settings-bindings" ||
                 name=="settings-keyboard-scroll" || name=="pause" || name=="pause-settings" || name=="about" ||
                 name=="plugins-en_us" || name=="plugins-zh_cn" || name=="plugins-scrolled-zh_cn" ||
@@ -538,6 +539,33 @@ int main(int argc,char** argv) try {
         MenuCallbacks fullCallbacks=callbacks;
         fullCallbacks.onOpenLanJoin=[]{};
         fullCallbacks.onOpenPlugins=[]{};
+        fullCallbacks.onOpenSkins=[]{};
+        {
+            TestSupport::TemporaryDirectory directory;
+            Skins::Library library(directory.path());
+            int changes=0;
+            SkinMenu wardrobe(library,localization,nullptr,[]{},[&]{++changes;},Platform::pickSkin);
+            draw("skin-library",[&]{wardrobe.render(ui,width,height);},4);
+            const bool tall=height>width*1.15f;
+            const UiCanvasFit fit(float(width),float(height),tall?392.f:792.f,tall?764.f:444.f,6);
+            const auto press=[&](float x,float y) {
+                click(wardrobe,fit.x+x*fit.scale,fit.y+y*fit.scale);
+                draw("skin-action",[&]{wardrobe.render(ui,width,height);},1);
+            };
+            press(140,332);
+            press(80,160);
+            if(changes || library.current()!=0)throw std::runtime_error("Skin preview changed active outfit");
+            const float px=fit.x+(tall?196:596)*fit.scale,py=fit.y+(tall?600:200)*fit.scale;
+            if(!wardrobe.capturesPointerDrag(px,py))throw std::runtime_error("Skin turntable cannot capture touch");
+            wardrobe.onMouseButton(MouseButton::Left,ButtonAction::Press,px,py);
+            wardrobe.onMouseMove(px+130,py);
+            wardrobe.onMouseButton(MouseButton::Left,ButtonAction::Release,px+130,py);
+            draw("skin-rotated",[&]{wardrobe.render(ui,width,height);},4);
+            press(tall?280:680,tall?470:36);
+            if(changes!=1 || library.current()!=1 || library.active().layers!=62)
+                throw std::runtime_error("Skin apply lost selected layers");
+            if(argc==5 && std::string(argv[4])=="--skins") return 0;
+        }
         MainMenu fullHome(fullCallbacks,worlds,settings,localization,nullptr);
         draw("home-full",[&]{fullHome.render(ui,width,height);});
         for(const auto language:languagesByEnglishName()) {
