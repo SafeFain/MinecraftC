@@ -101,6 +101,8 @@ std::string Localization::format(
 #include "RedstoneLanIntegration.h"
 #include "SessionHostTests.h"
 
+static void runDefaultSessionFlowTests();
+
 int main(int argc, char** argv) try {
     if(argc==3 && std::string(argv[1])=="--redstone-mob-tests") {
         installHeavenFixture();return RedstoneEntityIntegration::run(argv[2]);
@@ -192,6 +194,13 @@ int main(int argc, char** argv) try {
     if (argc > 2 && std::string(argv[1]) == "--ai-benchmark")
         return EntityAiScenarios::benchmark(argv[2]);
     if(argc!=1){std::cerr<<"Unknown session test arguments\n";return 2;}
+    runDefaultSessionFlowTests();
+} catch (...) {
+    return TestSupport::reportUnhandledException(__FILE__);
+}
+
+// Keep the default scenario's large fixtures off the stack of every other test mode.
+static void runDefaultSessionFlowTests() {
     const EntityPopulationState continuation{47,12345678,31,23,3.95f,.95f,.7f,.65f,.05f};
     const auto root = std::filesystem::temp_directory_path() /
                       "minecraftc-session-flow-test";
@@ -780,6 +789,4 @@ int main(int argc, char** argv) try {
 
     std::filesystem::remove_all(root);
     std::cout << "Game session flow tests passed\n";
-} catch (...) {
-    return TestSupport::reportUnhandledException(__FILE__);
 }
