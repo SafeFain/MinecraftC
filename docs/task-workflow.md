@@ -59,8 +59,9 @@ task starts meanwhile, checkpoint the pending task and preserve its branch, PR,
 head and status in a deferred TASKS.md entry. Resume it when the outcome is known.
 For local-only work, finish after the applicable local checks.
 
-1. Run the applicable configuration, build, complete CTest, difference checks and
-   real Vulkan smoke for renderer/UI work. Report warnings and unrun checks separately.
+1. Verify the [local checks](development.md#validation-and-tools) for the final
+   changes, including applicable Vulkan smoke tests and difference checks.
+   Record how tests were selected, results, warnings, skips and coverage left to CI.
 2. Check every completion criterion against the actual implementation and evidence.
    Mark PROGRESS.md completed and save a final-validation checkpoint.
 3. Create one `docs/tasks/archive/YYYY-MM-DD-short-task-name.md` containing:

@@ -194,8 +194,9 @@ verify with `python3 tests/test_entity_models.py`.
 5. Regenerate, validate, and build the atlas. Do not add UV coordinates to C++.
 6. Add the semantic C++ material enum/name mapping only when the new block must
    coexist with the legacy procedural compatibility atlas.
-7. Run the Release build, full CTest suite, `git diff --check`, and Vulkan smoke
-   test.
+7. Follow the [validation matrix](docs/development.md#validation-and-tools).
+   Check atlas mapping, mesh materials and lighting, serialized block IDs and
+   the new material in a Vulkan smoke test.
 
 For third-party art, place files under `third_party/<pack>/`, retain the
 upstream license and update [asset sources](ASSET_SOURCES.md) and [credits](docs/licenses.md). Never copy assets from

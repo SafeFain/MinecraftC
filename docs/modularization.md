@@ -36,8 +36,8 @@ ctest --test-dir build-local/modularization-tests -C Release --output-on-failure
 ```
 
 With Ninja, inspect the closure for each executable with `ninja -t graph`.
-Run full CTest from the complete desktop build to cover the normal simulation,
-Heaven query and frozen-reference paths.
+Include affected simulation, Heaven query and frozen-reference scenarios from
+the desktop build in [local validation](development.md#validation-and-tools).
 
 ### UI backend composition
 
@@ -117,9 +117,9 @@ positive and negative coordinates.
   serialized IDs, and current save, LAN, and world-generation semantics.
   Keep SDL/native/Vulkan APIs confined to their adapters and GPU resource
   ownership on the render thread.
-- For code batches, configure, build affected targets, run full desktop CTest,
-  and run `git diff --check`. UI and renderer batches also need a real Vulkan
-  startup and relevant readbacks. Check index-layer handoff and shader/vertex
+- For code batches, follow the [validation matrix](development.md#validation-and-tools)
+  and check module ownership and affected consumers. UI and renderer batches
+  also need a real Vulkan startup and relevant readbacks. Check index-layer handoff and shader/vertex
   layout where affected. For target graph changes, use the existing platform
   matrix to validate Windows x64/ARM64, Linux, macOS, Android, and iOS before
   claiming cross-platform acceptance. Record unavailable checks by platform.
