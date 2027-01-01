@@ -26,14 +26,16 @@ Prefer one task at a time. The required `version` check compares the proposed
 merge commit's mobile version code with its first parent's code. Equal and lower
 codes fail. Manual builds have no base-version requirement.
 
-Fetch `origin/main` before publishing and again before handing off for merge.
+Fetch `origin/main` before each push and when resuming development on an open PR.
 If another PR lands first, refresh the task branch against the new base and
 check `git show origin/main:VERSION`. Keep a still-valid bump. If the version
 is taken or lower, replace it with the next iteration or patch from the new
 base. For example, if both PRs chose `1.5.0-rc.3`, the second now needs
 `1.5.0-rc.4`. This replaces the original choice for that PR. Ask the owner
 if the new base conflicts with a requested version or changes the channel.
-Update the PR description and repeat validation on the refreshed head.
+Repeat local validation before pushing the refreshed head. Update the PR
+description and [pause for the user](task-workflow.md#pause-after-creating-or-updating-a-pr).
+The user checks CI on the latest head before deciding whether to merge.
 
 ## Automatic publication
 

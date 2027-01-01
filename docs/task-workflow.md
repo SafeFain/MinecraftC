@@ -53,7 +53,7 @@ Snapshots reflect their actual capture time; never fabricate earlier checkpoints
 
 ## Complete and rotate
 
-For a PR, wait for confirmed merge or an explicit decision to close the work.
+Archive a PR task only after a confirmed merge or an explicit decision to close the work.
 Keep an open PR awaiting the user's decision out of completed history. If a new
 task starts meanwhile, checkpoint the pending task and preserve its branch, PR,
 head and status in a deferred TASKS.md entry. Resume it when the outcome is known.
@@ -105,7 +105,7 @@ commit or PR. Never publish private task records or credentials.
 
 ### Commit and publish
 
-1. Make focused local commits at verified milestones, including fixes during CI.
+1. Make focused local commits at verified milestones, including requested CI fixes.
    A commit does not close a task. Review the branch, staged diff and
    `git diff --cached --check` each time. Stage only task-related changes,
    including relevant user edits. Preserve unrelated staged and unstaged work.
@@ -114,20 +114,29 @@ commit or PR. Never publish private task records or credentials.
    Before publishing the branch, run the applicable [local checks](development.md#validation-and-tools),
    `python3 tools/task_state.py check` and `git diff --check`. Inspect the full
    `git log origin/main..HEAD` and `git diff origin/main...HEAD` for scope.
-3. Push only the named task branch to the intended remote with a normal push.
+3. Fetch `origin/main` before each push and when resuming development on an open PR.
+   If the base advanced, follow the [concurrent PR rules](releasing.md#concurrent-prs).
+   Merge `origin/main` into the task branch when safe, preserve unrelated edits
+   and stop on ambiguous conflicts. A green run on an old base can be stale.
+4. Push only the named task branch to the intended remote with a normal push.
    Open a PR targeting `main` with `gh pr create`, or update the existing PR
    for that branch. Include purpose, scope, checks run, skips, risks and any
-   outstanding decisions. Record the PR URL and head SHA in local progress.
-   No additional permission is needed for these steps.
+   outstanding decisions. No additional permission is needed for these steps.
 
-### Check CI and hand off
+### Pause after creating or updating a PR
 
-- Inspect the current PR head and all expected checks with `gh pr view` and
-  `gh pr checks`. Watch until they finish. Inspect failures with
-  `gh run view <run-id> --log-failed`. Fix in-scope failures, retest locally,
-  commit and push to the same branch, then check the new head. Do not weaken
-  tests, change protections or bypass CI. Report missing jobs, unresolved
-  failures and external blockers with links. Keep blocked tasks recoverable.
+- Record the PR URL, branch, head SHA and local results in PROGRESS.md.
+  Mark the task **awaiting user merge**, checkpoint it and share the link,
+  results and remaining risks. Label unchecked remote CI as unverified.
+  End the turn immediately. Do not wait for CI, poll CI or merge status,
+  or schedule follow-ups. Leave the task open.
+- The user reviews required checks on GitHub and decides whether and when to
+  squash merge. Never merge automatically, enable auto-merge or bypass checks.
+- Only inspect, watch or fix PR checks when the user requests that action.
+  For diagnosis, use `gh pr view`, `gh pr checks` and
+  `gh run view <run-id> --log-failed`. Report blockers with links. For requested
+  fixes, preserve tests and protections, retest locally and push to the same
+  branch. Pause again after the update unless the user requested continued monitoring.
 - The [cross-platform workflow](../.github/workflows/cross-platform.yml) runs
   on PRs targeting `main` and manual dispatch. Neither branch nor tag pushes
   trigger builds. Only a merged `-release` increase publishes the tested packages.
@@ -136,16 +145,7 @@ commit or PR. Never publish private task records or credentials.
   Expect `version`, `linux`, `Windows x86_64`, `Windows arm64`, `macos-universal`,
   `ios-arm64` and `android-arm64` to pass on PRs. The post-merge `release` job
   must stay outside required PR checks. See [release rules](releasing.md).
-- Before handoff, fetch `origin/main` and confirm that the tested base is still
-  current. If it advanced, follow the [concurrent PR rules](releasing.md#concurrent-prs).
-  Update the task branch with a normal merge of `origin/main` when safe.
-  Preserve unrelated edits and stop on ambiguous conflicts. Repeat this check
-  when resuming a pending PR. A green run on an old base can be stale.
-- Once verified, report the PR URL, head, checks and remaining risks. Set the
-  task to **awaiting user merge** and checkpoint it. The user decides whether
-  and when to squash merge. Never merge, enable auto-merge or bypass review
-  on the strength of green CI. A new push requires fresh validation.
-- After confirming the PR merged, record the merge SHA. For stable version bumps,
+- When the user reports a merge, verify it and record the merge SHA. For stable version bumps,
   verify publication separately and report any failure. Perform the
   [local cleanup](#automatic-cleanup-after-merge) before archiving.
   A closed, unmerged PR must be recorded as such. Follow
