@@ -127,7 +127,8 @@ commit or PR. Never publish private task records or credentials.
   tests, change protections or bypass CI. Report missing jobs, unresolved
   failures and external blockers with links. Keep blocked tasks recoverable.
 - The [cross-platform workflow](../.github/workflows/cross-platform.yml) runs
-  on PRs targeting `main`, pushes to `main`, `v*` tag pushes and manual dispatch.
+  on PRs targeting `main`, `v*` tag pushes and manual dispatch. Merging a PR
+  into `main` does not trigger another build.
   Expect `version`, `linux`, `Windows x86_64`, `Windows arm64`, `macos-universal`,
   `ios-arm64` and `android-arm64` to pass on PRs. The tag-only `release` job
   is excluded from required PR checks. See [release rules](releasing.md).
