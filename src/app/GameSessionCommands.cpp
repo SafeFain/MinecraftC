@@ -1,4 +1,5 @@
 #include "app/GameSession.h"
+#include "world/WorldRuntime.h"
 
 #include <cmath>
 
@@ -14,7 +15,7 @@ GameSession::CommandResult GameSession::executeCommand(
             persistence.setRule(rule, value);
             if (rule != GameRuleId::DayNightDuration)
                 for (auto [id, runtime] : dimensions.ordered())
-                    runtime.world.setGameRules(metadata().gameRules);
+                    runtime.world.ticks.setGameRules(metadata().gameRules);
         },
         [this, now](glm::dvec3 target) {
             player.teleport(target);

@@ -149,7 +149,8 @@ bool quotedField(const std::string& object, const char* field, std::string& valu
 }
 }
 
-BlockTexture getFaceTexture(BlockId id, FaceDir face, const BlockTextureDefinitions& definitions) {
+static BlockTexture resolveFace(BlockId id, FaceDir face, const BlockTextureDefinitions& definitions,
+                                const Plugins::ContentState& registry) {
     id = decorationBase(id);
     if(const auto s=Redstone::blockState(id)) {
         const auto dir=static_cast<Redstone::Face>(face);
@@ -196,11 +197,11 @@ BlockTexture getFaceTexture(BlockId id, FaceDir face, const BlockTextureDefiniti
     if (id == BlockId::BOOKSHELF && (face == FaceDir::TOP || face == FaceDir::BOTTOM)) return BlockTexture::Planks;
     if (id >= BlockId::LAPIS_ORE && id <= BlockId::FROSTED_ICE) return static_cast<BlockTexture>(static_cast<uint16_t>(BlockTexture::LAPIS_ORE) + static_cast<uint16_t>(id) - static_cast<uint16_t>(BlockId::LAPIS_ORE));
     DoorState door; ButtonState button;
-    if (decodeDoor(id, door)) return static_cast<BlockTexture>(
+    if (decodeDoor(id, door, registry)) return static_cast<BlockTexture>(
         (door.material>=DoorMaterial::Crimson?static_cast<uint16_t>(BlockTexture::CrimsonDoorBottom)-14:static_cast<uint16_t>(BlockTexture::OakDoorBottom)) +
         static_cast<uint8_t>(door.material) * 2 + (door.upper ? 1 : 0));
-    if (decodeButton(id, button)) return getFaceTexture(
-        button.material == DoorMaterial::Iron ? BlockId::STONE : woodPlanks(button.material), face, definitions);
+    if (decodeButton(id, button, registry)) return resolveFace(
+        button.material == DoorMaterial::Iron ? BlockId::STONE : woodPlanks(button.material), face, definitions, registry);
     switch (id) {
         case BlockId::BIRCH_PLANKS: return BlockTexture::BirchPlanks;
         case BlockId::SPRUCE_PLANKS: return BlockTexture::SprucePlanks;
@@ -210,7 +211,7 @@ BlockTexture getFaceTexture(BlockId id, FaceDir face, const BlockTextureDefiniti
     }
     ArchitecturalBlockState architectural;
     if (decodeArchitecturalBlock(id, architectural))
-        return getFaceTexture(architecturalBaseBlock(architectural.material), face, definitions);
+        return resolveFace(architecturalBaseBlock(architectural.material), face, definitions, registry);
     if (isBed(id)) return face == FaceDir::TOP ? BlockTexture::WhiteBedTop :
                           face == FaceDir::BOTTOM ? BlockTexture::WhiteBedBottom :
                           BlockTexture::WhiteBedSide;
@@ -433,6 +434,10 @@ BlockTexture getFaceTexture(BlockId id, FaceDir face, const BlockTextureDefiniti
     }
 }
 
+BlockTexture getFaceTexture(BlockId id, FaceDir face, const BlockTextureDefinitions& definitions) {
+    return resolveFace(id, face, definitions, Plugins::content());
+}
+
 BlockTexture getFaceTexture(BlockId id, FaceDir face) {
     return getFaceTexture(id, face, g_textureDefinitions);
 }
@@ -470,7 +475,7 @@ uint16_t getFaceTextureIndex(BlockId id, FaceDir face, const Plugins::ContentSta
     }
     if (static_cast<size_t>(id) >= static_cast<size_t>(BlockId::COUNT))
         return getAtlasTextureIndex(BlockTexture::Stone);
-    return getAtlasTextureIndex(getFaceTexture(id, face));
+    return getAtlasTextureIndex(resolveFace(id, face, g_textureDefinitions, registry));
 }
 
 static bool readTextureAssetDefinitions(const std::filesystem::path& atlasMetadataPath,

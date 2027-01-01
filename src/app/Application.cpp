@@ -1,4 +1,5 @@
 #include "plugins/Runtime.h"
+#include "world/WorldPresentation.h"
 #include "model/GltfLoader.h"
 #include "plugins/PluginManager.h"
 #include "ui/PluginMenu.h"

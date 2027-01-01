@@ -1,4 +1,5 @@
 #pragma once
+#include "WorldRuntimeFixture.h"
 #include "EntityAiTestRenderer.h"
 #include "entity/EntityManager.h"
 #include "entity/EntityPresenter.h"
@@ -25,7 +26,7 @@ struct Scene {
     explicit Scene(const std::filesystem::path& assets,
                    PresentationMode mode = PresentationMode::Real) {
         for (int cx=-3; cx<=3; ++cx) for (int cz=-3; cz<=3; ++cz) {
-            Chunk* chunk=world.getChunk(cx,cz);
+            Chunk* chunk=WorldRuntimeFixture::chunk(world, cx,cz);
             for (int x=0;x<16;++x) for (int z=0;z<16;++z)
                 chunk->setBlock(x,0,z,BlockId::STONE);
             chunk->generated=true;
@@ -45,7 +46,7 @@ struct Scene {
         }
     }
     void block(int x,int y,int z,BlockId id) {
-        Chunk* chunk=world.getChunk(World::worldToChunkX(x),World::worldToChunkZ(z));
+        Chunk* chunk=WorldRuntimeFixture::chunk(world, World::worldToChunkX(x),World::worldToChunkZ(z));
         chunk->setBlock(x-chunk->worldX(),y,z-chunk->worldZ(),id);
     }
     uint64_t add(EntityType type,glm::dvec3 position) {

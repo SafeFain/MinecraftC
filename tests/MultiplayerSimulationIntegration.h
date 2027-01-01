@@ -283,21 +283,21 @@ inline int run(const std::filesystem::path& assets) {
         EntityAiScenarios::Scene scene(assets);
         GameRuleSet rules;
         rules.set(GameRuleId::RandomTickSpeed, GameRuleValue::integer(1000));
-        scene.world.setGameRules(rules);
+        scene.world.ticks.setGameRules(rules);
         scene.world.setBlock(-1, 1, -1, farmlandForMoisture(7));
         scene.world.setBlock(-1, 2, -1, BlockId::WHEAT_0);
-        scene.world.getChunk(-1, -1)->setSkyLight(15, 3, 15, 15);
+        WorldRuntimeFixture::chunk(scene.world, -1, -1)->setSkyLight(15, 3, 15, 15);
         for (uint64_t tick = 1; tick <= 100; ++tick)
-            scene.world.tickSurvival(std::vector<glm::dvec3>{{1000, 1, 1000}, {0, 1, 0}}, tick, true);
+            scene.world.ticks.tickSurvival(std::vector<glm::dvec3>{{1000, 1, 1000}, {0, 1, 0}}, tick, true);
         require(scene.world.getBlock(-1, 2, -1) > BlockId::WHEAT_0,
                 "guest vicinity participates in shared random ticks");
         rules.set(GameRuleId::FireSpreadRadiusAroundPlayer, GameRuleValue::integer(2));
-        scene.world.setGameRules(rules);
+        scene.world.ticks.setGameRules(rules);
         scene.world.setBlock(0, 1, 0, BlockId::FIRE);
         scene.world.setBlock(1, 1, 0, BlockId::PLANKS);
         WeatherSystem weather; weather.reset(42);
         for (uint64_t tick = 101; tick <= 500; ++tick)
-            scene.world.tickWeather(weather, true, tick);
+            scene.world.ticks.tickWeather(weather, true, tick);
         require(scene.world.getBlock(0, 1, 0) != BlockId::FIRE ||
                 scene.world.getBlock(1, 1, 0) != BlockId::PLANKS,
                 "fire radius measures distance to any participant");
@@ -316,14 +316,14 @@ inline int run(const std::filesystem::path& assets) {
         replica.streaming.update({.5, 65, .5}, 1);
         replica.streaming.enqueueGeneration();
         replica.streaming.processCompletedGenerations();
-        require(!replica.getChunk(0, 0)->generated.load(), "replica never generates authoritative near terrain");
+        require(!WorldRuntimeFixture::chunk(replica, 0, 0)->generated.load(), "replica never generates authoritative near terrain");
         std::vector<uint16_t> blocks(Config::CHUNK_VOLUME, static_cast<uint16_t>(BlockId::AIR));
         blocks[0] = static_cast<uint16_t>(BlockId::STONE);
         require(!replica.replication.installReplicaSnapshot(500, 500, blocks), "unsolicited snapshots cannot allocate remote terrain");
         require(replica.replication.installReplicaSnapshot(0, 0, blocks), "requested snapshot installs authoritative blocks");
         replica.streaming.processCompletedGenerations();
         require(replica.getBlock(0, Config::WORLD_MIN_Y, 0) == BlockId::STONE &&
-                replica.getChunk(0, 0)->lightingInitialized.load(), "snapshot derives local light before meshing");
+                WorldRuntimeFixture::chunk(replica, 0, 0)->lightingInitialized.load(), "snapshot derives local light before meshing");
         auto changed = blocks;
         changed[0] = static_cast<uint16_t>(BlockId::GLASS);
         const std::vector<uint16_t> truncated(1);

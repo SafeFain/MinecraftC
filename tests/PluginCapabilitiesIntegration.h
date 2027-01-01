@@ -68,7 +68,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
     check(!session.pluginExecuteAction(0,request.action)&&p.activeItem().damage==0&&p.getPosition().x==.5,"blocked landing has no cost or movement");world.setBlock(2,1,0,BlockId::AIR);
     p.configureRules(GameMode::Creative,Difficulty::Normal);check(session.pluginExecuteAction(0,request.action)&&p.activeItem().damage==0,"Creative action is wear-exempt");p.clearPluginCooldowns();p.configureRules(GameMode::Survival,Difficulty::Normal);
 
-    world.setBlock(4,1,0,resource);world.setBlock(4,1,0,spent);world.scheduleResource({4,1,0},resource,2);world.tickInteractiveBlocks([](const glm::ivec3&){return false;});world.tickInteractiveBlocks([](const glm::ivec3&){return false;});check(world.getBlock(4,1,0)==resource,"resource reset simulation");
+    world.setBlock(4,1,0,resource);world.setBlock(4,1,0,spent);world.scheduleResource({4,1,0},resource,2);world.ticks.tickInteractiveBlocks([](const glm::ivec3&){return false;});world.ticks.tickInteractiveBlocks([](const glm::ivec3&){return false;});check(world.getBlock(4,1,0)==resource,"resource reset simulation");
     p.setPosition({.5,1.01,.5});p.setOrientation(0,0);p.setMouseLocked(true);p.inventory().slot(0)={ItemId::COAL,1,0};
     world.setBlock(0,2,2,resource);p.handleMouseButton(MouseButton::Right,ButtonAction::Press);check(world.getBlock(0,2,2)==spent&&p.inventory().count(ItemId::COAL)==3,"harvest awards after successful replacement");
     p.update(.2f);world.setBlock(0,2,2,BlockId::STONE);p.inventory().slot(0)={Plugins::resolveItem("capability_demo:vine"),1,0};
@@ -78,7 +78,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
     const auto nativeVine=Plugins::resolveBlock("capability_native:vine");world.setBlock(0,1,0,nativeVine);world.setBlock(0,2,0,nativeVine);InputState input;std::array<InputBinding,INPUT_ACTION_COUNT> bindings{};input.setVirtual(InputAction::Jump,1);input.update(bindings);p.handleMovement(input,.05f);const auto beforeClimb=p.getPosition().y;p.update(.05f);check(p.getPosition().y>beforeClimb,"climbable behavior moves player upward");
     input.clearVirtual();input.update(bindings);p.handleMovement(input,.05f);p.teleport({.5,1.01,.5});world.setBlock(0,1,0,spent);world.setBlock(0,2,0,BlockId::AIR);const auto health=p.survivalStats().health();for(int i=0;i<12;++i)p.update(.05f);check(p.survivalStats().health()<health,"contact damage enters survival damage path");
     world.setBlock(0,1,0,BlockId::AIR);
-    world.setBlock(4,1,0,spent);world.scheduleResource({4,1,0},resource,1);world.setBlock(4,1,0,BlockId::CHEST);world.tickInteractiveBlocks([](const glm::ivec3&){return false;});check(world.getBlock(4,1,0)==BlockId::CHEST&&world.getBlockEntity({4,1,0})->type==BlockEntityType::Chest,"container edit cancels resource reset and creates correct entity");
+    world.setBlock(4,1,0,spent);world.scheduleResource({4,1,0},resource,1);world.setBlock(4,1,0,BlockId::CHEST);world.ticks.tickInteractiveBlocks([](const glm::ivec3&){return false;});check(world.getBlock(4,1,0)==BlockId::CHEST&&world.getBlockEntity({4,1,0})->type==BlockEntityType::Chest,"container edit cancels resource reset and creates correct entity");
     const auto env=DayNightCycle{}.evaluate();bool clouds=true;const auto changed=Plugins::applyEnvironment(env,static_cast<uint32_t>(dim),clouds);check(!clouds&&changed.skyStyle==RenderSkyStyle::Layered&&changed.moonSize==1.3f,"dimension sky/cloud profile");
     world.setBlock(5,0,0,BlockId::PLANKS_SLAB_BOTTOM);check(pluginSafeLanding(world,{5.5,.51,.5}),"full-foot landing accepts slab support height");
     world.setBlock(5,0,0,BlockId::PLANKS_STAIRS_BOTTOM_NORTH);check(!pluginSafeLanding(world,{5.5,1.01,.5}),"partial stair face cannot authorize unsupported foot area");world.setBlock(5,0,0,BlockId::STONE);
@@ -147,7 +147,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         // The sneaking blink crosses into chunk -1. This hand-built scene has
         // no generator, so supply its western neighbors for the release tick.
         for(int cz=-1;cz<=1;++cz) {
-            auto* chunk=SessionScenario::world(hostSession).getChunk(-2,cz);
+            auto* chunk=WorldRuntimeFixture::chunk(SessionScenario::world(hostSession), -2,cz);
             for(int x=0;x<16;++x)for(int z=0;z<16;++z)chunk->setBlock(x,0,z,BlockId::STONE);
             chunk->generated=true;
             chunk->lifecycle=Chunk::LifecycleState::Renderable;

@@ -94,7 +94,7 @@ bool WorldReplication::installReplicaBatch(uint64_t tick, std::span<const Replic
             throw std::logic_error("Validated replica column lost residency");
     }
     m_tick = tick;
-    m_motions = std::move(motions);
+    m_install(std::move(motions));
     for (auto [x,z] : addresses) m_invalidate(x,z);
     return true;
 }

@@ -1,4 +1,6 @@
 #include "network/EntityProtocol.h"
+#include "world/WorldRuntime.h"
+#include "world/ChunkCoordinates.h"
 #include "app/GameSession.h"
 #include "network/LodProtocol.h"
 #include "network/PistonProtocol.h"
@@ -83,7 +85,7 @@ void GameSession::applyReplicaState(const Lan::AuthorityState& state) {
     persistence.updateReplica(dimension, state.dayDuration, state.rules, state.difficulty);
     persistence.setTimePolicy(static_cast<uint32_t>(dimension), state.cycleOverride, state.advancing);
     player.setPluginCooldowns(state.actionCooldowns);
-    for (auto [id, runtime] : dimensions.ordered()) runtime.world.setGameRules(state.rules);
+    for (auto [id, runtime] : dimensions.ordered()) runtime.world.ticks.setGameRules(state.rules);
     if (player.gameMode() != state.self.mode || player.difficulty() != state.difficulty || initial) player.configureRules(state.self.mode, state.difficulty);
     player.reconcileReplica(state.self.position, state.self.visual.velocity, state.self.visual.grounded,
                             state.self.flying, state.self.visual.pose, initial);
@@ -206,7 +208,7 @@ void GameSession::pollReplica(double now) {
         if (lanClient.state() == Lan::Client::State::Failed) { lanFailure = lanClient.error(); return; }
         if (!lanWorldReady()) return;
         world().streaming.update(player.getPosition());
-        const int cx = World::worldToChunkX(player.getPosition().x), cz = World::worldToChunkZ(player.getPosition().z);
+        const int cx = ChunkCoordinates::worldToChunkX(player.getPosition().x), cz = ChunkCoordinates::worldToChunkZ(player.getPosition().z);
         const int radius = std::clamp(Config::RENDER_DISTANCE, 2, 16);
         const ReplicaStream::Range range{dimension, cx, cz, radius};
         applyTerrain(world().replication, world().presentation, replica, range);

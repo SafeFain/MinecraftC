@@ -1,4 +1,6 @@
 #include "app/HostLodScheduler.h"
+#include "world/WorldRuntime.h"
+#include "world/ChunkCoordinates.h"
 #include "app/DimensionManager.h"
 #include "app/GuestRegistry.h"
 #include "game/WorldMetadata.h"
@@ -21,7 +23,7 @@ int floorDivide(int value, int divisor) {
 bool inLodRange(const LanPlayerRuntime& guest, const LodTileKey& key) {
     if (!guest.lodRadius) return false;
     const int64_t side = int64_t{1} << key.level;
-    const int64_t x = World::worldToChunkX(guest.player.getPosition().x), z = World::worldToChunkZ(guest.player.getPosition().z);
+    const int64_t x = ChunkCoordinates::worldToChunkX(guest.player.getPosition().x), z = ChunkCoordinates::worldToChunkZ(guest.player.getPosition().z);
     const int64_t dx = std::max({int64_t{key.x} * side - x, x - ((int64_t{key.x} + 1) * side - 1), int64_t{0}});
     const int64_t dz = std::max({int64_t{key.z} * side - z, z - ((int64_t{key.z} + 1) * side - 1), int64_t{0}});
     const int64_t radius = guest.lodRadius + 3 + side; // Include selected prefetch/transition footprints.
@@ -32,7 +34,7 @@ struct ColumnSource {
     std::set<uint32_t> columns;
     std::optional<std::vector<BlockOverride>> edits;
 };
-std::map<ChunkKey, ColumnSource> captureSources(const World& world, const LodTileKey& key) {
+std::map<ChunkKey, ColumnSource> captureSources(const IOverrideSource& world, const LodTileKey& key) {
     std::map<ChunkKey, ColumnSource> sources;
     const int cell = 1 << key.level;
     for (int z = 0; z < 16; ++z) for (int x = 0; x < 16; ++x) {

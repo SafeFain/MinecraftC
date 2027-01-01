@@ -1,4 +1,5 @@
 #include "app/SessionPresentation.h"
+#include "world/WorldRuntime.h"
 
 #include "app/DimensionSimulation.h"
 #include "entity/EntityPresenter.h"

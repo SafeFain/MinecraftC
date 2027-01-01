@@ -28,6 +28,8 @@ public:
                  const std::array<ItemStack, 2>& inputs);
 
 private:
+    // Legacy screen pointer targets a local snapshot. Edits go through submit().
+    std::optional<BlockEntity> preview;
     InventoryTransaction transaction;
     InventoryWindowView view;
     uint64_t sequence = 0;

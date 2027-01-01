@@ -1,4 +1,5 @@
 #include "app/GameSession.h"
+#include "world/WorldRuntime.h"
 
 InventoryWindowView GameSession::inventoryWindow() const {
     if (lanJoining) return replicaWindow;

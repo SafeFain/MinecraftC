@@ -25,7 +25,8 @@
 #include "player/Player.h"
 #include "plugins/Runtime.h"
 #include "threading/ThreadPool.h"
-#include "world/WorldRuntime.h"
+#include "world/WorldObservation.h"
+#include "world/StreamingProgress.h"
 
 #include <filesystem>
 #include <functional>
@@ -37,6 +38,7 @@
 class IGameRenderer;
 class EntityPresenter;
 class Localization;
+class WorldPresentation;
 class WorldRecovery;
 struct ParsedCommand;
 
@@ -148,9 +150,9 @@ public:
                                  RuntimeClock::Tick now = 0);
     void saveNow(const std::function<void()>& onError);
 
-    const IWorldScene& worldState() const { return world(); }
-    const IWorldDiagnostics& worldDiagnostics() const { return world(); }
-    const WorldPresentation& worldPresentation() const { return world().presentation; }
+    const IWorldScene& worldState() const;
+    const IWorldDiagnostics& worldDiagnostics() const;
+    const WorldPresentation& worldPresentation() const;
     const Player& playerState() const { return player; }
     const Player& presentedPlayer() const {
         return presentation.player(tickInProgress(), player);

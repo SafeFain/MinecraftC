@@ -1,4 +1,6 @@
 #include "app/HostReplication.h"
+#include "world/WorldRuntime.h"
+#include "world/ChunkCoordinates.h"
 
 #include "app/DimensionSimulation.h"
 #include "app/GuestRegistry.h"
@@ -39,7 +41,7 @@ Lan::PlayerView playerView(uint64_t id, const std::string& nickname, const Playe
 }
 }
 
-void HostReplication::observe(World& world, DimensionId id) {
+void HostReplication::observe(ITransactionSource& world, DimensionId id) {
     world.setTransactionSink([this, id](ChunkGroup chunks) {
         pending[id].push_back(std::move(chunks));
     });
@@ -61,7 +63,7 @@ void HostReplication::requestChunk(LanPlayerRuntime& guest, const Lan::Bytes& pa
     reader.finish();
     const auto position = guest.player.getPosition();
     if (requestedDimension == guest.profile.dimension && epoch == guest.chunkEpoch &&
-        inRadius(World::worldToChunkX(position.x), World::worldToChunkZ(position.z), guest.radius, x, z))
+        inRadius(ChunkCoordinates::worldToChunkX(position.x), ChunkCoordinates::worldToChunkZ(position.z), guest.radius, x, z))
         guest.sentChunkRevisions.erase({x, z});
 }
 
@@ -84,17 +86,17 @@ void HostReplication::visiblePlayers(DimensionId id, std::vector<Lan::PlayerView
 void HostReplication::updateInterests(DimensionId id, WorldStreaming& world, std::optional<glm::ivec3> anchor) const {
     std::vector<StreamingInterest> interests;
     if (id == DimensionId::Nether && anchor)
-        interests.push_back({World::worldToChunkX(anchor->x), World::worldToChunkZ(anchor->z), 2});
+        interests.push_back({ChunkCoordinates::worldToChunkX(anchor->x), ChunkCoordinates::worldToChunkZ(anchor->z), 2});
     for (auto [peer, guest] : std::as_const(guests).ordered()) {
         const bool pending = guest.pendingRespawn && guest.profile.netherAnchor.has_value();
         if (id == DimensionId::Nether && pending) {
             const auto p = *guest.profile.netherAnchor;
-            interests.push_back({World::worldToChunkX(p.x), World::worldToChunkZ(p.z), 2});
+            interests.push_back({ChunkCoordinates::worldToChunkX(p.x), ChunkCoordinates::worldToChunkZ(p.z), 2});
         }
         if (guest.profile.dimension != id) continue;
         const auto position = guest.player.getPosition();
         if (!pending || id != DimensionId::Nether)
-            interests.push_back({World::worldToChunkX(position.x), World::worldToChunkZ(position.z), guest.radius});
+            interests.push_back({ChunkCoordinates::worldToChunkX(position.x), ChunkCoordinates::worldToChunkZ(position.z), guest.radius});
     }
     world.setAdditionalStreamingInterests(std::move(interests));
 }
@@ -159,18 +161,20 @@ void HostReplication::publishTransactions(DimensionId id, DimensionSimulation& r
                 if (std::abs(delta.x) <= extent && std::abs(delta.z) <= extent)
                     packet.motions.push_back(motion);
             }
+            bool complete = true;
             for (const auto& [x, z] : chunks) {
-                const int64_t dx = int64_t{x} - World::worldToChunkX(center.x);
-                const int64_t dz = int64_t{z} - World::worldToChunkZ(center.z);
+                const int64_t dx = int64_t{x} - ChunkCoordinates::worldToChunkX(center.x);
+                const int64_t dz = int64_t{z} - ChunkCoordinates::worldToChunkZ(center.z);
                 if (std::abs(dx) > guest.radius + 1 || std::abs(dz) > guest.radius + 1) continue;
-                const auto* chunk = world.getChunk(x, z);
+                const auto* chunk = world.findResidentChunk(x, z);
+                if (!chunk) { complete = false; break; }
                 Lan::ChunkSnapshot snapshot{{id, x, z}, guest.chunkEpoch, chunk->blockRevision(), {}};
                 chunk->copyRawBlocks(snapshot.blocks);
                 packet.chunks.push_back(std::move(snapshot));
             }
-            bool sent = true;
+            bool sent = complete;
             try {
-                for (auto& part : Lan::encodeBlockTransactionParts(packet, ++guest.nextBlockTransaction)) {
+                if (complete) for (auto& part : Lan::encodeBlockTransactionParts(packet, ++guest.nextBlockTransaction)) {
                     if (!host.send(peer, {Lan::MessageType::BlockTransaction, 0, std::move(part)}, true)) {
                         sent = false;
                         break;
@@ -196,7 +200,7 @@ void HostReplication::sendChunks(const Frame& frame) {
         if (peer == host.peers().end() || !peer->second.chunks) continue;
         auto& runtime = frame.runtimeFor(guest.profile.dimension);
         const auto position = guest.player.getPosition();
-        const int cx = World::worldToChunkX(position.x), cz = World::worldToChunkZ(position.z);
+        const int cx = ChunkCoordinates::worldToChunkX(position.x), cz = ChunkCoordinates::worldToChunkZ(position.z);
         const auto inRange = [&](int x, int z) { return inRadius(cx, cz, guest.radius, x, z); };
         for (auto it = guest.sentChunkRevisions.begin(); it != guest.sentChunkRevisions.end();) {
             if (!inRange(it->first.first, it->first.second)) it = guest.sentChunkRevisions.erase(it);
@@ -284,9 +288,9 @@ void HostReplication::sendEntities(const Frame& frame) {
         if (frame.now - guest.lastEntitiesSent < .1) continue;
         const auto& runtime = frame.runtimeFor(guest.profile.dimension);
         const auto position = guest.player.getPosition();
-        const int cx = World::worldToChunkX(position.x), cz = World::worldToChunkZ(position.z);
+        const int cx = ChunkCoordinates::worldToChunkX(position.x), cz = ChunkCoordinates::worldToChunkZ(position.z);
         const auto inRange = [&](glm::dvec3 p) {
-            return inRadius(cx, cz, guest.radius, World::worldToChunkX(p.x), World::worldToChunkZ(p.z));
+            return inRadius(cx, cz, guest.radius, ChunkCoordinates::worldToChunkX(p.x), ChunkCoordinates::worldToChunkZ(p.z));
         };
         std::vector<const Entity*> visible;
         for (const auto& entity : runtime.entities.entities()) if (entity.health > 0 && inRange(entity.position)) visible.push_back(&entity);

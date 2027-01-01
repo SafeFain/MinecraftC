@@ -1,4 +1,5 @@
 #include "app/DimensionManager.h"
+#include "world/WorldRuntime.h"
 #include "game/WorldMetadata.h"
 #include "player/Player.h"
 
@@ -89,7 +90,7 @@ DimensionSimulation& DimensionManager::ensure(DimensionId target, WorldMetadata&
                 saveStore->worldDirectory() / "dimensions" / Plugins::dimensionDirectory(target));
         SaveStore* store = target != DimensionId::Overworld ? runtime->store.get() : saveStore;
         runtime->world.openDimension(store, worldMetadata.seed, worldMetadata.worldType, target,worldMetadata.generation[static_cast<size_t>(target)]);
-        runtime->world.setGameRules(worldMetadata.gameRules);
+        runtime->world.ticks.setGameRules(worldMetadata.gameRules);
         if (!replicaLodRoot.empty()) runtime->world.presentation.setReplicaLodCache(
             replicaLodRoot / "r5" / ("d_" + std::to_string(static_cast<int>(target))));
         runtime->entities.setSaveStore(store);
@@ -107,14 +108,14 @@ DimensionSimulation& DimensionManager::ensure(DimensionId target, WorldMetadata&
         if(policy!=MC_WEATHER_NORMAL)runtime->weather.setWeather(static_cast<WeatherType>(policy-1));
         const auto& saved=worldMetadata.dimensions[static_cast<uint32_t>(target)];
         runtime->entities.restorePopulationState(saved.population);
-        runtime->world.initializeScheduler(runtime->ticks,saved.schedulerSequence);
-        runtime->world.restoreFluidClock(runtime->ticks);
+        runtime->world.ticks.initializeScheduler(runtime->ticks,saved.schedulerSequence);
+        runtime->world.ticks.restoreFluidClock(runtime->ticks);
         runtime->initialized = true;
     }
     return *runtime;
 }
 
-std::optional<glm::dvec3> DimensionManager::landing(World& terrain, WorldStreaming& stream, DimensionId target, glm::ivec3 spawn,
+std::optional<glm::dvec3> DimensionManager::landing(const ILandingView& terrain, WorldStreaming& stream, DimensionId target, glm::ivec3 spawn,
     std::optional<glm::dvec3> preferred, std::optional<glm::ivec3> bed) {
     const auto& definition=Plugins::dimensionContent(target);
     auto valid=[&](glm::dvec3 p) {
@@ -130,7 +131,7 @@ std::optional<glm::dvec3> DimensionManager::landing(World& terrain, WorldStreami
             bool columnSupport=false;
             for(int y=static_cast<int>(std::floor(p.y-.05));y<=static_cast<int>(std::floor(hi.y));++y){
                 const auto block=terrain.getBlock(x,y,z);if(isFluid(block)||block==BlockId::FIRE)return false;
-                const auto boxes=blockCollisionBoxes(block);
+                const auto boxes=blockCollisionBoxes(block,terrain.registry());
                 for(uint8_t b=0;b<boxes.count;++b){const auto min=glm::dvec3(x,y,z)+glm::dvec3(boxes.boxes[b].min),max=glm::dvec3(x,y,z)+glm::dvec3(boxes.boxes[b].max);
                     if(hi.x>min.x&&lo.x<max.x&&hi.z>min.z&&lo.z<max.z){if(hi.y>min.y&&lo.y<max.y-0.0001)return false;if(p.y>=max.y&&p.y-max.y<.05)columnSupport=true;}}
             }
@@ -139,7 +140,7 @@ std::optional<glm::dvec3> DimensionManager::landing(World& terrain, WorldStreami
         }
         return support;
     };
-    if(bed){stream.update(glm::dvec3(*bed));stream.enqueueGeneration();stream.waitForInitialGeneration(1500);stream.processCompletedGenerations(false);const auto foot=terrain.validBedFoot(*bed);if(foot){const auto p=glm::dvec3(*foot)+glm::dvec3(.5,blockCollisionHeight(terrain.getBlock(foot->x,foot->y,foot->z))+.001,.5);if(valid(p))return p;}}
+    if(bed){stream.update(glm::dvec3(*bed));stream.enqueueGeneration();stream.waitForInitialGeneration(1500);stream.processCompletedGenerations(false);const auto foot=terrain.validBedFoot(*bed);if(foot){const auto p=glm::dvec3(*foot)+glm::dvec3(.5,blockCollisionHeight(terrain.getBlock(foot->x,foot->y,foot->z),terrain.registry())+.001,.5);if(valid(p))return p;}}
     if(preferred&&valid(*preferred))return preferred;
     if(target==DimensionId::Nether||definition.sampleSpawn) {
         const auto sampled=terrain.generator().sampleDimensionSpawn();

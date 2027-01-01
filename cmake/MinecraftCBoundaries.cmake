@@ -126,11 +126,45 @@ minecraftc_header_boundary(src/plugins/AtlasPublication.h minecraftc_atlas_bindi
     src/plugins/PluginManager.cpp
     src/renderer/BlockAtlasData.cpp
     tests/AssetDefinitionTests.cpp)
+minecraftc_header_boundary(src/game/BlockLoot.h minecraftc_world_data
+    src/game/Item.cpp src/game/SurvivalRules.cpp src/world/)
+minecraftc_header_boundary(src/world/BlockMutationService.h minecraftc_world_core src/world/)
+minecraftc_header_boundary(src/world/BlockUpdateSystem.h minecraftc_world_core src/world/)
+minecraftc_header_boundary(src/world/PistonSystem.h minecraftc_world_core src/world/)
+minecraftc_header_boundary(src/world/RedstoneSystem.h minecraftc_world_core src/world/)
+minecraftc_header_boundary(src/world/LodInternal.h minecraftc_world_runtime src/world/)
+minecraftc_header_boundary(src/world/WorldOperations.h minecraftc_world_runtime src/world/WorldRuntime.h)
 minecraftc_header_boundary(src/world/World.h minecraftc_world_core src/world/ tests/)
-minecraftc_header_boundary(src/world/WorldPresentation.h minecraftc_world_runtime src/world/WorldRuntime.h)
+minecraftc_header_boundary(src/world/WorldPresentation.h minecraftc_world_runtime src/world/WorldRuntime.h
+    src/app/GameScenePresenter.cpp src/app/Application.cpp)
 minecraftc_header_boundary(src/world/WorldStreaming.h minecraftc_world_runtime src/world/WorldRuntime.h)
 minecraftc_header_boundary(src/world/WorldRuntime.h minecraftc_world_runtime
-    src/world/ src/app/DimensionSimulation.h src/app/GameSession.h tests/)
+    src/world/ tests/
+    src/app/CommandExecutor.cpp
+    src/app/DimensionManager.cpp
+    src/app/DimensionSimulation.cpp
+    src/app/DimensionStepper.cpp
+    src/app/GameSession.cpp
+    src/app/GameSessionClient.cpp
+    src/app/GameSessionCommands.cpp
+    src/app/GameSessionDimension.cpp
+    src/app/GameSessionInventory.cpp
+    src/app/GameSessionLan.cpp
+    src/app/GameSessionLanLod.cpp
+    src/app/GameSessionLanSleep.cpp
+    src/app/GameSessionLoading.cpp
+    src/app/GameSessionNether.cpp
+    src/app/GameSessionPlayer.cpp
+    src/app/GameSessionPlugins.cpp
+    src/app/GameSessionSurvival.cpp
+    src/app/GameSessionUpdate.cpp
+    src/app/GuestRegistry.cpp
+    src/app/HostLodScheduler.cpp
+    src/app/HostReplication.cpp
+    src/app/InventoryController.cpp
+    src/app/SessionPersistence.cpp
+    src/app/SessionPresentation.cpp
+    src/app/WorldEffectProcessor.cpp)
 minecraftc_header_boundary(src/world/BlockTextureDefinitions.h minecraftc_gameplay_rules
     src/world/BlockTextures.cpp
     src/renderer/BlockAtlasData.cpp)

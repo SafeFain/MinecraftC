@@ -65,7 +65,7 @@ inline bool fluidCanOccupy(BlockId target, bool lava, uint8_t level) {
 }
 
 inline bool fluidCanReceiveAmount(BlockId target, bool lava, uint8_t amount,
-                                  bool falling = false) {
+                                  bool falling = false, const Plugins::ContentState& registry = Plugins::content()) {
     const auto state = decodeFluidState(target);
     if (state.has_value()) {
         if (state->lava != lava) return false;
@@ -74,16 +74,16 @@ inline bool fluidCanReceiveAmount(BlockId target, bool lava, uint8_t amount,
         return !state->source && state->amount < amount;
     }
     (void)falling;
-    return isReplaceableByFluid(target);
+    return isReplaceableByFluid(target, registry);
 }
 
 // FlowingFluid's water-hole guard prevents a non-source column from fanning
 // out when the block below is already the same fluid source (or is a fluid
 // holding hole that the directional replacement rules intentionally reject).
-inline bool isFluidWaterHole(BlockId target, bool lava) {
+inline bool isFluidWaterHole(BlockId target, bool lava, const Plugins::ContentState& registry = Plugins::content()) {
     const auto state = decodeFluidState(target);
     return (state.has_value() && state->lava == lava) ||
-           isReplaceableByFluid(target);
+           isReplaceableByFluid(target, registry);
 }
 
 using FluidSample = std::function<BlockId(const glm::ivec3&)>;
@@ -110,7 +110,7 @@ inline int fluidSlopeDistanceByAmount(const glm::ivec3& origin, bool lava,
                                       uint8_t amount, int depth,
                                       int blockedDirection,
                                       const Sample& sample,
-                                      const Available& available, bool ultrawarm=false) {
+                                      const Available& available, bool ultrawarm=false, const Plugins::ContentState& registry = Plugins::content()) {
     constexpr int unreachable = 1000;
     if (depth >= fluidSlopeFindDistance(lava,ultrawarm)) return unreachable;
     const uint8_t candidateAmount = amount > fluidHorizontalDecay(lava,ultrawarm)
@@ -121,14 +121,14 @@ inline int fluidSlopeDistanceByAmount(const glm::ivec3& origin, bool lava,
         if (direction == blockedDirection) continue;
         const glm::ivec3 candidate = origin + FLUID_HORIZONTAL_OFFSETS[direction];
         if (!available(candidate) ||
-            !fluidCanReceiveAmount(sample(candidate), lava, candidateAmount))
+            !fluidCanReceiveAmount(sample(candidate), lava, candidateAmount, false, registry))
             continue;
         const glm::ivec3 below = candidate + glm::ivec3(0,-1,0);
         if (available(below) &&
-            fluidCanReceiveAmount(sample(below), lava, 8, true)) return depth;
+            fluidCanReceiveAmount(sample(below), lava, 8, true, registry)) return depth;
         best = std::min(best, fluidSlopeDistanceByAmount(
             candidate, lava, candidateAmount, depth + 1, direction ^ 1,
-            sample, available, ultrawarm));
+            sample, available, ultrawarm, registry));
     }
     return best;
 }
@@ -137,7 +137,7 @@ template <typename Sample, typename Available>
 inline FluidDirectionSet preferredFluidDirectionsByAmount(
         const glm::ivec3& origin, bool lava, uint8_t currentAmount,
         bool currentFalling, const Sample& sample,
-        const Available& available, bool ultrawarm=false) {
+        const Available& available, bool ultrawarm=false, const Plugins::ContentState& registry = Plugins::content()) {
     constexpr int unreachable = 1000;
     const uint8_t sideAmount = currentFalling
         ? static_cast<uint8_t>(7)
@@ -150,13 +150,13 @@ inline FluidDirectionSet preferredFluidDirectionsByAmount(
     for (int direction = 0; direction < 4; ++direction) {
         const glm::ivec3 candidate = origin + FLUID_HORIZONTAL_OFFSETS[direction];
         if (!available(candidate) ||
-            !fluidCanReceiveAmount(sample(candidate), lava, sideAmount)) continue;
+            !fluidCanReceiveAmount(sample(candidate), lava, sideAmount, false, registry)) continue;
         candidates[direction] = true;
         const glm::ivec3 below = candidate + glm::ivec3(0,-1,0);
         costs[direction] = available(below) &&
-            fluidCanReceiveAmount(sample(below), lava, 8, true)
+            fluidCanReceiveAmount(sample(below), lava, 8, true, registry)
             ? 0 : fluidSlopeDistanceByAmount(candidate, lava, sideAmount,
-                                              1, direction ^ 1, sample, available, ultrawarm);
+                                              1, direction ^ 1, sample, available, ultrawarm, registry);
         best = std::min(best, costs[direction]);
     }
     // A flat, supported surface has no downward route.  It is still a valid
@@ -227,7 +227,7 @@ inline FluidDirectionSet preferredFluidDirections(
 // tests. The vector points toward the lower neighboring surface.
 inline glm::vec2 fluidFlowVector(const glm::ivec3& origin, bool lava,
                                  const FluidSample& sample,
-                                 const FluidAvailable& available) {
+                                 const FluidAvailable& available, const Plugins::ContentState& registry = Plugins::content()) {
     const BlockId current = sample(origin);
     const auto state = decodeFluidState(current);
     if (!state.has_value() || state->lava != lava) return glm::vec2(0.0f);
@@ -252,7 +252,7 @@ inline glm::vec2 fluidFlowVector(const glm::ivec3& origin, bool lava,
                           static_cast<float>(FLUID_HORIZONTAL_OFFSETS[direction].z)) * contribution;
     }
     if (state->falling && available(origin + glm::ivec3(0, 1, 0)) &&
-        isSolid(sample(origin + glm::ivec3(0, 1, 0)))) {
+        isSolid(sample(origin + glm::ivec3(0, 1, 0)), registry)) {
         flow += glm::vec2(0.0f, -6.0f);
     }
     const float length = glm::length(flow);
@@ -264,7 +264,7 @@ inline glm::vec2 fluidFlowVector(const glm::ivec3& origin, bool lava,
 // column above pins the shared corner to full height so vertical sides join.
 inline float fluidCornerHeight(const glm::ivec3& corner, bool lava,
                                const FluidSample& sample,
-                               const FluidAvailable& available) {
+                               const FluidAvailable& available, const Plugins::ContentState& registry = Plugins::content()) {
     float weighted = 0.0f;
     float weight = 0.0f;
     for (int dz = -1; dz <= 0; ++dz) {
@@ -277,7 +277,7 @@ inline float fluidCornerHeight(const glm::ivec3& corner, bool lava,
                 const glm::ivec3 above = p + glm::ivec3(0, 1, 0);
                 if (available(above) && sameFluid(sample(above), lava)) return 1.0f;
                 height = fluidSurfaceHeight(block);
-            } else if (!isSolid(block)) {
+            } else if (!isSolid(block, registry)) {
                 height = 0.0f;
             }
             if (height < 0.0f) continue;

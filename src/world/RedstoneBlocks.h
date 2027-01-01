@@ -78,10 +78,10 @@ inline BlockCollisionBoxes geometry(BlockId id) {
 inline bool litOre(BlockId id) {
     return native(id) && ore(nativeSlot(id)) && unsigned(nativeSlot(id))>=unsigned(NativeBlock::REDSTONE_ORE_LIT);
 }
-inline bool conductive(BlockId id) {
+inline bool conductive(BlockId id, const Plugins::ContentState& registry = Plugins::content()) {
     if(id==BlockId::CHEST || id==BlockId::BREWING_STAND || id==BlockId::BLAZE_SPAWNER || id==BlockId::MAGMA_SPAWNER)return false;
     if(const auto s=blockState(id))return s->kind==Kind::Lamp;
     if(native(id))return ore(nativeSlot(id));
-    return isFullCollisionBlock(id)&&getBlockProps(id).layer==RenderLayer::Opaque;
+    return isFullCollisionBlock(id, registry)&&getBlockProps(id, registry).layer==RenderLayer::Opaque;
 }
 } // namespace Redstone

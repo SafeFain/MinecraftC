@@ -491,9 +491,9 @@ constexpr uint8_t ARCHITECTURAL_FIRST =
 constexpr uint8_t ARCHITECTURAL_STRIDE = 10;
 }
 
-bool decodeArchitecturalBlock(BlockId id, ArchitecturalBlockState& state) {
+bool decodeArchitecturalBlock(BlockId id, ArchitecturalBlockState& state, const Plugins::ContentState& registry) {
     state.family=0;
-    if(const auto* b=Plugins::pluginBlock(id);b&&static_cast<uint16_t>(id)>=Plugins::FIRST_CONTENT_ID) {
+    if(const auto* b=Plugins::pluginBlock(id, registry);b&&static_cast<uint16_t>(id)>=Plugins::FIRST_CONTENT_ID) {
         if(b->familyKind!=MC_SLAB_FAMILY&&b->familyKind!=MC_STAIR_FAMILY)return false;
         state.family=b->family;state.shape=b->familyKind==MC_SLAB_FAMILY?RenderShape::Slab:RenderShape::Stair;
         state.half=(b->familyKind==MC_SLAB_FAMILY?b->stateIndex:b->stateIndex/4)?BlockHalf::Top:BlockHalf::Bottom;
@@ -593,7 +593,7 @@ BlockCollisionBoxes blockCollisionBoxes(BlockId id, const Plugins::ContentState&
         return result;
     }
     DoorState door;
-    if (decodeDoor(id, door)) {
+    if (decodeDoor(id, door, registry)) {
         auto facing = static_cast<uint8_t>(door.direction);
         if (door.open) facing = (facing + (door.rightHinge ? 1 : 3)) % 4;
         constexpr float thickness = 3.0f / 16.0f;
@@ -615,7 +615,7 @@ BlockCollisionBoxes blockCollisionBoxes(BlockId id, const Plugins::ContentState&
         return result;
     }
     ArchitecturalBlockState state;
-    if (decodeArchitecturalBlock(id, state)) {
+    if (decodeArchitecturalBlock(id, state, registry)) {
         if (state.shape == RenderShape::Slab) {
             result.count = 1;
             result.boxes[0] = state.half == BlockHalf::Bottom
@@ -645,24 +645,24 @@ BlockCollisionBoxes blockCollisionBoxes(BlockId id, const Plugins::ContentState&
     return result;
 }
 
-float blockCollisionHeight(BlockId id) {
-    const BlockCollisionBoxes boxes = blockCollisionBoxes(id);
+float blockCollisionHeight(BlockId id, const Plugins::ContentState& registry) {
+    const BlockCollisionBoxes boxes = blockCollisionBoxes(id, registry);
     float height = 0.0f;
     for (uint8_t i = 0; i < boxes.count; ++i)
         height = std::max(height, boxes.boxes[i].max.y);
     return height;
 }
 
-bool pointInsideBlockCollision(BlockId id, float localY) {
-    const BlockCollisionBoxes boxes = blockCollisionBoxes(id);
+bool pointInsideBlockCollision(BlockId id, float localY, const Plugins::ContentState& registry) {
+    const BlockCollisionBoxes boxes = blockCollisionBoxes(id, registry);
     for (uint8_t i = 0; i < boxes.count; ++i)
         if (localY >= boxes.boxes[i].min.y &&
             localY <= boxes.boxes[i].max.y) return true;
     return false;
 }
 
-bool pointInsideBlockCollision(BlockId id, const glm::vec3& localPosition) {
-    const BlockCollisionBoxes boxes = blockCollisionBoxes(id);
+bool pointInsideBlockCollision(BlockId id, const glm::vec3& localPosition, const Plugins::ContentState& registry) {
+    const BlockCollisionBoxes boxes = blockCollisionBoxes(id, registry);
     for (uint8_t i = 0; i < boxes.count; ++i) {
         const BlockCollisionBox& box = boxes.boxes[i];
         if (localPosition.x >= box.min.x && localPosition.x <= box.max.x &&
@@ -716,13 +716,13 @@ uint32_t blockSemanticTags(BlockId id, const Plugins::ContentState& registry) {
     if(id==BlockId::STONE||id==BlockId::DEEPSLATE||id==BlockId::GRANITE||id==BlockId::LIMESTONE||id==BlockId::BASALT||id==BlockId::TUFF||id==BlockId::CALCITE||id==BlockId::DRIPSTONE_BLOCK||id==BlockId::SHALE||id==BlockId::CORAL_ROCK||(id>=BlockId::ANDESITE&&id<=BlockId::MARBLE)||(id>=BlockId::WET_LIMESTONE&&id<=BlockId::SULFUR_ROCK))tags|=MC_TAG_NATURAL_ROCK;
     return tags;
 }
-bool hasNaturalRockTag(BlockId id){return (blockSemanticTags(id)&MC_TAG_NATURAL_ROCK)!=0;}
-bool isSemanticPlant(BlockId id){if(isNetherWart(id)||(id>=BlockId::CRIMSON_FUNGUS&&id<=BlockId::NETHER_WART))return true;if(const auto* b=Plugins::blockBehavior(id))return ((b->fields&MC_BLOCK_TAGS)&&(b->tags&MC_TAG_PLANT))||(b->fields&MC_BLOCK_SUBSTRATE)!=0;return false;}
+bool hasNaturalRockTag(BlockId id, const Plugins::ContentState& registry){return (blockSemanticTags(id, registry)&MC_TAG_NATURAL_ROCK)!=0;}
+bool isSemanticPlant(BlockId id, const Plugins::ContentState& registry){if(isNetherWart(id)||(id>=BlockId::CRIMSON_FUNGUS&&id<=BlockId::NETHER_WART))return true;if(const auto* b=Plugins::blockBehavior(id, registry))return ((b->fields&MC_BLOCK_TAGS)&&(b->tags&MC_TAG_PLANT))||(b->fields&MC_BLOCK_SUBSTRATE)!=0;return false;}
 bool isLeafBlock(BlockId id, const Plugins::ContentState& registry){return (blockSemanticTags(id, registry)&MC_TAG_LEAVES)!=0;}
-std::optional<bool> semanticPlantSupport(BlockId plant,BlockId soil){
+std::optional<bool> semanticPlantSupport(BlockId plant,BlockId soil, const Plugins::ContentState& registry){
     if(isNetherWart(plant))return soil==BlockId::SOUL_SAND;
     if(plant>=BlockId::CRIMSON_FUNGUS&&plant<=BlockId::TWISTING_VINES)return soil==BlockId::CRIMSON_NYLIUM||soil==BlockId::WARPED_NYLIUM||soil==BlockId::NETHERRACK||soil==plant;
-    if(const auto* b=Plugins::blockBehavior(plant))if(b->fields&MC_BLOCK_SUBSTRATE)return (blockSemanticTags(soil)&b->substrate)!=0;
+    if(const auto* b=Plugins::blockBehavior(plant, registry))if(b->fields&MC_BLOCK_SUBSTRATE)return (blockSemanticTags(soil, registry)&b->substrate)!=0;
     return {};
 }
 
@@ -814,8 +814,8 @@ bool isSunflower(BlockId id) {
     return id == BlockId::SUNFLOWER_BOTTOM || id == BlockId::SUNFLOWER_TOP;
 }
 
-bool isFlower(BlockId id) {
-    if(const auto* behavior=Plugins::blockBehavior(id))if(behavior->fields&MC_BLOCK_TAGS)return (behavior->tags&MC_TAG_FLOWER)!=0;
+bool isFlower(BlockId id, const Plugins::ContentState& registry) {
+    if(const auto* behavior=Plugins::blockBehavior(id, registry))if(behavior->fields&MC_BLOCK_TAGS)return (behavior->tags&MC_TAG_FLOWER)!=0;
     return id == BlockId::FLOWER || id == BlockId::DANDELION ||
            id == BlockId::BLUE_ORCHID || id == BlockId::ALLIUM ||
            id == BlockId::OXEYE_DAISY ||
@@ -824,33 +824,33 @@ bool isFlower(BlockId id) {
            isSunflower(id);
 }
 
-bool isReplaceableByFluid(BlockId id) {
+bool isReplaceableByFluid(BlockId id, const Plugins::ContentState& registry) {
     if(const auto state=Redstone::blockState(id))return Redstone::thin(state->kind);
-    if(const auto* b=Plugins::blockBehavior(id))return b->replaceable;
+    if(const auto* b=Plugins::blockBehavior(id, registry))return b->replaceable;
     // Java's flowing-fluid passability admits non-collision blocks, with
     // sugar cane (REEDS) as the notable plant exception.  Crops and torches
     // are destroyed by the incoming fluid; solid farmland and beds are not.
-    if (isNaturalDecoration(id)) return true;
+    if (isNaturalDecoration(id, registry)) return true;
     if (id == BlockId::REEDS) return false;
     if (id == BlockId::AIR || id == BlockId::FIRE || id == BlockId::SNOW_LAYER ||
-        isTorch(id) || id == BlockId::TALL_GRASS || isFlower(id) ||
+        isTorch(id) || id == BlockId::TALL_GRASS || isFlower(id, registry) ||
         isSapling(id)) return true;
     return id >= BlockId::WHEAT_0 && id <= BlockId::WHEAT_7;
 }
 
-uint8_t fireEncouragement(BlockId id) {
-    if(const auto* b=Plugins::blockBehavior(id))return static_cast<uint8_t>(b->encouragement);
+uint8_t fireEncouragement(BlockId id, const Plugins::ContentState& registry) {
+    if(const auto* b=Plugins::blockBehavior(id, registry))return static_cast<uint8_t>(b->encouragement);
     DoorState door; ButtonState button;
-    if((decodeDoor(id,door)&&!door.family&&door.material>=DoorMaterial::Crimson)||
-       (decodeButton(id,button)&&!button.family&&button.material>=DoorMaterial::Crimson))return 0;
-    if((decodeDoor(id,door) && !door.family && door.material!=DoorMaterial::Iron) ||
-       (decodeButton(id,button) && !button.family && button.material!=DoorMaterial::Iron) ||
+    if((decodeDoor(id,door, registry)&&!door.family&&door.material>=DoorMaterial::Crimson)||
+       (decodeButton(id,button, registry)&&!button.family&&button.material>=DoorMaterial::Crimson))return 0;
+    if((decodeDoor(id,door, registry) && !door.family && door.material!=DoorMaterial::Iron) ||
+       (decodeButton(id,button, registry) && !button.family && button.material!=DoorMaterial::Iron) ||
        (id>=BlockId::BIRCH_PLANKS && id<=BlockId::ACACIA_PLANKS))return 5;
-    if (isBiomePlant(id)) return 60;
+    if (isBiomePlant(id, registry)) return 60;
     if (id == BlockId::LEAF_LITTER_SOIL) return 30;
     if (isBed(id)) return 30;
     ArchitecturalBlockState architectural;
-    if (decodeArchitecturalBlock(id,architectural) &&
+    if (decodeArchitecturalBlock(id,architectural, registry) &&
         !architectural.family && architectural.material==ArchitecturalMaterial::Planks) return 5;
     switch (id) {
         case BlockId::WOOD: case BlockId::BIRCH_WOOD:
@@ -885,11 +885,11 @@ uint8_t fireEncouragement(BlockId id) {
     }
 }
 
-uint8_t burnOdds(BlockId id) {
-    if(const auto* b=Plugins::blockBehavior(id))return static_cast<uint8_t>(b->flammability);
-    if (isBiomePlant(id)) return 100;
+uint8_t burnOdds(BlockId id, const Plugins::ContentState& registry) {
+    if(const auto* b=Plugins::blockBehavior(id, registry))return static_cast<uint8_t>(b->flammability);
+    if (isBiomePlant(id, registry)) return 100;
     if (id == BlockId::LEAF_LITTER_SOIL) return 20;
-    const uint8_t encouragement = fireEncouragement(id);
+    const uint8_t encouragement = fireEncouragement(id, registry);
     if (encouragement == 0) return 0;
     if (encouragement == 5) {
         switch (id) {
@@ -979,9 +979,9 @@ const BlockProperties& getBlockProps(BlockId id, const Plugins::ContentState& re
 }
 bool isValidBlockId(BlockId id, const Plugins::ContentState& registry) { return Plugins::validBlock(id, registry); }
 
-bool decodeDoor(BlockId id, DoorState& state) {
+bool decodeDoor(BlockId id, DoorState& state, const Plugins::ContentState& registry) {
     state.family=0;
-    if(const auto* b=Plugins::pluginBlock(id);b&&static_cast<uint16_t>(id)>=Plugins::FIRST_CONTENT_ID) {
+    if(const auto* b=Plugins::pluginBlock(id, registry);b&&static_cast<uint16_t>(id)>=Plugins::FIRST_CONTENT_ID) {
         if(b->familyKind!=MC_DOOR_FAMILY)return false;
         state.family=b->family;const auto n=b->stateIndex;
         state.direction=static_cast<BedDirection>(n%4);state.rightHinge=n&4;state.open=n&8;state.powered=n&16;state.upper=n&32;
@@ -1007,9 +1007,9 @@ BlockId doorBlock(const DoorState& s) {
         (material>=7?material-7:material)*64 + static_cast<uint8_t>(s.direction) +
         (s.rightHinge?4:0) + (s.open?8:0) + (s.powered?16:0) + (s.upper?32:0));
 }
-bool decodeButton(BlockId id, ButtonState& state) {
+bool decodeButton(BlockId id, ButtonState& state, const Plugins::ContentState& registry) {
     state.family=0;
-    if(const auto* b=Plugins::pluginBlock(id);b&&static_cast<uint16_t>(id)>=Plugins::FIRST_CONTENT_ID) {
+    if(const auto* b=Plugins::pluginBlock(id, registry);b&&static_cast<uint16_t>(id)>=Plugins::FIRST_CONTENT_ID) {
         if(b->familyKind!=MC_BUTTON_FAMILY)return false;
         state.family=b->family;state.material=DoorMaterial::Oak;
         state.attachment=static_cast<FaceDir>((b->stateIndex%12)/2);state.pressed=b->stateIndex%2;
@@ -1067,7 +1067,7 @@ std::optional<FaceDir> torchFace(BlockId id) {
     return {};
 }
 
-std::optional<FaceDir> attachmentFace(BlockId id) {
+std::optional<FaceDir> attachmentFace(BlockId id, const Plugins::ContentState& registry) {
     if (isTorch(id)) return torchFace(id);
     if (isCrystalCluster(id)) {
         const auto base = decorationBase(id);
@@ -1078,7 +1078,7 @@ std::optional<FaceDir> attachmentFace(BlockId id) {
         return s->kind == Redstone::Kind::Lever || s->kind == Redstone::Kind::Torch ?
             FaceDir(s->facing) : FaceDir::TOP;
     ButtonState button;
-    if (decodeButton(id, button)) return button.attachment;
+    if (decodeButton(id, button, registry)) return button.attachment;
     if (isGrindstone(id)) {
         const unsigned state = grindstoneState(id);
         constexpr FaceDir walls[]{FaceDir::FRONT, FaceDir::RIGHT, FaceDir::BACK, FaceDir::LEFT};
@@ -1093,27 +1093,27 @@ std::optional<FaceDir> attachmentFace(BlockId id) {
         case BlockId::SNOW_LAYER: return FaceDir::TOP;
         default: break;
     }
-    if (const auto* b = Plugins::blockBehavior(id); b && b->support)
+    if (const auto* b = Plugins::blockBehavior(id, registry); b && b->support)
         return b->support == 2 ? FaceDir::BOTTOM : FaceDir::TOP;
     return {};
 }
 
-static bool coversSupportArea(BlockId id, FaceDir face, float inset);
+static bool coversSupportArea(BlockId id, FaceDir face, float inset, const Plugins::ContentState& registry);
 
-bool supportsAttachment(BlockId support, BlockId attached, FaceDir face) {
+bool supportsAttachment(BlockId support, BlockId attached, FaceDir face, const Plugins::ContentState& registry) {
     if (support == attached && (attached == BlockId::POINTED_DRIPSTONE_DOWN ||
         attached == BlockId::POINTED_DRIPSTONE_UP || attached == BlockId::WEEPING_VINES ||
         attached == BlockId::TWISTING_VINES || attached == BlockId::HANGING_CLOUD_VINE)) return true;
     if (torchFace(attached)) {
         if (face == FaceDir::BOTTOM) return false;
         // A standing torch needs the central 2x2 pixels; wall mounts need the whole face.
-        if (face == FaceDir::TOP && getBlockProps(support).shape != RenderShape::Spike)
-            return coversSupportArea(support, face, 7.f/16.f);
+        if (face == FaceDir::TOP && getBlockProps(support, registry).shape != RenderShape::Spike)
+            return coversSupportArea(support, face, 7.f/16.f, registry);
     }
-    return blockSupportsFace(support, face);
+    return blockSupportsFace(support, face, registry);
 }
 
-BlockCollisionBoxes blockSelectionBoxes(BlockId id) {
+BlockCollisionBoxes blockSelectionBoxes(BlockId id, const Plugins::ContentState& registry) {
     if (const auto face = torchFace(id)) {
         BlockCollisionBoxes boxes;
         boxes.count = 1;
@@ -1133,13 +1133,13 @@ BlockCollisionBoxes blockSelectionBoxes(BlockId id) {
         BlockCollisionBoxes boxes;
         boxes.count = 1;
         boxes.boxes[0] = Redstone::orient({{.1875f,0,.1875f},{.8125f,.4375f,.8125f}},
-                                         Redstone::Face(*attachmentFace(id)));
+                                         Redstone::Face(*attachmentFace(id, registry)));
         return boxes;
     }
     if(Redstone::native(id))return Redstone::geometry(id);
-    if(const auto* b=Plugins::pluginBlock(id))if(b->selection)return *b->selection;
+    if(const auto* b=Plugins::pluginBlock(id, registry))if(b->selection)return *b->selection;
     ButtonState button;
-    if (!decodeButton(id, button)) return blockCollisionBoxes(id);
+    if (!decodeButton(id, button, registry)) return blockCollisionBoxes(id, registry);
     BlockCollisionBoxes result;
     result.count = 1;
     auto& box = result.boxes[0];
@@ -1161,17 +1161,17 @@ BlockId architecturalStateBlock(const ArchitecturalBlockState& s) {
     if(s.family)return static_cast<BlockId>(s.family+(s.shape==RenderShape::Slab?(s.half==BlockHalf::Top?1:0):(s.half==BlockHalf::Top?4:0)+static_cast<uint8_t>(s.direction)));
     return s.shape==RenderShape::Slab?slabBlock(s.material,s.half):stairBlock(s.material,s.half,s.direction);
 }
-BlockId architecturalFullBlock(const ArchitecturalBlockState& s) {
-    if(s.family)return Plugins::resolveBlock(Plugins::pluginBlock(static_cast<BlockId>(s.family))->fullBlock);
+BlockId architecturalFullBlock(const ArchitecturalBlockState& s, const Plugins::ContentState& registry) {
+    if(s.family)return Plugins::resolveBlock(Plugins::pluginBlock(static_cast<BlockId>(s.family), registry)->fullBlock, registry);
     return architecturalBaseBlock(s.material);
 }
 bool sameArchitecturalFamily(const ArchitecturalBlockState& a,const ArchitecturalBlockState& b) {return a.family==b.family&&(a.family||a.material==b.material)&&a.shape==b.shape;}
 bool sameDoorFamily(const DoorState& a,const DoorState& b) {return a.family==b.family&&(a.family||a.material==b.material);}
-bool doorManualOpen(const DoorState& s) {return s.family?Plugins::pluginBlock(static_cast<BlockId>(s.family))->manualOpen:s.material!=DoorMaterial::Iron;}
-bool doorVillagerOpen(const DoorState& s) {return s.family?Plugins::pluginBlock(static_cast<BlockId>(s.family))->villagerOpen:s.material!=DoorMaterial::Iron;}
-bool buttonArrowTrigger(const ButtonState& s) {return s.family?Plugins::pluginBlock(static_cast<BlockId>(s.family))->arrowTrigger:s.material!=DoorMaterial::Iron;}
-uint32_t buttonReleaseTicks(const ButtonState& s) {return s.family?Plugins::pluginBlock(static_cast<BlockId>(s.family))->releaseTicks:s.material==DoorMaterial::Iron?20:30;}
-BlockCollisionBoxes blockModelBoxes(BlockId id) {
+bool doorManualOpen(const DoorState& s, const Plugins::ContentState& registry) {return s.family?Plugins::pluginBlock(static_cast<BlockId>(s.family), registry)->manualOpen:s.material!=DoorMaterial::Iron;}
+bool doorVillagerOpen(const DoorState& s, const Plugins::ContentState& registry) {return s.family?Plugins::pluginBlock(static_cast<BlockId>(s.family), registry)->villagerOpen:s.material!=DoorMaterial::Iron;}
+bool buttonArrowTrigger(const ButtonState& s, const Plugins::ContentState& registry) {return s.family?Plugins::pluginBlock(static_cast<BlockId>(s.family), registry)->arrowTrigger:s.material!=DoorMaterial::Iron;}
+uint32_t buttonReleaseTicks(const ButtonState& s, const Plugins::ContentState& registry) {return s.family?Plugins::pluginBlock(static_cast<BlockId>(s.family), registry)->releaseTicks:s.material==DoorMaterial::Iron?20:30;}
+BlockCollisionBoxes blockModelBoxes(BlockId id, const Plugins::ContentState& registry) {
     if (torchFace(id)) {
         // Local upright shaft. The mesher rotates this around the foot.
         BlockCollisionBoxes boxes;
@@ -1186,13 +1186,13 @@ BlockCollisionBoxes blockModelBoxes(BlockId id) {
         return boxes;
     }
     if(Redstone::native(id))return Redstone::geometry(id);
-    if(const auto* b=Plugins::pluginBlock(id))if(b->model)return *b->model;
-    if(getBlockProps(id).shape==RenderShape::Cube){BlockCollisionBoxes boxes;boxes.count=1;return boxes;}
-    return blockSelectionBoxes(id);
+    if(const auto* b=Plugins::pluginBlock(id, registry))if(b->model)return *b->model;
+    if(getBlockProps(id, registry).shape==RenderShape::Cube){BlockCollisionBoxes boxes;boxes.count=1;return boxes;}
+    return blockSelectionBoxes(id, registry);
 }
 
-std::vector<BlockModelFace> blockModelFaces(BlockId id) {
-    const auto geometry=blockModelBoxes(id);std::vector<BlockModelFace> result;
+std::vector<BlockModelFace> blockModelFaces(BlockId id, const Plugins::ContentState& registry) {
+    const auto geometry=blockModelBoxes(id, registry);std::vector<BlockModelFace> result;
     for(uint8_t index=0;index<geometry.count;++index)for(uint8_t f=0;f<6;++f) {
         const auto face=static_cast<FaceDir>(f);const auto normal=faceOffset(face);const auto& bounds=geometry.boxes[index];
         const int axis=normal.x?0:normal.y?1:2,u=axis==0?1:0,v=axis==2?1:2;
@@ -1219,16 +1219,16 @@ std::vector<BlockModelFace> blockModelFaces(BlockId id) {
     }
     return result;
 }
-bool blockSupportsFace(BlockId id,FaceDir face) {
-    return coversSupportArea(id,face,0.f);
+bool blockSupportsFace(BlockId id,FaceDir face, const Plugins::ContentState& registry) {
+    return coversSupportArea(id,face,0.f, registry);
 }
 
-static bool coversSupportArea(BlockId id, FaceDir face, float inset) {
-    if (getBlockProps(id).shape == RenderShape::Door || isLeafBlock(id) ||
+static bool coversSupportArea(BlockId id, FaceDir face, float inset, const Plugins::ContentState& registry) {
+    if (getBlockProps(id, registry).shape == RenderShape::Door || isLeafBlock(id, registry) ||
         id == BlockId::CHEST || id == BlockId::BREWING_STAND || id == BlockId::CACTUS_BLOCK ||
         id == BlockId::CAULDRON || id == BlockId::STONECUTTER || id == BlockId::LECTERN ||
         (isFarmland(id) && face != FaceDir::BOTTOM)) return false;
-    const auto geometry=blockCollisionBoxes(id);const auto normal=faceOffset(face);
+    const auto geometry=blockCollisionBoxes(id, registry);const auto normal=faceOffset(face);
     const int axis=normal.x?0:normal.y?1:2,u=(axis+1)%3,v=(axis+2)%3;
     std::vector<float> uc{inset,1-inset},vc{inset,1-inset};
     auto boundary=[&](const BlockCollisionBox& box){return normal[axis]>0?box.max[axis]==1:box.min[axis]==0;};

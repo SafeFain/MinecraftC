@@ -19,7 +19,9 @@ set(MINECRAFTC_WORLD_SIMULATION_WORLD
     src/world/NetherPortalWorld.cpp
     src/world/PluginGeneration.cpp
     src/world/BlockTransaction.cpp
+    src/world/BlockUpdateSystem.cpp
     src/world/RedstoneWorld.cpp
+    src/world/PistonSystem.cpp
     src/world/StructureGenerator.cpp
     src/world/World.cpp
     src/world/WorldGenerator.cpp
@@ -29,7 +31,17 @@ set(MINECRAFTC_WORLD_SIMULATION_WORLD
 set(MINECRAFTC_WORLD_RUNTIME
     src/world/ChunkMesh.cpp
     src/world/ChunkMeshPipeline.cpp
+    src/world/ChunkCache.cpp
+    src/world/ChunkGeneration.cpp
+    src/world/ChunkInterests.cpp
     src/world/ChunkStreamer.cpp
+    src/world/LodInternal.h
+    src/world/LodTileCache.cpp
+    src/world/LodSampling.cpp
+    src/world/LodTileMesh.cpp
+    src/world/LodSelection.cpp
+    src/world/LodRequests.cpp
+    src/world/LodResidency.cpp
     src/world/LodTerrainSystem.cpp
     src/world/SurfaceClimate.cpp
     src/world/SurfaceClimate.h

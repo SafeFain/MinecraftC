@@ -139,16 +139,10 @@ struct RedstoneWorldState {
     std::optional<Redstone::Position> cursor;
     std::map<Redstone::Position,BlockId> staged;
     bool evaluating=false;
-    size_t motionCursor=0,driveCursor=0,effectCursor=0,motionRemaining=0,requestCursor=0;
+    size_t driveCursor=0,effectCursor=0;
     std::map<Redstone::Position,BlockId> committedBefore,externalEdits;
-    std::vector<Redstone::PistonMotion> motionView;
     std::vector<Redstone::Position> readyConsumers;
-    std::vector<std::pair<Redstone::Position,bool>> pistonRequests;
     std::vector<glm::ivec3> ignitions;
-    std::vector<Redstone::PistonMotion> motions;
-    std::map<Redstone::Position,uint64_t> reservations;
-    std::vector<Redstone::PistonSweep> sweeps;
-    uint64_t nextMotion=0;
     uint64_t nextIdentity=0;
     Phase phase=Phase::Ready;
     bool dirty=true,publishing=false,committingConsumers=false;

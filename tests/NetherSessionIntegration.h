@@ -10,10 +10,10 @@ inline void frame(WorldRuntime& world,glm::ivec3 origin,bool alongZ=false,int wi
     NetherPortalFrame gate{origin,width,height,alongZ};
     for(int v=-1;v<=height;++v)for(int u=-1;u<=width;++u) {
         const auto p=gate.at(u,v);world.setBlock(p.x,p.y,p.z,(v==-1||v==height||u==-1||u==width)?BlockId::OBSIDIAN:BlockId::AIR);
-        auto* chunk=world.getChunk(World::worldToChunkX(p.x),World::worldToChunkZ(p.z));
+        auto* chunk=WorldRuntimeFixture::chunk(world, World::worldToChunkX(p.x),World::worldToChunkZ(p.z));
         chunk->generated=true;chunk->lifecycle=Chunk::LifecycleState::Renderable;
     }
-    check(NetherPortal::ignite(world,origin),"session gate ignition");
+    check(world.ignitePortal(origin),"session gate ignition");
 }
 
 inline void checkFrameOrder(const std::filesystem::path& saves) {
@@ -114,7 +114,7 @@ inline int run() {
         SessionScenario::portalRule(session,true);
         // Model a prefetched mesh finishing after the last Overworld upload
         // poll. Its stale result still needs consuming before retirement.
-        auto* pending = ow.getChunk(5,5);
+        auto* pending = WorldRuntimeFixture::chunk(ow, 5,5);
         pending->generated = true;
         auto& stale = ow.presentation.prepareMesh(*pending);
         stale.pendingMeshRevision = pending->dataRevision() + 1;
@@ -171,13 +171,13 @@ inline int run() {
         check(bounded,"portal staging interests are not bounded");
         nether.streaming.setAdditionalStreamingInterests({{-2,-2,2}});
         for(int z=-4;z<=0;++z)for(int x=-4;x<=0;++x) {
-            auto* c=nether.getChunk(x,z);
+            auto* c=WorldRuntimeFixture::chunk(nether, x,z);
             for(int bz=0;bz<16;++bz)for(int bx=0;bx<16;++bx)for(int y=64;y<=69;++y)c->setBlock(bx,y,bz,y==64?BlockId::OBSIDIAN:BlockId::AIR);
             c->generated=true;c->lifecycle=Chunk::LifecycleState::Renderable;
         }
         nether.streaming.update({-20.5,65,-29.5},0);
         for(int x=-37;x<=-15;++x)nether.setBlock(x,64,-30,BlockId::AIR);
-        frame(nether,{-36,65,-30},false,21,3);nether.flushModifiedChunks();
+        frame(nether,{-36,65,-30},false,21,3);nether.saves.flushModifiedChunks();
         nether.streaming.setAdditionalStreamingInterests({});nether.streaming.update({2000.5,65,2000.5},0);
         SessionScenario::restoreNetherWorkers(session);
         std::optional<glm::dvec3> wide;
@@ -211,7 +211,7 @@ inline int run() {
         const glm::ivec3 anchor{15,66,2};
         nether.setBlock(anchor.x,anchor.y,anchor.z,respawnAnchorBlock(4));
         SessionScenario::anchorSpawn(session,anchor);
-        auto* chunk=nether.getChunk(0,0);chunk->generated=false;
+        auto* chunk=WorldRuntimeFixture::chunk(nether, 0,0);chunk->generated=false;
         SessionScenario::netherReady(session);SessionScenario::die(session);
         session.respawn(0);
         check(session.isPlayerDead()&&session.worldLoadingPending()&&session.metadata().dimensions.at(2).anchorSpawn==anchor,"cold anchor must remain pending without losing its record");
@@ -226,7 +226,7 @@ inline int run() {
         // can supply a landing, so missing neighbors cannot mean invalid anchor.
         for(int z=0;z<=4;++z)for(int x=13;x<=15;++x)for(int y=65;y<=68;++y)
             if(glm::ivec3(x,y,z)!=anchor)nether.setBlock(x,y,z,BlockId::OBSIDIAN);
-        auto* neighbor=nether.getChunk(1,0);neighbor->generated=false;
+        auto* neighbor=WorldRuntimeFixture::chunk(nether, 1,0);neighbor->generated=false;
         check(!SessionScenario::respawnGuest(session,guest)&&guest.pendingRespawn&&guest.profile.netherAnchor==anchor&&guest.dead,"LAN respawn must retain an anchor while neighboring terrain is cold");
         check(respawnAnchorCharge(nether.getBlock(15,66,2))==3,"pending LAN respawn consumed a charge");
         neighbor->generated=true;
@@ -259,7 +259,7 @@ inline int run() {
             for(int z=3;z<=7;++z)for(int x=3;x<=7;++x)for(int y=253;y<=254;++y)nether.setBlock(x,y,z,BlockId::OBSIDIAN);
             nether.setBlock(5,255,5,respawnAnchorBlock(4));
         } else {
-            auto* border=nether.getChunk(World::worldToChunkX(borderAnchor.x),0);
+            auto* border=WorldRuntimeFixture::chunk(nether, World::worldToChunkX(borderAnchor.x),0);
             for(int z=0;z<16;++z)for(int x=0;x<16;++x)for(int y=64;y<=68;++y)
                 border->setBlock(x,y,z,BlockId::OBSIDIAN);
             border->setBlock(15,66,2,respawnAnchorBlock(4));border->generated=true;border->lifecycle=Chunk::LifecycleState::Renderable;

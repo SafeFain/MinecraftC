@@ -512,9 +512,9 @@ bool isValidBlockId(BlockId id, const Plugins::ContentState& registry = Plugins:
 
 uint32_t blockSemanticTags(BlockId id, const Plugins::ContentState& registry = Plugins::content());
 bool isLeafBlock(BlockId id, const Plugins::ContentState& registry = Plugins::content());
-bool isSemanticPlant(BlockId id);
-bool hasNaturalRockTag(BlockId id);
-std::optional<bool> semanticPlantSupport(BlockId plant, BlockId soil);
+bool isSemanticPlant(BlockId id, const Plugins::ContentState& registry = Plugins::content());
+bool hasNaturalRockTag(BlockId id, const Plugins::ContentState& registry = Plugins::content());
+std::optional<bool> semanticPlantSupport(BlockId plant, BlockId soil, const Plugins::ContentState& registry = Plugins::content());
 
 // Face data uses additive bands so shaders can retain leaf lighting while
 // distinguishing foliage that must preserve its authored cutout silhouette.
@@ -542,13 +542,13 @@ BlockId bedBlock(BedPart part, BedDirection direction);
 glm::ivec3 bedDirectionOffset(BedDirection direction);
 BedDirection bedDirectionFromHorizontal(const glm::vec2& direction);
 glm::ivec3 bedPartnerOffset(BlockId id);
-bool decodeArchitecturalBlock(BlockId id, ArchitecturalBlockState& state);
+bool decodeArchitecturalBlock(BlockId id, ArchitecturalBlockState& state, const Plugins::ContentState& registry = Plugins::content());
 BlockId slabBlock(ArchitecturalMaterial material, BlockHalf half);
 BlockId stairBlock(ArchitecturalMaterial material, BlockHalf half,
                    BedDirection direction);
 BlockId architecturalBaseBlock(ArchitecturalMaterial material);
 BlockCollisionBoxes blockCollisionBoxes(BlockId id, const Plugins::ContentState& registry = Plugins::content());
-float blockCollisionHeight(BlockId id);
+float blockCollisionHeight(BlockId id, const Plugins::ContentState& registry = Plugins::content());
 inline bool isFullCollisionBlock(BlockId id, const Plugins::ContentState& registry = Plugins::content()) {
     const BlockCollisionBoxes boxes = blockCollisionBoxes(id, registry);
     if (boxes.count != 1) return false;
@@ -556,8 +556,8 @@ inline bool isFullCollisionBlock(BlockId id, const Plugins::ContentState& regist
     return box.min.x <= 0.0f && box.min.y <= 0.0f && box.min.z <= 0.0f &&
            box.max.x >= 1.0f && box.max.y >= 1.0f && box.max.z >= 1.0f;
 }
-bool pointInsideBlockCollision(BlockId id, float localY);
-bool pointInsideBlockCollision(BlockId id, const glm::vec3& localPosition);
+bool pointInsideBlockCollision(BlockId id, float localY, const Plugins::ContentState& registry = Plugins::content());
+bool pointInsideBlockCollision(BlockId id, const glm::vec3& localPosition, const Plugins::ContentState& registry = Plugins::content());
 
 BlockTexture getFaceTexture(BlockId id, FaceDir face);
 uint16_t getAtlasTextureIndex(BlockTexture texture);
@@ -594,12 +594,12 @@ uint8_t fluidLevel(BlockId id);
 BlockId fluidBlockFromAmount(bool lava, uint8_t amount, bool falling = false);
 BlockId fluidBlock(bool lava, uint8_t level);
 float fluidSurfaceHeight(BlockId id);
-bool isReplaceableByFluid(BlockId id);
-bool isFlower(BlockId id);
+bool isReplaceableByFluid(BlockId id, const Plugins::ContentState& registry = Plugins::content());
+bool isFlower(BlockId id, const Plugins::ContentState& registry = Plugins::content());
 bool isSunflower(BlockId id);
-uint8_t fireEncouragement(BlockId id);
-uint8_t burnOdds(BlockId id);
-inline bool isFlammable(BlockId id) { return fireEncouragement(id) > 0; }
+uint8_t fireEncouragement(BlockId id, const Plugins::ContentState& registry = Plugins::content());
+uint8_t burnOdds(BlockId id, const Plugins::ContentState& registry = Plugins::content());
+inline bool isFlammable(BlockId id, const Plugins::ContentState& registry = Plugins::content()) { return fireEncouragement(id, registry) > 0; }
 bool shouldRenderCubeFace(BlockId current, BlockId neighbor,
                           const Plugins::ContentState& registry = Plugins::content());
 
@@ -632,9 +632,9 @@ struct ButtonState {
     BedDirection direction = BedDirection::North;
     bool pressed = false;
 };
-bool decodeDoor(BlockId id, DoorState& state);
+bool decodeDoor(BlockId id, DoorState& state, const Plugins::ContentState& registry = Plugins::content());
 BlockId doorBlock(const DoorState& state);
-bool decodeButton(BlockId id, ButtonState& state);
+bool decodeButton(BlockId id, ButtonState& state, const Plugins::ContentState& registry = Plugins::content());
 BlockId buttonBlock(const ButtonState& state);
 glm::ivec3 faceOffset(FaceDir face);
 // Facing always points out of the supporting block, into the occupied cell.
@@ -652,24 +652,24 @@ constexpr BlockId decorationBase(BlockId id) {
 }
 BlockId orientedDecoration(BlockId base, FaceDir face);
 std::optional<FaceDir> torchFace(BlockId id);
-std::optional<FaceDir> attachmentFace(BlockId id);
-bool supportsAttachment(BlockId support, BlockId attached, FaceDir face);
-BlockCollisionBoxes blockSelectionBoxes(BlockId id);
+std::optional<FaceDir> attachmentFace(BlockId id, const Plugins::ContentState& registry = Plugins::content());
+bool supportsAttachment(BlockId support, BlockId attached, FaceDir face, const Plugins::ContentState& registry = Plugins::content());
+BlockCollisionBoxes blockSelectionBoxes(BlockId id, const Plugins::ContentState& registry = Plugins::content());
 BlockId woodPlanks(DoorMaterial material);
 
 BlockId architecturalStateBlock(const ArchitecturalBlockState& state);
-BlockId architecturalFullBlock(const ArchitecturalBlockState& state);
+BlockId architecturalFullBlock(const ArchitecturalBlockState& state, const Plugins::ContentState& registry = Plugins::content());
 bool sameArchitecturalFamily(const ArchitecturalBlockState&, const ArchitecturalBlockState&);
 bool sameDoorFamily(const DoorState&, const DoorState&);
-bool doorManualOpen(const DoorState&);
-bool doorVillagerOpen(const DoorState&);
-bool buttonArrowTrigger(const ButtonState&);
-uint32_t buttonReleaseTicks(const ButtonState&);
-BlockCollisionBoxes blockModelBoxes(BlockId id);
+bool doorManualOpen(const DoorState&, const Plugins::ContentState& registry = Plugins::content());
+bool doorVillagerOpen(const DoorState&, const Plugins::ContentState& registry = Plugins::content());
+bool buttonArrowTrigger(const ButtonState&, const Plugins::ContentState& registry = Plugins::content());
+uint32_t buttonReleaseTicks(const ButtonState&, const Plugins::ContentState& registry = Plugins::content());
+BlockCollisionBoxes blockModelBoxes(BlockId id, const Plugins::ContentState& registry = Plugins::content());
 
 struct BlockModelFace {BlockCollisionBox box;FaceDir face;};
-std::vector<BlockModelFace> blockModelFaces(BlockId id);
-bool blockSupportsFace(BlockId id, FaceDir face);
+std::vector<BlockModelFace> blockModelFaces(BlockId id, const Plugins::ContentState& registry = Plugins::content());
+bool blockSupportsFace(BlockId id, FaceDir face, const Plugins::ContentState& registry = Plugins::content());
 
 inline bool isNetherWart(BlockId id) {
     return id==BlockId::NETHER_WART||(id>=BlockId::NETHER_WART_CROP_0&&id<=BlockId::NETHER_WART_CROP_2);

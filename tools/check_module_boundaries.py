@@ -7,7 +7,7 @@ import re
 import sys
 
 from check_api_boundaries import scan_cpp, source_files
-from check_module_dependencies import resolve_include
+from check_module_dependencies import reachable, resolve_include
 
 
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cppm", ".cxx", ".m", ".mm"}
@@ -65,6 +65,7 @@ def check(root, manifest, header_manifest):
 
     files = {path.relative_to(root).as_posix(): path for path in source_files(root)}
     known_files = set(files)
+    dependencies = defaultdict(list)
     header_rules = {}
     by_name = defaultdict(list)
     for row in header_manifest.read_text(encoding="utf-8").splitlines():
@@ -100,6 +101,8 @@ def check(root, manifest, header_manifest):
         for line, include in includes:
             spelling = include.replace("\\", "/")
             target = resolve_include(relative, spelling, known_files)
+            if target:
+                dependencies[relative].append(target)
             # Compiler include paths can expose a protected header by basename.
             candidates = (target,) if target else by_name[Path(spelling).name.casefold()]
             for header in candidates:
@@ -108,6 +111,11 @@ def check(root, manifest, header_manifest):
                 if not any(relative.startswith(path) if path.endswith("/") else relative == path
                            for path in header_rules[header]):
                     problems.append(f"{relative}:{line}: include crosses the {header} boundary")
+    # An intermediate app header must not silently restore the heavy dependency.
+    for public in ("src/app/GameSession.h", "src/app/DimensionSimulation.h"):
+        for forbidden in ("src/world/WorldRuntime.h", "src/world/World.h"):
+            if forbidden in reachable(dependencies, public):
+                problems.append(f"{public}: transitively exposes {forbidden}")
     return problems, source_count
 
 

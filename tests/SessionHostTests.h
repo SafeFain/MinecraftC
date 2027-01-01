@@ -78,7 +78,7 @@ inline void effects(bool saving) {
     DimensionSimulation runtime;
     auto& world = runtime.world;
     world.resetForNewSeed(1001, WorldType::Superflat);
-    auto* chunk = world.getChunk(0, 0);
+    auto* chunk = WorldRuntimeFixture::chunk(world, 0, 0);
     chunk->generated = true;
     chunk->lifecycle = Chunk::LifecycleState::Renderable;
     // Redstone drives consumers only in the active simulation footprint.
@@ -91,7 +91,7 @@ inline void effects(bool saving) {
     power.power = 15;
     world.setBlock(8, 210, 8, BlockId::TNT);
     world.setBlock(9, 210, 8, Redstone::block(power));
-    require(world.tickInteractiveBlocks([](const auto&) { return false; }, {}) &&
+    require(world.ticks.tickInteractiveBlocks([](const auto&) { return false; }, {}) &&
             world.getBlock(8, 210, 8) == BlockId::AIR, "redstone fixture did not ignite TNT");
     const auto& entities = runtime.entities.entities();
     if (saving) WorldEffectProcessor::drainForSave(runtime, {});

@@ -11,7 +11,7 @@ inline bool LanSmokeScenario::netherTravel(GameSession& session) {
         runtime.world.setThreadPool(nullptr);runtime.entities.setNaturalSpawningEnabled(false);
         runtime.world.streaming.setAdditionalStreamingInterests({{0,0,2}});
         for(int z=-2;z<=2;++z)for(int x=-2;x<=2;++x) {
-            auto* chunk=runtime.world.getChunk(x,z);
+            auto* chunk=WorldRuntimeFixture::chunk(runtime.world, x,z);
             for(int bz=0;bz<16;++bz)for(int bx=0;bx<16;++bx)chunk->setBlock(bx,0,bz,BlockId::BLACKSTONE);
             chunk->generated=true;chunk->lifecycle=Chunk::LifecycleState::Renderable;
         }

@@ -5,6 +5,13 @@ ordered event set. A position index supports replacement and cancellation. Redst
 uses component identities, and removing a block cancels its ordinary timers.
 Fluid events keep the earliest deadline for each liquid unless explicitly rescheduled.
 
+[BlockMutationService](../src/world/BlockMutationService.h) validates a batch
+before writing and records changes in commit order. [BlockUpdateSystem](../src/world/BlockUpdateSystem.h)
+drains neighbor changes and owns the resumable ordinary update cursor and leaf
+cache. [BlockTimeline](../src/world/BlockTimeline.h) tracks missing neighbors
+and parks timers outside the simulation window. Resuming preserves identity,
+sequence and remaining delay against the appropriate ordinary or fluid clock.
+
 Each tick processes ordinary events before circuit propagation. Circuit work can
 continue across frames without advancing the clock. Fluids run after piston commits
 in logical batches of up to 256 cells per dimension. The host deducts actual work from a 512-cell frame allowance. Random sampling follows fluids.

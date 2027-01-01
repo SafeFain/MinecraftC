@@ -179,6 +179,7 @@ target_include_directories(minecraftc_terrain SYSTEM PUBLIC external/FastNoiseLi
 target_link_libraries(minecraftc_terrain PUBLIC glm::glm)
 
 minecraftc_add_engine_library(minecraftc_world_data
+    src/game/BlockLoot.h
     src/game/InventoryInteraction.cpp
     src/game/InventoryModel.cpp
     src/game/InventoryTransaction.cpp
@@ -244,6 +245,10 @@ target_link_libraries(minecraftc_world_storage
 
 minecraftc_add_engine_library(minecraftc_world_core
     ${MINECRAFTC_WORLD_SIMULATION_WORLD}
+    src/world/BlockMutationService.h
+    src/world/BlockUpdateSystem.h
+    src/world/PistonSystem.h
+    src/world/RedstoneSystem.h
     src/world/World.h)
 minecraftc_enable_module_imports(minecraftc_world_core src/world/World.cpp)
 target_link_libraries(minecraftc_world_core
@@ -251,6 +256,7 @@ target_link_libraries(minecraftc_world_core
     PRIVATE minecraftc_content_registry minecraftc_json)
 minecraftc_add_engine_library(minecraftc_world_runtime
     ${MINECRAFTC_WORLD_RUNTIME}
+    src/world/WorldOperations.h
     src/world/WorldRuntime.h
     src/world/WorldStreaming.h
     src/world/WorldPresentation.h)

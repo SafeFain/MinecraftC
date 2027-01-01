@@ -1,3 +1,4 @@
+#include "WorldRuntimeFixture.h"
 #include "TestSupport.h"
 #include "game/SaveStore.h"
 #include "HeavenContentFixture.h"
@@ -267,7 +268,7 @@ int main(int argc, char** argv) try {
         EntityManager entities(world);
         entities.setSaveStore(&store);
         world.streaming.update({0.5, 64.0, 0.5}, 1);
-        Chunk* chunk = world.getChunk(0, 0);
+        Chunk* chunk = WorldRuntimeFixture::chunk(world, 0, 0);
         chunk->generated = true;
         entities.syncChunks();
         world.streaming.update({16.5, 64.0, 0.5}, 1);
@@ -420,7 +421,7 @@ int main(int argc, char** argv) try {
         require(spawnWorld.chunkState(6250,6250)==World::QueryState::Unloaded &&
                 session.playerState().getPosition().y==64.0,
                 "spawn recovery wrote into an unloaded chunk");
-        auto* emptyColumn=spawnWorld.getChunk(6250,6250);
+        auto* emptyColumn=WorldRuntimeFixture::chunk(spawnWorld, 6250,6250);
         emptyColumn->generated=true;
         emptyColumn->lifecycle=Chunk::LifecycleState::Renderable;
         SessionScenario::safeSpawn(session);
@@ -667,7 +668,7 @@ int main(int argc, char** argv) try {
         } while ((!terrain.getLoadedBlock(-1, 210, 8) || !terrain.getLoadedBlock(1, 210, 8)) &&
                  std::chrono::steady_clock::now() < deadline);
         Config::RENDER_DISTANCE = distance;
-        while (!terrain.tickInteractiveBlocks([](const auto&) { return false; }, {}))
+        while (!terrain.ticks.tickInteractiveBlocks([](const auto&) { return false; }, {}))
             require(std::chrono::steady_clock::now() < deadline, "journal recovery timed out");
         require(terrain.pistonMotions().empty() && !terrain.pistonReserved({1, 210, 8}) &&
                 terrain.getBlock(1, 210, 8) == BlockId::STONE && files.loadPistonMotions().empty(),

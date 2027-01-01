@@ -1,3 +1,4 @@
+#include "WorldRuntimeFixture.h"
 #include "plugins/Runtime.h"
 #include "TestSupport.h"
 #include "PixelReadback.h"

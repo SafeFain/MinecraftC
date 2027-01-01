@@ -33,16 +33,7 @@ class WorldGenerator;
 
 #include "world/ChunkLifecycle.h"
 
-// Streaming and generation progress counters.
-struct StreamingProgress {
-    size_t completed = 0;
-    size_t total = 0;
-    size_t cacheHits = 0;
-    size_t cacheMisses = 0;
-    size_t lightingReady = 0;
-    size_t meshReady = 0;
-    size_t renderable = 0;
-};
+#include "world/StreamingProgress.h"
 
 // A single low-priority I/O lane keeps filesystem work off the gameplay
 // thread and prevents cache bursts from stealing all terrain workers.
@@ -148,13 +139,13 @@ public:
     void setRenderDistance(int distance) {
         if (distance < 0 || distance > 16) throw std::invalid_argument("Invalid render distance");
         m_renderDistance = distance;
-        m_interestsChanged = true;
+        m_interest.changed = true;
     }
     int renderDistance() const {
         return std::min(m_renderDistance ? *m_renderDistance : Config::RENDER_DISTANCE,
                         m_renderDistanceLimit);
     }
-    void setRenderDistanceLimit(int limit) { m_renderDistanceLimit = limit; m_interestsChanged = true; }
+    void setRenderDistanceLimit(int limit) { m_renderDistanceLimit = limit; m_interest.changed = true; }
     void waitForTasks() { m_tasks.wait(); }
     void setThreadPool(ThreadPool* pool) {
         if (m_threadPool != pool) waitForTasks();
@@ -165,9 +156,11 @@ public:
     // The local render target remains independent of guest interests. All
     // interests share the existing bounded load/generation/retirement budgets.
     void setLocalRenderEnabled(bool enabled) {
-        if (m_localRenderEnabled != enabled) { m_localRenderEnabled = enabled; m_interestsChanged = true; }
+        if (m_localRenderEnabled != enabled) { m_localRenderEnabled = enabled; m_interest.changed = true; }
     }
-    void setAdditionalInterests(std::vector<StreamingInterest> interests);
+    void setAdditionalInterests(std::vector<StreamingInterest> interests) {
+        m_interest.set(std::move(interests));
+    }
 
     // Update chunk loading/unloading around the player position.
     void update(const glm::dvec3& playerPosition, int loadBudgetOverride = 0,
@@ -197,8 +190,8 @@ public:
         return m_visibleChunksVisited >= m_visibleChunkCount &&
                !m_streamCleanupPending;
     }
-    int centerChunkX() const { return m_centerChunkX; }
-    int centerChunkZ() const { return m_centerChunkZ; }
+    int centerChunkX() const { return m_interest.centerX; }
+    int centerChunkZ() const { return m_interest.centerZ; }
     int meshChunksPerFrame() const { return m_chunksPerFrame; }
 
     // Drop streaming and generation state (seed reset / teardown). The
@@ -226,17 +219,21 @@ private:
     ThreadPool* m_threadPool = nullptr;
     IWorldStorage* m_saveStore = nullptr;
 
+    struct InterestPolicy {
+        std::vector<StreamingInterest> guests;
+        int centerX = 0;
+        int centerZ = 0;
+        bool changed = false;
+        void set(std::vector<StreamingInterest> interests);
+        int priorityDistance(int chunkX, int chunkZ) const;
+    } m_interest;
+
     int m_chunksPerFrame = 16;  // First frame loads more
     bool m_firstUpdate = true;
     bool m_localRenderEnabled = true;
     bool m_externalSnapshots = false;
     std::optional<int> m_renderDistance;
     int m_renderDistanceLimit = std::numeric_limits<int>::max();
-    std::vector<StreamingInterest> m_additionalInterests;
-    bool m_interestsChanged = false;
-    int priorityDistance(int chunkX, int chunkZ) const;
-    int m_centerChunkX = 0;
-    int m_centerChunkZ = 0;
     int m_streamCenterChunkX = std::numeric_limits<int>::max();
     int m_streamCenterChunkZ = std::numeric_limits<int>::max();
     int m_streamRenderDistance = -1;
@@ -255,16 +252,7 @@ private:
     size_t m_visibleChunksVisited = 0;
     bool m_streamCleanupPending = false;
     uint64_t m_streamingRevision = 0;
-    std::atomic<int> m_generationTasksInFlight{0};
-    std::atomic<int> m_cacheReadTasksInFlight{0};
-    std::atomic<int> m_cacheWriteTasksInFlight{0};
     uint64_t m_streamEpoch = 0;
-    ChunkIoQueue m_cacheIo;
-    std::mutex m_cacheCompletionMutex;
-    std::mutex m_generationCompletionMutex;
-    std::exception_ptr m_generationError;
-    std::deque<std::pair<int, int>> m_generationCompletions;
-
     struct CacheCompletion {
         int cx = 0;
         int cz = 0;
@@ -283,12 +271,50 @@ private:
         uint64_t epoch = 0;
         bool success = false;
     };
-    std::deque<CacheCompletion> m_cacheCompletions;
-    std::deque<CacheWriteCompletion> m_cacheWriteCompletions;
-    std::unordered_map<std::pair<int, int>, ChunkEntityLoadData, PairHash>
-        m_prefetchedEntities;
-    size_t m_cacheHitCount = 0;
-    size_t m_cacheMissCount = 0;
+    struct CacheLane {
+        std::deque<CacheCompletion> reads;
+        std::deque<CacheWriteCompletion> writes;
+        std::unordered_map<std::pair<int, int>, ChunkEntityLoadData, PairHash>
+            prefetched;
+        size_t hits = 0;
+        size_t misses = 0;
+
+        std::atomic<int> readsInFlight{0};
+        std::atomic<int> writesInFlight{0};
+        std::mutex mutex;
+        ChunkIoQueue io;
+
+        void clear() {
+            std::lock_guard lock(mutex);
+            reads.clear();
+            writes.clear();
+            prefetched.clear();
+            hits = misses = 0;
+        }
+    } m_cache;
+
+    struct GenerationQueue {
+        std::atomic<int> inFlight{0};
+        std::mutex mutex;
+        std::exception_ptr error;
+        std::deque<std::pair<int, int>> ready;
+
+        void push(int x, int z) {
+            std::lock_guard lock(mutex);
+            ready.emplace_back(x, z);
+        }
+
+        void fail() {
+            std::lock_guard lock(mutex);
+            if (!error) error = std::current_exception();
+        }
+
+        void clear() {
+            std::lock_guard lock(mutex);
+            ready.clear();
+            error = nullptr;
+        }
+    } m_generation;
 
     // ── Pending block queue ───────────────────────────────────────────
     // Cross-region tree leaves that need to be applied when the target
@@ -305,7 +331,6 @@ private:
     void enqueueCacheReads();
     void processCacheCompletions();
     void processCacheWriteCompletions();
-    void queueGenerationCompletion(int cx, int cz);
     void drainCacheWrites();
     void queueBaseCacheWrite(Chunk* chunk);
     void queueBaseCacheWriteUnlocked(Chunk* chunk);

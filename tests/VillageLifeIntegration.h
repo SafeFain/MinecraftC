@@ -84,7 +84,7 @@ inline void villageLife(const std::filesystem::path& assets) {
             villagerFoodCount(farmer->villager,ItemId::WHEAT)==1 &&
             villagerFoodCount(farmer->villager,ItemId::WHEAT_SEEDS)==1,
             "farmer harvest/replant did not conserve wheat and seeds");
-        auto rules=s.world.gameRules();rules.set(GameRuleId::MobGriefing,GameRuleValue::boolean(false));s.world.setGameRules(rules);
+        auto rules=s.world.gameRules();rules.set(GameRuleId::MobGriefing,GameRuleValue::boolean(false));s.world.ticks.setGameRules(rules);
         s.block(1,1,0,BlockId::WHEAT_7);villageDay(s,20);
         check(s.world.getBlock(1,1,0)==BlockId::WHEAT_7,"farmer ignored mob_griefing=false");
         auto saved=s.mobs.saveEntities();saved[0].villager.food={};saved[0].villager.food[0]={ItemId::WHEAT,3,0};

@@ -1,3 +1,4 @@
+#include "WorldRuntimeFixture.h"
 #include "world/ChunkMeshState.h"
 #include "TestSupport.h"
 #include "HeavenContentFixture.h"
@@ -143,7 +144,7 @@ void testAdaptiveGenerationBudget() {
         // Isolate CPU scheduling from the independent cache-read window.
         // Alternating columns cannot form a complete 3x3 region.
         for (const Chunk* column : world.getSimulationChunks()) {
-            Chunk* chunk = world.getChunk(column->cx, column->cz);
+            Chunk* chunk = WorldRuntimeFixture::chunk(world, column->cx, column->cz);
             chunk->cacheChecked = true;
             if (singletons && (chunk->cx % 2 != 0 || chunk->cz % 2 != 0))
                 chunk->generated = true;
@@ -226,8 +227,8 @@ void testChunkStreaming() {
         // A player edit lands in the autosave queue and round-trips to disk.
         world.setBlock(0, surface + 1, 0, BlockId::STONE);
         require(world.hasModifiedChunks(), "block edit registers modified chunks");
-        world.beginModifiedChunkAutosave();
-        world.flushModifiedChunks();
+        world.saves.beginModifiedChunkAutosave();
+        world.saves.flushModifiedChunks();
         require(!world.hasModifiedChunks(), "flush empties the modified queues");
         bool found = false;
         for (const auto& entry : store.loadChunkOverrides(0, 0)) {
@@ -291,7 +292,7 @@ void testAsyncGeneratedCacheRoundTrip() {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         require(world.streaming.generationProgress().total==1&&world.streaming.generationProgress().completed==1&&pool.idle(), "single chunk generation completes for cache test");
-        const Chunk* chunk = world.getChunk(0, 0);
+        const Chunk* chunk = WorldRuntimeFixture::chunk(world, 0, 0);
         require(chunk != nullptr && chunk->generated.load(),
                 "generated chunk is available for cache snapshot");
         ChunkEntityLoadData prepared;
@@ -332,7 +333,7 @@ void testAsyncGeneratedCacheRoundTrip() {
         require(reopened.takePrefetchedChunkEntities(0, 0, prepared) && prepared.villageSpawns &&
                 prepared.villageSpawns->size() == reopened.villageSpawnsForChunk(0, 0).size(),
                 "base cache hit also carries a prepared village query");
-        const Chunk* cached = reopened.getChunk(0, 0);
+        const Chunk* cached = WorldRuntimeFixture::chunk(reopened, 0, 0);
         require(cached != nullptr && cached->generated.load(),
                 "cached chunk remains generated after publication");
         const std::vector<uint16_t> roundTrip(
@@ -384,7 +385,7 @@ void testWarmChunkBacktrack() {
         world.streaming.update({0.5, 64.0, 0.5}, 1);
         world.streaming.enqueueGeneration();
         generateTarget(world, pool);
-        Chunk* origin = world.getChunk(0, 0);
+        Chunk* origin = WorldRuntimeFixture::chunk(world, 0, 0);
         require(origin != nullptr && origin->generated.load(),
                 "origin chunk is generated before warm-cache turn");
         world.presentation.buildMeshesSync(&renderer, 1);
@@ -392,7 +393,7 @@ void testWarmChunkBacktrack() {
                 "origin mesh is uploaded before warm retirement");
         const int surface = world.getSurfaceY(0, 0);
         world.setBlock(0, surface + 1, 0, BlockId::CHEST);
-        BlockEntity* chest = world.getBlockEntity({0, surface + 1, 0});
+        BlockEntity* chest = WorldRuntimeFixture::entity(world, {0, surface + 1, 0});
         require(chest != nullptr, "edited chest has a block entity");
         chest->chest[0] = {ItemId::BREAD, 3, 0};
 
@@ -414,14 +415,14 @@ void testWarmChunkBacktrack() {
         world.streaming.update({0.5, 64.0, 0.5}, 1);
         world.streaming.enqueueGeneration();
         world.streaming.processCompletedGenerations(false);
-        Chunk* returned = world.getChunk(0, 0);
+        Chunk* returned = WorldRuntimeFixture::chunk(world, 0, 0);
         require(returned == origin && returned->generated.load() &&
                     !returned->cacheReadInProgress.load() &&
                     returned->cacheChecked.load(),
                 "warm-cache promotion reuses the existing chunk without disk I/O");
         require(world.getBlock(0, surface + 1, 0) == BlockId::CHEST,
                 "warm promotion retains the edited block");
-        chest = world.getBlockEntity({0, surface + 1, 0});
+        chest = WorldRuntimeFixture::entity(world, {0, surface + 1, 0});
         require(chest != nullptr && chest->chest[0].count == 3,
                 "warm promotion retains chest contents");
         chest->chest[1] = {ItemId::BREAD, 2, 0};
@@ -447,7 +448,7 @@ void testBudgetedWarmChunkRetirement() {
     do {
         world.streaming.update({0.5, 64.0, 0.5});
     } while (!world.streaming.streamingTargetReady());
-    for (const Chunk* chunk : world.getActiveChunks()) world.getChunk(chunk->cx, chunk->cz)->generated = true;
+    for (const Chunk* chunk : world.getActiveChunks()) WorldRuntimeFixture::chunk(world, chunk->cx, chunk->cz)->generated = true;
     world.presentation.processCompletedMeshes(&renderer, 0);
 
     const int releasesBefore = renderer.releaseCount;
@@ -492,7 +493,7 @@ void testBenchmarkGenerationHandoff() {
     world.setThreadPool(&pool);
     world.resetForNewSeed(909090, WorldType::Superflat);
     world.streaming.update({0.5, 64.0, 0.5}, 1);
-    Chunk* origin = world.getChunk(0, 0);
+    Chunk* origin = WorldRuntimeFixture::chunk(world, 0, 0);
     origin->cacheChecked = true;
     world.streaming.enqueueGeneration();
     // Deliberately finish generation without polling its main-thread handoff.
@@ -509,7 +510,7 @@ void testBenchmarkGenerationHandoff() {
     require(origin->lifecycle.load() == Chunk::LifecycleState::Warm,
             "late generation completion must not overwrite benchmark warm retirement");
     world.streaming.update({0.5, 64.0, 0.5}, 1);
-    require(world.getChunk(0, 0) == origin && origin->generated.load(),
+    require(WorldRuntimeFixture::chunk(world, 0, 0) == origin && origin->generated.load(),
             "benchmark handoff regression reuses the warm origin");
     Config::RENDER_DISTANCE = oldRenderDistance;
 }
@@ -611,7 +612,7 @@ void testStreamingBenchmark() {
         world.setThreadPool(&pool);
         world.resetForNewSeed(909090);
         runUntilReady(world, pool, {0.5, 64.0, 0.5}, false, "warm-setup");
-        Chunk* origin = world.getChunk(0, 0);
+        Chunk* origin = WorldRuntimeFixture::chunk(world, 0, 0);
         world.streaming.update({16.5, 64.0, 0.5}, 1);
         world.streaming.processCompletedGenerations(false);
         require(origin->lifecycle.load() == Chunk::LifecycleState::Warm,
@@ -625,7 +626,7 @@ void testStreamingBenchmark() {
             frameEnd - warmStart).count();
         warm.frames.push_back(std::chrono::duration<double, std::milli>(
             frameEnd - frameStart).count());
-        require(world.getChunk(0, 0) == origin && origin->generated.load(),
+        require(WorldRuntimeFixture::chunk(world, 0, 0) == origin && origin->generated.load(),
                 "benchmark warm leg reuses the origin pointer");
     }
 
@@ -796,14 +797,14 @@ void testAutosaveQueue() {
         world.setBlock(0, surface + 1, 0, BlockId::STONE);
         world.setBlock(16, surface + 1, 0, BlockId::COBBLESTONE);
 
-        world.beginModifiedChunkAutosave();
-        require(world.hasPendingModifiedChunkSaves(),
+        world.saves.beginModifiedChunkAutosave();
+        require(world.saves.hasPendingModifiedChunkSaves(),
                 "autosave begin moves edits into the pending queue");
-        require(!world.flushModifiedChunks(1),
+        require(!world.saves.flushModifiedChunks(1),
                 "bounded flush leaves pending saves");
-        require(world.hasPendingModifiedChunkSaves(),
+        require(world.saves.hasPendingModifiedChunkSaves(),
                 "pending saves remain visible after a bounded flush");
-        require(world.flushModifiedChunks(), "unbounded flush completes");
+        require(world.saves.flushModifiedChunks(), "unbounded flush completes");
         require(!world.hasModifiedChunks(), "all modified state is persisted");
         drainWorkers(world, pool);
     }
@@ -870,13 +871,13 @@ void testMeshPipeline() {
     const int fluidY = surface + 32;
     const auto solidRevision = fluidChunk->nonFluidRevision();
     world.setBlock(2, fluidY, 2, BlockId::WATER);
-    world.tickFluids(1000, 1);
+    world.ticks.tickFluids(1000, 1);
     world.presentation.enqueueMeshBuilds(4);
     const uint64_t firstFluidAttempt = world.presentation.meshState(*fluidChunk).lastFluidMeshAttemptTick();
     drainWorkers(world, pool);
     world.presentation.processCompletedMeshes(&stub, 4);
     world.setBlock(3, fluidY, 2, BlockId::WATER);
-    world.tickFluids(1001, 0);
+    world.ticks.tickFluids(1001, 0);
     require(fluidChunk->nonFluidRevision()==solidRevision,
             "pure fluid edits leave ordinary mesh revision unchanged");
     world.presentation.enqueueMeshBuilds(4);
@@ -910,18 +911,18 @@ void testFluidTicks() {
     require(world.getBlock(0, 80, 0) == BlockId::AIR,
             "sky column above the terrain is open air");
     world.setBlock(0, 80, 0, BlockId::WATER);
-    const FluidTickStats queued = world.tickFluids(
+    const FluidTickStats queued = world.ticks.tickFluids(
         1, FluidTickBudget{0});
     require(queued.queueSize == 1,
             "a newly placed source creates one indexed fluid task");
     world.setBlock(0, 80, 0, BlockId::AIR);
     world.setBlock(0, 80, 0, BlockId::WATER);
-    const FluidTickStats deduplicated = world.tickFluids(
+    const FluidTickStats deduplicated = world.ticks.tickFluids(
         2, FluidTickBudget{0});
     require(deduplicated.queueSize == 1,
             "repeated source rescheduling keeps one heap node");
     world.setBlock(0, 80, 0, BlockId::AIR);
-    const FluidTickStats canceled = world.tickFluids(
+    const FluidTickStats canceled = world.ticks.tickFluids(
         3, FluidTickBudget{0});
     require(canceled.queueSize == 0,
             "removing a fluid cancels its indexed heap node immediately");
@@ -929,14 +930,14 @@ void testFluidTicks() {
     const FluidTickBudget expiredBudget{
         Config::FLUID_UPDATES_PER_TICK,
         std::chrono::steady_clock::now() - std::chrono::milliseconds(1)};
-    const FluidTickStats expired = world.tickFluids(8, expiredBudget);
+    const FluidTickStats expired = world.ticks.tickFluids(8, expiredBudget);
     require(expired.deadlineReached && expired.updated == 0,
             "an expired shared fluid deadline defers due work safely");
-    world.tickFluids(1000);
+    world.ticks.tickFluids(1000);
     require(isWater(world.getBlock(0, 80, 0)), "water source stays in place");
     require(world.getBlock(0, 79, 0) == BlockId::FALLING_WATER,
             "water spreads as a distinct falling state");
-    world.tickFluids(1005);
+    world.ticks.tickFluids(1005);
     require(world.getBlock(0, 78, 0) == BlockId::FALLING_WATER,
             "water keeps falling with amount eight");
 
@@ -947,14 +948,14 @@ void testFluidTicks() {
     world.setBlock(4, 120, 0, BlockId::FLOWING_WATER_7);
     world.setBlock(3, 120, 0, BlockId::WATER);
     world.setBlock(5, 120, 0, BlockId::WATER);
-    world.tickFluids(1010);
+    world.ticks.tickFluids(1010);
     require(world.getBlock(4, 120, 0) == BlockId::WATER,
             "two supported water sources regenerate a source block");
     world.setBlock(8, 119, 0, BlockId::STONE);
     world.setBlock(8, 120, 0, BlockId::FLOWING_LAVA_7);
     world.setBlock(7, 120, 0, BlockId::LAVA);
     world.setBlock(9, 120, 0, BlockId::LAVA);
-    world.tickFluids(1040);
+    world.ticks.tickFluids(1040);
     require(world.getBlock(8, 120, 0) != BlockId::LAVA,
             "lava does not regenerate from horizontal sources");
 
@@ -974,7 +975,7 @@ void testFluidTicks() {
             "water below lava does not immediately harden it");
     world.setBlock(1, 101, 0, BlockId::LAVA);
     world.setBlock(1, 100, 0, BlockId::WATER);
-    world.tickFluids(1070);
+    world.ticks.tickFluids(1070);
     require(world.getBlock(1, 100, 0) == BlockId::STONE,
             "downward lava flowing into water creates stone");
 
@@ -982,8 +983,8 @@ void testFluidTicks() {
     // direct fluid contact must not enqueue an ignition.
     world.setBlock(10, 80, 0, BlockId::TNT);
     world.setBlock(9, 80, 0, BlockId::LAVA);
-    world.tickFluids(1035);
-    const auto ignitions = world.takeTntIgnitions();
+    world.ticks.tickFluids(1035);
+    const auto ignitions = world.effects.takeTntIgnitions();
     require(ignitions.empty(), "lava contact does not bypass the fire system");
     require(world.getBlock(10, 80, 0) == BlockId::TNT,
             "TNT remains until a fire block reaches it");
@@ -993,7 +994,7 @@ void testFluidTicks() {
     world.setBlock(12, 80, 0, BlockId::TNT);
     world.setBlock(11, 80, 0, BlockId::LAVA);
     world.resetForNewSeed(1000);
-    require(world.takeTntIgnitions().empty(),
+    require(world.effects.takeTntIgnitions().empty(),
             "seed reset clears pending TNT ignitions");
     drainWorkers(world, pool);
 }
@@ -1009,7 +1010,7 @@ void testNaturalFluidLoading() {
     world.streaming.update({0.5, 64.0, 0.5}, 1);
     world.streaming.enqueueGeneration();
     world.streaming.waitForInitialGeneration(8000);
-    Chunk* chunk = world.getChunk(0, 0);
+    Chunk* chunk = WorldRuntimeFixture::chunk(world, 0, 0);
     require(chunk != nullptr && chunk->generated.load(),
             "generated chunk is available before its first apply");
 
@@ -1024,7 +1025,7 @@ void testNaturalFluidLoading() {
 
     world.streaming.processCompletedGenerations();
     drainWorkers(world, pool);
-    require(world.tickFluids(1000, 4096) > 0,
+    require(world.ticks.tickFluids(1000, 4096) > 0,
             "natural generated fluid is scheduled on chunk load");
     require(isWater(world.getBlock(1, sourceY, 0)) &&
                 world.getBlock(1, sourceY, 0) != BlockId::WATER &&
@@ -1053,7 +1054,7 @@ void testSuperflatFluidSpreadAndBudget() {
             "superflat fluid test has the expected grass surface");
     const glm::ivec3 source{8, surface + 1, 8};
     world.setBlock(source.x, source.y, source.z, BlockId::WATER);
-    world.tickFluids(1000);
+    world.ticks.tickFluids(1000);
     for (const glm::ivec3& offset : FLUID_HORIZONTAL_OFFSETS) {
         const BlockId spread = world.getBlock(
             source.x + offset.x, source.y, source.z + offset.z);
@@ -1081,15 +1082,15 @@ void testSuperflatFluidSpreadAndBudget() {
                 world.setBlock(cx * Config::CHUNK_SIZE_X + x,
                                Config::WORLD_MIN_Y + 4,
                                cz * Config::CHUNK_SIZE_Z + z, BlockId::WATER);
-    world.resetFluidLightingStatistics();
-    const FluidTickStats first = world.tickFluids(
+    world.ticks.resetFluidLightingStatistics();
+    const FluidTickStats first = world.ticks.tickFluids(
         2000, FluidTickBudget{Config::FLUID_UPDATES_PER_TICK});
-    const FluidTickStats second = world.tickFluids(
+    const FluidTickStats second = world.ticks.tickFluids(
         2000, FluidTickBudget{Config::FLUID_UPDATES_PER_TICK});
     require(first.updated == Config::FLUID_UPDATES_PER_TICK &&
                 second.updated == Config::FLUID_UPDATES_PER_TICK,
             "fluid scheduler preserves queued work across bounded ticks");
-    const auto lighting = world.fluidLightingStatistics();
+    const auto lighting = world.ticks.fluidLightingStatistics();
     require(lighting.columnScans <= first.changed + second.changed,
             "fluid batch lighting scans each changed column at most once per batch");
     std::cout << "[fluid benchmark] examined=" << first.examined + second.examined
@@ -1442,7 +1443,7 @@ void testGuestStreamingInterests() {
             "guest near chunks were starved by host render radius");
     require(!world.streaming.streamingTargetReady(), "guest allocations prematurely completed local loading");
     for (auto* chunk : world.getSimulationChunks())
-        if (chunk->cx != 0 || chunk->cz != 0) world.getChunk(chunk->cx, chunk->cz)->generated = true;
+        if (chunk->cx != 0 || chunk->cz != 0) WorldRuntimeFixture::chunk(world, chunk->cx, chunk->cz)->generated = true;
     require(world.streaming.generationProgress().completed == 0,
             "guest generation inflated local loading progress");
     for (int i = 0; i < 20; ++i) world.streaming.update({.5, 64, .5}, 3);

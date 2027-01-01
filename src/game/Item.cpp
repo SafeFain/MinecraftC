@@ -1,3 +1,4 @@
+#include "game/BlockLoot.h"
 #include "plugins/ContentQueries.h"
 #include "game/Item.h"
 #include "world/RedstoneBlocks.h"
@@ -849,6 +850,10 @@ const ItemProperties& getItemProps(ItemId id, const Plugins::ContentState& regis
 }
 
 ItemId itemForBlock(BlockId id) {
+    return itemForBlock(id, Plugins::content());
+}
+
+ItemId itemForBlock(BlockId id, const Plugins::ContentState& registry) {
     id = decorationBase(id);
     if(const auto state=Redstone::blockState(id)) {
         switch(state->kind) {
@@ -878,17 +883,17 @@ ItemId itemForBlock(BlockId id) {
 #undef NETHER_DROP
         default: break;
     }
-    if (const auto* block = Plugins::pluginBlock(id)) return block->drop;
+    if (const auto* block = Plugins::pluginBlock(id, registry)) return block->drop;
     DoorState door; ButtonState button;
-    if(decodeDoor(id,door)&&door.material>=DoorMaterial::Crimson)return static_cast<ItemId>(static_cast<uint16_t>(ItemId::CRIMSON_DOOR)+static_cast<uint8_t>(door.material)-7);
-    if(decodeButton(id,button)&&button.material>=DoorMaterial::Crimson)return static_cast<ItemId>(static_cast<uint16_t>(ItemId::CRIMSON_BUTTON)+static_cast<uint8_t>(button.material)-7);
-    if(decodeDoor(id,door)) return static_cast<ItemId>(static_cast<uint16_t>(ItemId::OAK_DOOR)+static_cast<uint8_t>(door.material));
-    if(decodeButton(id,button)) return static_cast<ItemId>(static_cast<uint16_t>(ItemId::OAK_BUTTON)+static_cast<uint8_t>(button.material));
+    if(decodeDoor(id,door,registry)&&door.material>=DoorMaterial::Crimson)return static_cast<ItemId>(static_cast<uint16_t>(ItemId::CRIMSON_DOOR)+static_cast<uint8_t>(door.material)-7);
+    if(decodeButton(id,button,registry)&&button.material>=DoorMaterial::Crimson)return static_cast<ItemId>(static_cast<uint16_t>(ItemId::CRIMSON_BUTTON)+static_cast<uint8_t>(button.material)-7);
+    if(decodeDoor(id,door,registry)) return static_cast<ItemId>(static_cast<uint16_t>(ItemId::OAK_DOOR)+static_cast<uint8_t>(door.material));
+    if(decodeButton(id,button,registry)) return static_cast<ItemId>(static_cast<uint16_t>(ItemId::OAK_BUTTON)+static_cast<uint8_t>(button.material));
     if(id>=BlockId::BIRCH_PLANKS && id<=BlockId::ACACIA_PLANKS)
         return static_cast<ItemId>(static_cast<uint16_t>(ItemId::BIRCH_PLANKS)+static_cast<uint16_t>(id)-static_cast<uint16_t>(BlockId::BIRCH_PLANKS));
     if (isBed(id)) return ItemId::WHITE_BED;
     ArchitecturalBlockState architectural;
-    if (decodeArchitecturalBlock(id, architectural)) {
+    if (decodeArchitecturalBlock(id, architectural, registry)) {
         if(architectural.material>=ArchitecturalMaterial::Crimson)return static_cast<ItemId>(static_cast<uint16_t>(ItemId::CRIMSON_SLAB)+(static_cast<uint8_t>(architectural.material)-5)*2+(architectural.shape==RenderShape::Stair?1:0));
         const uint16_t base = static_cast<uint16_t>(ItemId::OAK_PLANKS_SLAB) +
             static_cast<uint16_t>(architectural.material) * 2;

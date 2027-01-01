@@ -8,7 +8,7 @@
 
 class GuestRegistry;
 class Player;
-class World;
+class ITransactionSource;
 class WorldStreaming;
 struct DimensionSimulation;
 struct LanPlayerRuntime;
@@ -21,7 +21,7 @@ public:
     HostReplication(Lan::Host& transport, GuestRegistry& registry)
         : host(transport), guests(registry) {}
 
-    void observe(World& world, DimensionId id);
+    void observe(ITransactionSource& world, DimensionId id);
     void clear() { journal.clear(); pending.clear(); }
     static void requestChunk(LanPlayerRuntime& guest, const Lan::Bytes& payload);
     static void beginTravel(LanPlayerRuntime& guest);

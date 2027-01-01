@@ -1,4 +1,5 @@
 #include "app/DimensionStepper.h"
+#include "world/WorldRuntime.h"
 #include "app/WorldEffectProcessor.h"
 
 #include "debug/PerformanceStages.h"
@@ -78,7 +79,7 @@ bool DimensionStepper::step(const Target& target, Progress& work, Budget& budget
     }
     if (work.phase == Phase::BlockEntities) {
         Perf::Phase timer{Perf::BlockEntities, {"BlockEntities"}};
-        world.tickBlockEntities();
+        world.ticks.tickBlockEntities();
         work.phase = Phase::Interactive;
         if (budget.expired()) return false;
     }
@@ -86,7 +87,7 @@ bool DimensionStepper::step(const Target& target, Progress& work, Budget& budget
         Perf::Phase timer{Perf::Redstone, {"Redstone"}};
         RedstoneWorkBudget redstone;
         redstone.deadline = budget.deadline;
-        if (!world.tickInteractiveBlocks([&](const glm::ivec3& p) { return runtime.entities.arrowTouchesButton(p); },
+        if (!world.ticks.tickInteractiveBlocks([&](const glm::ivec3& p) { return runtime.entities.arrowTouchesButton(p); },
                                          redstone)) return false;
         work.phase = Phase::Reactions;
         if (budget.expired()) return false;
@@ -102,7 +103,7 @@ bool DimensionStepper::step(const Target& target, Progress& work, Budget& budget
         Perf::Phase timer{Perf::Fluids, {"Fluids"}};
         const size_t allowance = Config::FLUID_UPDATES_PER_TICK - work.fluidExamined;
         if (budget.fluids < allowance) return false;
-        const auto stats = world.tickFluids(tick, FluidTickBudget{allowance, budget.deadline, true});
+        const auto stats = world.ticks.tickFluids(tick, FluidTickBudget{allowance, budget.deadline, true});
         work.fluidExamined += stats.examined;
         budget.fluids -= stats.examined;
         if (stats.deadlineReached) return false;
@@ -112,14 +113,14 @@ bool DimensionStepper::step(const Target& target, Progress& work, Budget& budget
     }
     if (work.phase == Phase::Random) {
         Perf::Phase timer{Perf::Random, {"Random"}};
-        if (!world.stepRandomTicks(work.positions, tick, runtime.weather.raining(),
+        if (!world.ticks.stepRandomTicks(work.positions, tick, runtime.weather.raining(),
                                    Config::RANDOM_TICK_DRAWS_PER_TICK)) return false;
         work.phase = Phase::Environment;
         if (budget.expired()) return false;
     }
     if (work.phase == Phase::Environment) {
         Perf::Phase timer{Perf::Environment, {"Environment"}};
-        if (tick % 20 == 0) world.tickWeather(runtime.weather, runtime.daylight.isDay(), tick);
+        if (tick % 20 == 0) world.ticks.tickWeather(runtime.weather, runtime.daylight.isDay(), tick);
         WorldEffectProcessor::ignitions(runtime);
         work.phase = Phase::Complete;
     }

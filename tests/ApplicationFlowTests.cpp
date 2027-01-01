@@ -1,3 +1,4 @@
+#include "world/WorldRuntime.h"
 #include "TestSupport.h"
 #include "HeavenContentFixture.h"
 // Application orchestration tests: drives GameFlowController (and, in later

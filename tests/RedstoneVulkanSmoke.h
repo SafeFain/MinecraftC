@@ -32,7 +32,7 @@ inline void redstoneVulkanSmoke(VulkanRenderer& renderer,const std::filesystem::
     Config::RENDER_DISTANCE=1;
     WorldRuntime world;
     for(int x=0;x<2;++x) {
-        auto* chunk=world.getChunk(x,0);chunk->generated=true;chunk->lifecycle=Chunk::LifecycleState::Renderable;
+        auto* chunk=WorldRuntimeFixture::chunk(world, x,0);chunk->generated=true;chunk->lifecycle=Chunk::LifecycleState::Renderable;
         for(int bx=0;bx<16;++bx)for(int bz=0;bz<16;++bz)chunk->setBlock(bx,0,bz,BlockId::STONE);
     }
     world.streaming.update({15.5,1,8.5},0);
@@ -47,7 +47,7 @@ inline void redstoneVulkanSmoke(VulkanRenderer& renderer,const std::filesystem::
             if(frame==3)VulkanDiagnostics::requestCapture(renderer);
             renderer.beginFrame();renderer.setEnvironment(environment,sceneCamera);renderer.setViewProjection(sceneVp);
             for(int cx=0;cx<2;++cx) {
-                const auto& mesh=world.presentation.meshState(*world.getChunk(cx,0)).getMesh();
+                const auto& mesh=world.presentation.meshState(*WorldRuntimeFixture::chunk(world, cx,0)).getMesh();
                 renderer.renderChunk(mesh,glm::translate(glm::mat4(1),glm::vec3(cx*16,0,0)),sceneVp,false);
             }
             if(movingVisible)for(const auto& motion:world.pistonMotions()) {
@@ -60,12 +60,12 @@ inline void redstoneVulkanSmoke(VulkanRenderer& renderer,const std::filesystem::
         }
         renderer.waitIdle();return VulkanDiagnostics::readCapture(renderer);
     };
-    world.setBlock(15,2,8,Redstone::block(constant));world.tickInteractiveBlocks([](const auto&){return false;});
+    world.setBlock(15,2,8,Redstone::block(constant));world.ticks.tickInteractiveBlocks([](const auto&){return false;});
     world.presentation.processCompletedMeshes(&renderer);
-    if(world.pistonMotions().size()!=1 || !world.presentation.meshState(*world.getChunk(0,0)).getMesh().gpuReady || !world.presentation.meshState(*world.getChunk(1,0)).getMesh().gpuReady)throw std::runtime_error("World piston did not publish both chunk meshes");
+    if(world.pistonMotions().size()!=1 || !world.presentation.meshState(*WorldRuntimeFixture::chunk(world, 0,0)).getMesh().gpuReady || !world.presentation.meshState(*WorldRuntimeFixture::chunk(world, 1,0)).getMesh().gpuReady)throw std::runtime_error("World piston did not publish both chunk meshes");
     const auto referenceMeshes=[&] {
         for(int cx=0;cx<2;++cx) {
-            auto* chunk=world.getChunk(cx,0);ChunkMesh reference;
+            auto* chunk=WorldRuntimeFixture::chunk(world, cx,0);ChunkMesh reference;
             reference.build(chunk->worldX(),chunk->worldZ(),chunk->rawBlocks(),chunk->getColumnMaxYData(),
                 [&](int x,int y,int z){return world.getBlock(x,y,z);},
                 [&](int x,int y,int z){return world.getLight(x,y,z);});
@@ -81,10 +81,10 @@ inline void redstoneVulkanSmoke(VulkanRenderer& renderer,const std::filesystem::
     // merely seeing a moving head would not catch a duplicate static stone.
     referenceMeshes();same(absent,circuitImage(false),"Atomic mesh left a stale source block");
     PixelReadback::requireEffect(absent,absentAgain,movingStart,width,height,{0,0,width,height},"World moving blocks over updated static chunks");
-    world.tickInteractiveBlocks([](const auto&){return false;});world.presentation.processCompletedMeshes(&renderer);
+    world.ticks.tickInteractiveBlocks([](const auto&){return false;});world.presentation.processCompletedMeshes(&renderer);
     const auto movingHalf=circuitImage(true);
     PixelReadback::requireEffect(movingStart,movingStartAgain,movingHalf,width,height,{0,0,width,height},"World piston half-step");
-    world.tickInteractiveBlocks([](const auto&){return false;});world.presentation.processCompletedMeshes(&renderer);
+    world.ticks.tickInteractiveBlocks([](const auto&){return false;});world.presentation.processCompletedMeshes(&renderer);
     if(!world.pistonMotions().empty() || world.getBlock(17,1,8)!=BlockId::STONE)throw std::runtime_error("World piston failed final commit");
     const auto final=circuitImage(false),finalAgain=circuitImage(false);
     PixelReadback::requireEffect(absent,absentAgain,final,width,height,{0,0,width,height},"World final blocks without moving overlay");

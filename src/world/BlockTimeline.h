@@ -45,17 +45,52 @@ class BlockTimeline {
         return count;
     }
 
-public:
     BlockUpdateScheduler queue;
     bool limited = false;
     std::set<Key> active;
     std::set<Key> changed;
     std::map<Key, std::vector<Redstone::Event>> paused;
-    struct OrdinaryWork {
-        bool pending=false;
-        size_t remaining=0,gravity=0;
-        std::optional<Redstone::Event> current;
-    } ordinary;
+public:
+    BlockUpdateScheduler& events() { return queue; }
+    const BlockUpdateScheduler& events() const { return queue; }
+    const auto& window() const { return active; }
+    bool isLimited() const { return limited; }
+    void clearWindow() { active.clear(); }
+    void discard(Key key) { paused.erase(key); }
+    const std::vector<Redstone::Event>* parked(Key key) const {
+        auto it = paused.find(key);
+        return it == paused.end() ? nullptr : &it->second;
+    }
+
+    template<class Visit>
+    bool retire(Key key, uint64_t fluidTick, Visit visit) {
+        auto& bucket = paused[key];
+        for (auto e : queue.pauseChunk(key.first, key.second, fluidTick)) {
+            visit(e);
+            if (waitingFor({e.position, e.kind})) {
+                forget({e.position, e.kind});
+                e.due = 1;
+            }
+            bucket.push_back(e);
+        }
+        if (!bucket.empty()) return true;
+        paused.erase(key);
+        return false;
+    }
+
+    template<class Notify, class Leave>
+    void select(std::set<Key> next, Notify notify, Leave leave) {
+        for (auto key : next) if (!active.contains(key)) notify(key);
+        for (auto key : active) {
+            if (next.contains(key)) continue;
+            notify(key);
+            if (limited) {
+                changed.insert(key);
+                leave(key);
+            }
+        }
+        active = std::move(next);
+    }
 
     size_t boundaryWaitCount() const { return m_dependencies.targets.size(); }
     bool waitingFor(Target target) const { return m_dependencies.targets.contains(target); }

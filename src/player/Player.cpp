@@ -1105,7 +1105,7 @@ bool Player::breakBlockImpl() {
                 m_entities->awardMiningExperience(glm::dvec3(breakPos)+glm::dvec3(.5),block,tool);
                 if(auto* furnace=m_world->getBlockEntity(breakPos);furnace&&furnace->type==BlockEntityType::Furnace) {
                     m_entities->settleFurnaceExperience(glm::dvec3(breakPos)+glm::dvec3(.5),furnace->furnaceExperience);
-                    furnace->furnaceExperience.clear();
+                    m_world->clearFurnaceExperience(breakPos);
                 }
             }
             const auto drops = getBlockDrops(block, tool,

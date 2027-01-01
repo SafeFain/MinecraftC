@@ -1,3 +1,4 @@
+#include "game/BlockLoot.h"
 #include "plugins/ContentQueries.h"
 #include "game/SurvivalRules.h"
 #include "world/RedstoneBlocks.h"
@@ -727,37 +728,47 @@ const std::array<SmeltingRecipe, 23> SMELTING = {{
 
 } // namespace
 
-const BlockSurvivalProperties& getBlockSurvivalProps(BlockId block) {
-    if (const auto* value = Plugins::pluginBlock(block)) return value->survival;
-    if (!isValidBlockId(block)) throw std::out_of_range("Invalid block ID");
+static const BlockSurvivalProperties& survivalFor(BlockId block, const Plugins::ContentState& registry) {
+    if (const auto* value = Plugins::pluginBlock(block, registry)) return value->survival;
+    if (!isValidBlockId(block, registry)) throw std::out_of_range("Invalid block ID");
     ArchitecturalBlockState architectural;
-    if(decodeArchitecturalBlock(block,architectural)&&!architectural.family&&architectural.material>=ArchitecturalMaterial::Crimson)
-        return getBlockSurvivalProps(architecturalBaseBlock(architectural.material));
+    if(decodeArchitecturalBlock(block,architectural,registry)&&!architectural.family&&architectural.material>=ArchitecturalMaterial::Crimson)
+        return survivalFor(architecturalBaseBlock(architectural.material), registry);
     DoorState door; ButtonState button;
     static const BlockSurvivalProperties woodDoor{3.0f,ToolKind::Axe,ToolTier::None,false};
     static const BlockSurvivalProperties ironDoor{5.0f,ToolKind::Pickaxe,ToolTier::Wood,false};
     static const BlockSurvivalProperties woodButton{.5f,ToolKind::Axe,ToolTier::None,false};
     static const BlockSurvivalProperties stoneButton{.5f,ToolKind::Pickaxe,ToolTier::None,false};
-    if(decodeDoor(block,door)) return door.material==DoorMaterial::Iron?ironDoor:woodDoor;
-    if(decodeButton(block,button)) return button.material==DoorMaterial::Iron?stoneButton:woodButton;
+    if(decodeDoor(block,door,registry)) return door.material==DoorMaterial::Iron?ironDoor:woodDoor;
+    if(decodeButton(block,button,registry)) return button.material==DoorMaterial::Iron?stoneButton:woodButton;
     if(block>=BlockId::BIRCH_PLANKS && block<=BlockId::ACACIA_PLANKS)
         return BLOCKS[static_cast<size_t>(BlockId::PLANKS)];
     return BLOCKS[static_cast<size_t>(block)];
 }
 
+const BlockSurvivalProperties& getBlockSurvivalProps(BlockId block) {
+    return survivalFor(block, Plugins::content());
+}
+
 std::vector<ItemStack> getBlockDrops(
     BlockId block, const ItemStack& toolStack, uint32_t randomValue) {
-    const auto& blockProps = getBlockSurvivalProps(block);
-    const auto& tool = toolStack.empty() ? getItemProps(ItemId::EMPTY)
-                                         : getItemProps(toolStack.id);
+    return getBlockDrops(block, toolStack, randomValue, Plugins::content());
+}
+
+std::vector<ItemStack> getBlockDrops(
+    BlockId block, const ItemStack& toolStack, uint32_t randomValue,
+    const Plugins::ContentState& registry) {
+    const auto& blockProps = survivalFor(block, registry);
+    const auto& tool = toolStack.empty() ? getItemProps(ItemId::EMPTY, registry)
+                                         : getItemProps(toolStack.id, registry);
     if (blockProps.unbreakable || !canHarvest(blockProps, tool)) return {};
-    if(const auto* b=Plugins::blockBehavior(block))if(b->fields&MC_BLOCK_DROPS){
+    if(const auto* b=Plugins::blockBehavior(block, registry))if(b->fields&MC_BLOCK_DROPS){
         std::vector<ItemStack> drops;
-        for(const auto& d:b->drops)if(randomValue%d.denominator<d.numerator){const auto count=d.minimum+randomValue%(d.maximum-d.minimum+1);if(count)drops.push_back({Plugins::resolveItem(d.item),static_cast<uint8_t>(count),0});}
+        for(const auto& d:b->drops)if(randomValue%d.denominator<d.numerator){const auto count=d.minimum+randomValue%(d.maximum-d.minimum+1);if(count)drops.push_back({Plugins::resolveItem(d.item, registry),static_cast<uint8_t>(count),0});}
         return drops;
     }
     if(Redstone::native(block) && Redstone::ore(Redstone::nativeSlot(block))) {
-        if(toolStack.enchantment(EnchantmentId::SilkTouch))return {{itemForBlock(block),1}};
+        if(toolStack.enchantment(EnchantmentId::SilkTouch))return {{itemForBlock(block, registry),1}};
         const auto fortune=toolStack.enchantment(EnchantmentId::Fortune);
         return {{ItemId::REDSTONE_DUST,static_cast<uint8_t>(4+randomValue%2+(fortune?((randomValue>>8)%(fortune+1)):0))}};
     }
@@ -765,8 +776,8 @@ std::vector<ItemStack> getBlockDrops(
     const auto multiplier = fortune ? std::max(1u, randomValue % (fortune + 2)) : 1u;
     if (toolStack.enchantment(EnchantmentId::SilkTouch) &&
         (block == BlockId::STONE || block == BlockId::GRASS || block == BlockId::PODZOL || block == BlockId::CLAY || block == BlockId::GLASS || block == BlockId::ICE || block == BlockId::BOOKSHELF ||
-         block == BlockId::COAL_ORE || block == BlockId::IRON_ORE || block == BlockId::GOLD_ORE || block == BlockId::DIAMOND_ORE || block == BlockId::EMERALD_ORE || block == BlockId::DEEPSLATE_EMERALD_ORE || block == BlockId::LAPIS_ORE || block == BlockId::DEEPSLATE_LAPIS_ORE || block == BlockId::NETHER_QUARTZ_ORE || block == BlockId::NETHER_GOLD_ORE || block == BlockId::GLOWSTONE || isLeafBlock(block))) {
-        const auto item = itemForBlock(block); if (item != ItemId::EMPTY) return {{item, 1}};
+         block == BlockId::COAL_ORE || block == BlockId::IRON_ORE || block == BlockId::GOLD_ORE || block == BlockId::DIAMOND_ORE || block == BlockId::EMERALD_ORE || block == BlockId::DEEPSLATE_EMERALD_ORE || block == BlockId::LAPIS_ORE || block == BlockId::DEEPSLATE_LAPIS_ORE || block == BlockId::NETHER_QUARTZ_ORE || block == BlockId::NETHER_GOLD_ORE || block == BlockId::GLOWSTONE || isLeafBlock(block, registry))) {
+        const auto item = itemForBlock(block, registry); if (item != ItemId::EMPTY) return {{item, 1}};
     }
     if (block == BlockId::LAPIS_ORE || block == BlockId::DEEPSLATE_LAPIS_ORE) return {{ItemId::LAPIS_LAZULI, static_cast<uint8_t>(std::min(64u, (4 + randomValue % 6) * multiplier))}};
     if (block == BlockId::BOOKSHELF) return {{ItemId::BOOK, 3}};
@@ -822,7 +833,7 @@ std::vector<ItemStack> getBlockDrops(
         case BlockId::WHEAT_6:
             return {{ItemId::WHEAT_SEEDS, 1, 0}};
         default: {
-            const ItemId item = itemForBlock(block);
+            const ItemId item = itemForBlock(block, registry);
             return item == ItemId::EMPTY ? std::vector<ItemStack>{}
                                          : std::vector<ItemStack>{{item, 1, 0}};
         }

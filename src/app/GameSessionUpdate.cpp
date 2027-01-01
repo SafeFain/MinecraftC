@@ -1,4 +1,6 @@
 #include "debug/PerformanceStages.h"
+#include "world/WorldRuntime.h"
+#include "world/ChunkCoordinates.h"
 #include "app/GameSession.h"
 
 #include "Config.h"
@@ -160,12 +162,12 @@ void GameSession::updatePlaying(
             }
             if (!mayGenerate || !terrainGenerated) continue;
             const auto required=[&](const glm::dvec3& p,int viewDistance,int simulationRadius) {
-                const int cx=World::worldToChunkX(p.x),cz=World::worldToChunkZ(p.z);
+                const int cx=ChunkCoordinates::worldToChunkX(p.x),cz=ChunkCoordinates::worldToChunkZ(p.z);
                 const int extent=simulationRadius>=0?simulationRadius:1;
                 const int limit=simulationRadius>=0?simulationRadius:viewDistance;
                 for(int dx=-extent;dx<=extent;++dx)for(int dz=-extent;dz<=extent;++dz) {
                     if(dx*dx+dz*dz>limit*limit)continue;
-                    if(runtime.world.chunkState(cx+dx,cz+dz)!=World::QueryState::Known)return false;
+                    if(runtime.world.chunkState(cx+dx,cz+dz)!=WorldRuntime::QueryState::Known)return false;
                 }
                 return true;
             };
@@ -422,7 +424,7 @@ void GameSession::processWorldEvents(const Feedback& feedback) {
             if (hostingLan()) broadcastGameEvent(event, false, true);
             else if (id == dimension) presentation.enqueue(event);
         }
-        for (const auto& sound : runtime.world.takeInteractionSounds()) {
+        for (const auto& sound : runtime.world.effects.takeInteractionSounds()) {
             Lan::GameEvent event; event.kind = Lan::EventKind::Interaction; event.dimension = id; event.position = sound.position;
             event.flags = (sound.metal ? 1 : 0) | (sound.opening ? 2 : 0) | (sound.button ? 4 : 0);
             if (sound.workstation != 255) { event.kind = Lan::EventKind::Workstation; event.flags = sound.workstation; }

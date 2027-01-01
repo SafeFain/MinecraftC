@@ -1,4 +1,5 @@
 #include "app/SessionPersistence.h"
+#include "world/WorldRuntime.h"
 #include "app/DimensionManager.h"
 #include "app/GuestRegistry.h"
 #include "app/InventoryController.h"
@@ -200,7 +201,7 @@ void SessionPersistence::collect(const Snapshot& snapshot) {
         if (!runtime.initialized) continue;
         auto& saved = state(id);
         saved.population = runtime.entities.populationState();
-        saved.schedulerSequence = runtime.world.schedulerSequence();
+        saved.schedulerSequence = runtime.world.ticks.schedulerSequence();
         saved.worldTicks = runtime.ticks;
         saved.dayPhase = runtime.daylight.phase();
         saved.weather = runtime.weather.saveState();
@@ -224,12 +225,12 @@ static void flushDimensions(DimensionManager& dimensions, const SessionPersisten
     for (auto [id, runtime] : dimensions.ordered()) {
         if (!runtime.initialized) continue;
         runtime.entities.beginChunkEntityAutosave();
-        runtime.world.beginModifiedChunkAutosave();
+        runtime.world.saves.beginModifiedChunkAutosave();
         // Loading players still occupy their world when a save drains deferred edits.
         WorldEffectProcessor::drainForSave(runtime, occupants(id));
         runtime.entities.flushChunkEntities(std::numeric_limits<size_t>::max(), true);
-        runtime.world.beginModifiedChunkAutosave();
-        while (!runtime.world.flushModifiedChunks()) {}
+        runtime.world.saves.beginModifiedChunkAutosave();
+        while (!runtime.world.saves.flushModifiedChunks()) {}
     }
 }
 

@@ -10,7 +10,7 @@
 namespace GameRuleIntegration {
 inline void check(bool value,const char* message) { if (!value) throw std::runtime_error(message); }
 inline void rule(WorldRuntime& world, GameRuleId id, GameRuleValue value) {
-    GameRuleSet rules=world.gameRules(); check(rules.set(id,value),"test rule invalid"); world.setGameRules(rules);
+    GameRuleSet rules=world.gameRules(); check(rules.set(id,value),"test rule invalid"); world.ticks.setGameRules(rules);
 }
 inline int run(const std::filesystem::path& assets,const std::filesystem::path& replayDirectory) {
     check(explosionDropSurvives(1717986918u,2.5f,true) && !explosionDropSurvives(1717986919u,2.5f,true),
@@ -187,7 +187,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
               "wall placement did not follow the clicked face or consume one torch");
         scene.world.setBlock(0,2,3,BlockId::AIR);
         check(scene.world.getBlock(0,2,2)==BlockId::AIR &&
-              scene.world.takeSupportDrops().size()==(enabled ? 1u : 0u),"torch drop rule ignored");
+              scene.world.effects.takeSupportDrops().size()==(enabled ? 1u : 0u),"torch drop rule ignored");
         scene.player.update(.3f);
         scene.player.setOrientation(0,89);
         scene.block(0,4,0,BlockId::STONE);
@@ -222,7 +222,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         rule(scene.world,GameRuleId::WaterSourceConversion,GameRuleValue::boolean(enabled));
         scene.world.setBlock(0,1,0,BlockId::WATER);scene.world.setBlock(2,1,0,BlockId::WATER);
         scene.world.setBlock(1,1,0,fluidBlockFromAmount(false,6,false));
-        for (uint64_t tick=1;tick<30;++tick) scene.world.tickFluids(tick);
+        for (uint64_t tick=1;tick<30;++tick) scene.world.ticks.tickFluids(tick);
         const auto state=decodeFluidState(scene.world.getBlock(1,1,0));
         check(state && state->source==enabled,"water source conversion toggle ignored");
     }
@@ -237,7 +237,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
             requests=scene.world.villageSpawnsForChunk(key.first,key.second);
         }
         check(!requests.empty(),"population fixture requests missing");
-        Chunk* chunk=scene.world.getChunk(key.first,key.second);chunk->generated=true;
+        Chunk* chunk=WorldRuntimeFixture::chunk(scene.world, key.first,key.second);chunk->generated=true;
         for(const auto& request:requests)scene.block(static_cast<int>(std::floor(request.position.x)),
             static_cast<int>(std::floor(request.position.y))-1,static_cast<int>(std::floor(request.position.z)),BlockId::STONE);
         scene.world.streaming.update(requests.front().position,0);
@@ -259,7 +259,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         EntityAiScenarios::Scene scene(assets);
         auto& w=scene.world;
         w.setBlock(-1,3,1,BlockId::LEAVES);
-        auto* cold=w.getChunk(0,0);
+        auto* cold=WorldRuntimeFixture::chunk(w, 0,0);
         const auto previousLifecycle=cold->lifecycle.load();
         cold->generated=false;
         cold->lifecycle=Chunk::LifecycleState::Generating;
@@ -267,38 +267,38 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
               w.queryState(0,Config::WORLD_MAX_Y,1)==World::QueryState::OutsideWorld,
               "chunk availability classification");
         size_t boundaryBudget=2048;
-        w.simulation().onRandomTick({-1,3,1},BlockId::LEAVES,0,boundaryBudget);
-        w.tickInteractiveBlocks([](const auto&){return false;});
+        WorldRuntimeFixture::simulation(w).onRandomTick({-1,3,1},BlockId::LEAVES,0,boundaryBudget);
+        w.ticks.tickInteractiveBlocks([](const auto&){return false;});
         check(w.boundaryWaitCount()==1,"leaf did not subscribe to missing neighbor");
         const auto executions=w.updateStats().executed;
-        for(int n=0;n<41;++n)w.tickInteractiveBlocks([](const auto&){return false;});
+        for(int n=0;n<41;++n)w.ticks.tickInteractiveBlocks([](const auto&){return false;});
         check(w.updateStats().executed==executions && w.getBlock(-1,3,1)==BlockId::LEAVES,
               "unknown canopy was polled or destroyed");
         cold->setBlock(0,3,1,BlockId::WOOD);
         cold->lifecycle=previousLifecycle;
         cold->generated=true;
-        w.tickInteractiveBlocks([](const auto&){return false;});
+        w.ticks.tickInteractiveBlocks([](const auto&){return false;});
         check(w.boundaryWaitCount()==0 && w.updateStats().executed==executions+1 &&
               w.getBlock(-1,3,1)==BlockId::LEAVES,"missing canopy activation or duplicate wake");
         w.setBlock(0,3,1,BlockId::AIR);
         w.placePlayerBlock({1,3,1},BlockId::LEAVES);
         rule(w,GameRuleId::RandomTickSpeed,GameRuleValue::integer(0));
-        w.tickSurvival({0,1,0},1,false);
+        w.ticks.tickSurvival({0,1,0},1,false);
         check(w.getBlock(-1,3,1)==BlockId::LEAVES,"zero speed preserves canopy");
         rule(w,GameRuleId::RandomTickSpeed,GameRuleValue::integer(3));
         size_t budget=2048;
         w.setBlock(0,3,1,BlockId::WOOD);
-        w.simulation().onRandomTick({-1,3,1},BlockId::LEAVES,0,budget);
-        w.tickInteractiveBlocks([](const auto&){return false;});
+        WorldRuntimeFixture::simulation(w).onRandomTick({-1,3,1},BlockId::LEAVES,0,budget);
+        w.ticks.tickInteractiveBlocks([](const auto&){return false;});
         check(w.getBlock(-1,3,1)==BlockId::LEAVES,"negative seam trunk reconnect");
         const auto hits=w.naturalStats().leafHits;
-        w.simulation().onRandomTick({-1,3,1},BlockId::LEAVES,0,budget);
-        w.tickInteractiveBlocks([](const auto&){return false;});
+        WorldRuntimeFixture::simulation(w).onRandomTick({-1,3,1},BlockId::LEAVES,0,budget);
+        w.ticks.tickInteractiveBlocks([](const auto&){return false;});
         check(w.naturalStats().leafHits==hits+1,"connected path not reused next tick");
         w.setBlock(0,3,1,BlockId::AIR);
-        w.simulation().onRandomTick({-1,3,1},BlockId::LEAVES,0,budget);
-        w.simulation().onRandomTick({1,3,1},BlockId::LEAVES,0,budget);
-        w.tickInteractiveBlocks([](const auto&){return false;});
+        WorldRuntimeFixture::simulation(w).onRandomTick({-1,3,1},BlockId::LEAVES,0,budget);
+        WorldRuntimeFixture::simulation(w).onRandomTick({1,3,1},BlockId::LEAVES,0,budget);
+        w.ticks.tickInteractiveBlocks([](const auto&){return false;});
         check(w.getBlock(-1,3,1)==BlockId::AIR && w.getBlock(1,3,1)==BlockId::LEAVES,"only natural leaves decay");
     }
     {
@@ -309,27 +309,27 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
             group.push_back({{int(i),4,2},BlockId::STONE});
             group.push_back({{int(i),blocked && i==1?Config::WORLD_MAX_Y:5,2},BlockId::STONE});
         });
-        check(bulk.step(w,4)==BulkBlockEdit::Result::Blocked && !bulk.completed() &&
+        check(bulk.step(w.edits,4)==BulkBlockEdit::Result::Blocked && !bulk.completed() &&
               w.getBlock(0,4,2)==BlockId::AIR,"bulk edit split a rejected slice");
         blocked=false;
-        check(bulk.step(w,1)==BulkBlockEdit::Result::Pending && bulk.completed()==1 &&
+        check(bulk.step(w.edits,1)==BulkBlockEdit::Result::Pending && bulk.completed()==1 &&
               w.getBlock(0,5,2)==BlockId::STONE,"bulk split an atomic group");
-        check(bulk.step(w,3)==BulkBlockEdit::Result::Pending && bulk.completed()==2,
+        check(bulk.step(w.edits,3)==BulkBlockEdit::Result::Pending && bulk.completed()==2,
               "bulk consumed the look-ahead group");
-        check(bulk.step(w,4)==BulkBlockEdit::Result::Complete && w.getBlock(3,5,2)==BlockId::STONE,
+        check(bulk.step(w.edits,4)==BulkBlockEdit::Result::Complete && w.getBlock(3,5,2)==BlockId::STONE,
               "bulk resume lost writes");
         w.setBlock(-1,1,3,BlockId::STONE);
         w.setBlock(0,1,3,BlockId::STONE);
         check(w.placeBed({-1,2,3},BedDirection::East),"atomic seam bed placement");
-        auto replace=w.beginBlockEditBatch();
+        auto replace=w.edits.beginBlockEditBatch();
         replace.setBlock({0,2,3},BlockId::STONE);
         check(replace.commit() && w.getBlock(-1,2,3)==BlockId::AIR &&
               w.getBlock(0,2,3)==BlockId::STONE,"batch left half of a seam bed");
-        auto failed=w.beginBlockEditBatch();
+        auto failed=w.edits.beginBlockEditBatch();
         failed.setBlock({-1,2,-1},BlockId::STONE);
         failed.setBlock({0,Config::WORLD_MAX_Y,0},BlockId::STONE);
         check(!failed.commit() && w.getBlock(-1,2,-1)==BlockId::AIR,"invalid batch wrote partial state");
-        auto batch=w.beginBlockEditBatch();
+        auto batch=w.edits.beginBlockEditBatch();
         batch.setBlock({-1,2,-1},BlockId::STONE);
         batch.setBlock({-1,2,-1},BlockId::LEAVES);
         batch.setBlock({0,18,0},BlockId::LEAVES);
@@ -337,13 +337,13 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         rule(w,GameRuleId::RandomTickSpeed,GameRuleValue::integer(INT32_MAX));
         const auto start=w.randomDraws();
         size_t steps=0;
-        while(!w.stepRandomTicks({{0,1,0}},1,false,7))
+        while(!w.ticks.stepRandomTicks({{0,1,0}},1,false,7))
             check(++steps<100000,"random tick cursor stalled");
         const auto draws=w.randomDraws()-start;
         check(draws>=8192 && draws%4096==0 && steps==(draws-1)/7,
               "per-section random draw quota or slice accounting");
         rule(w,GameRuleId::RandomTickSpeed,GameRuleValue::integer(0));
-        w.tickSurvival({0,1,0},2,false);
+        w.ticks.tickSurvival({0,1,0},2,false);
         check(w.randomDraws()==start+draws,"zero speed sampled random cells");
     }
     {
@@ -358,14 +358,14 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
             for(int x=-16;x<16;++x) {
                 w.setBlock(x,1,0,farmlandForMoisture(7));
                 w.setBlock(x,2,0,BlockId::WHEAT_0);
-                w.getChunk(World::worldToChunkX(x),0)->setSkyLight((x+16)%16,3,0,15);
+                WorldRuntimeFixture::chunk(w, World::worldToChunkX(x),0)->setSkyLight((x+16)%16,3,0,15);
             }
             std::vector<uint16_t> states;
             // A second session may change worlds while a sampling job is pending.
             auto unrelated=std::make_unique<WorldRuntime>();
             for(uint64_t tick=1;tick<=16;++tick) {
                 if(workers==4)unrelated->resetForNewSeed(1729+tick,WorldType::Superflat);
-                while(!w.stepRandomTicks({{0,1,0}},tick,true,workers==1?37:16384)) {}
+                while(!w.ticks.stepRandomTicks({{0,1,0}},tick,true,workers==1?37:16384)) {}
                 for(int x=-16;x<16;++x)states.push_back(static_cast<uint16_t>(w.getBlock(x,2,0)));
             }
             if (reference.empty())reference=states;
@@ -389,12 +389,12 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
             else check(active==expected,"render distance changed simulation disk");
         }
         Config::RENDER_DISTANCE=4;
-        auto* edge=world->getChunk(0,-1);
+        auto* edge=WorldRuntimeFixture::chunk(*world, 0,-1);
         edge->generated=true;
         edge->lifecycle=Chunk::LifecycleState::Renderable;
         world->setBlock(3,30,-5,BlockId::SAND);
         auto step=[&] {
-            while(!world->tickInteractiveBlocks([](const auto&){return false;},{})) {}
+            while(!world->ticks.tickInteractiveBlocks([](const auto&){return false;},{})) {}
         };
         step();
         world->streaming.update({-32.5,1,-.5},256,{},2);
@@ -405,7 +405,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         step();
         check(world->takeFallingBlocks()==std::vector<glm::ivec3>{{3,30,-5}},
               "returning to simulation disk lost gravity delay");
-        auto* west=world->getChunk(-1,-1);
+        auto* west=WorldRuntimeFixture::chunk(*world, -1,-1);
         west->generated=true;
         west->lifecycle=Chunk::LifecycleState::Renderable;
         world->streaming.update({32.5,1,-.5},256,{},2);
@@ -413,14 +413,14 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         world->setBlock(0,28,-5,flowing);
         for(int tick=1;tick<=20;++tick) {
             step();
-            world->tickFluids(tick);
+            world->ticks.tickFluids(tick);
         }
         check(world->getBlock(0,28,-5)==flowing && world->boundaryWaitCount()==1,
               "flow retreated against a visible but inactive upstream chunk");
         world->streaming.update({-.5,1,-.5},256,{},2);
         for(int tick=21;tick<=50;++tick) {
             step();
-            world->tickFluids(tick);
+            world->ticks.tickFluids(tick);
         }
         check(world->getBlock(0,28,-5)==BlockId::AIR && !world->boundaryWaitCount(),
               "reactivated border did not wake unsupported flow");
@@ -438,8 +438,8 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         bool failed=false;
         try {
             captureSimulationCheckpoint(folder,1,[&] {
-                w.beginModifiedChunkAutosave();
-                while(!w.flushModifiedChunks()){}
+                w.saves.beginModifiedChunkAutosave();
+                while(!w.saves.flushModifiedChunks()){}
                 scene.mobs.flushChunkEntities(1000,true);
                 throw std::logic_error("injected metadata encode failure");
             });
@@ -448,7 +448,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         }
         check(failed && store.loadChunkOverrides(0,0).empty() &&
               store.loadChunkEntities(0,0).empty(),"partial capture escaped");
-        while(!w.flushModifiedChunks()){}
+        while(!w.saves.flushModifiedChunks()){}
         scene.mobs.flushChunkEntities(1000,false);
         std::vector<SavedBlockTick> timers;
         store.loadBlockEntities(0,0,&timers);
@@ -565,7 +565,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
             check(dimension.ticks==start+20,"lost time or double tick at frame boundary");
             check(received==std::vector<ButtonAction>{ButtonAction::Press,ButtonAction::Release} &&
                   host.playerState().selectedSlot()==4,"quick press/release or next-tick action lost");
-            const auto* chunk=w.getChunk(World::worldToChunkX(x),World::worldToChunkZ(z));
+            const auto* chunk=WorldRuntimeFixture::chunk(w, World::worldToChunkX(x),World::worldToChunkZ(z));
             std::vector<uint16_t> actual;
             chunk->copyRawBlocks(actual);
             if(reference.empty()) {
@@ -613,26 +613,26 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         rule(scene.world,GameRuleId::RandomTickSpeed,GameRuleValue::integer(speed));
         scene.world.setBlock(-1,1,-1,farmlandForMoisture(7));
         scene.world.setBlock(-1,2,-1,BlockId::WHEAT_0);
-        scene.world.getChunk(-1,-1)->setSkyLight(15,3,15,15);
-        for(uint64_t tick=1;tick<=100;++tick) scene.world.tickSurvival({0,1,0},tick,true);
+        WorldRuntimeFixture::chunk(scene.world, -1,-1)->setSkyLight(15,3,15,15);
+        for(uint64_t tick=1;tick<=100;++tick) scene.world.ticks.tickSurvival({0,1,0},tick,true);
         const BlockId crop=scene.world.getBlock(-1,2,-1);
         check(speed==0 ? crop==BlockId::WHEAT_0 : crop>BlockId::WHEAT_0,"random tick zero/multiplier or negative section differs");
         rule(scene.world,GameRuleId::RandomTickSpeed,GameRuleValue::integer(INT32_MAX));
-        scene.world.tickSurvival({0,1,0},101,true);
+        scene.world.ticks.tickSurvival({0,1,0},101,true);
     }
     {
         EntityAiScenarios::Scene scene(assets);
         scene.world.setBlock(0,1,0,BlockId::FIRE); scene.world.setBlock(1,1,0,BlockId::PLANKS);
         rule(scene.world,GameRuleId::FireSpreadRadiusAroundPlayer,GameRuleValue::integer(0));
         WeatherSystem weather; weather.reset(42);
-        for(uint64_t tick=1;tick<=200;++tick)scene.world.tickWeather(weather,true,tick);
+        for(uint64_t tick=1;tick<=200;++tick)scene.world.ticks.tickWeather(weather,true,tick);
         check(scene.world.getBlock(0,1,0)==BlockId::FIRE && scene.world.getBlock(1,1,0)==BlockId::PLANKS,"zero fire radius still ticks fire");
         rule(scene.world,GameRuleId::FireSpreadRadiusAroundPlayer,GameRuleValue::integer(1));
-        scene.world.tickSurvival({1000,1,0},201,false);
-        for(uint64_t tick=201;tick<=400;++tick)scene.world.tickWeather(weather,true,tick);
+        scene.world.ticks.tickSurvival({1000,1,0},201,false);
+        for(uint64_t tick=201;tick<=400;++tick)scene.world.ticks.tickWeather(weather,true,tick);
         check(scene.world.getBlock(0,1,0)==BlockId::FIRE,"distant fire still ages");
         rule(scene.world,GameRuleId::FireSpreadRadiusAroundPlayer,GameRuleValue::integer(-1));
-        for(uint64_t tick=401;tick<=800;++tick)scene.world.tickWeather(weather,true,tick);
+        for(uint64_t tick=401;tick<=800;++tick)scene.world.ticks.tickWeather(weather,true,tick);
         check(scene.world.getBlock(0,1,0)!=BlockId::FIRE || scene.world.getBlock(1,1,0)!=BlockId::PLANKS,"unlimited fire fails to resume");
     }
     std::filesystem::remove_all(root);

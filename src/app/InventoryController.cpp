@@ -1,4 +1,5 @@
 #include "world/BlockEntityLogic.h"
+#include "world/WorldRuntime.h"
 #include "game/NetherProgression.h"
 #include "app/InventoryController.h"
 #include "app/DimensionSimulation.h"
@@ -167,7 +168,7 @@ bool InventoryController::apply(Player& owner, DimensionSimulation& runtime, Inv
     action.revision = transaction.revision();
     const auto result = transaction.apply(owner.inventory(), action, context);
     if(result.containerChanged && context.container && !transaction.workstation)
-        runtime.world.commitContainer(current.position, std::move(*context.container));
+        runtime.world.edits.commitContainer(current.position, std::move(*context.container));
     if(!result.furnaceExperience.empty())runtime.entities.settleFurnaceExperience(owner.getPosition(),result.furnaceExperience);
     if (result.accepted) {
         if (action.operation == InventoryOperation::Enchant) runtime.world.recordWorkstationSound(current.position,0);
@@ -201,7 +202,10 @@ void InventoryController::disconnect(Player& owner, DimensionSimulation& runtime
 BlockEntity* InventoryController::containerAt(IActorWorld& world, const glm::ivec3& position) {
     if (transaction.workstation && view.kind == InventoryWindowKind::Container && view.position == position)
         return &*transaction.workstation;
-    return world.getBlockEntity(position);
+    const auto* current = world.getBlockEntity(position);
+    if (!current) return nullptr;
+    preview = *current;
+    return &*preview;
 }
 
 std::array<ItemStack, 2> InventoryController::inputs() const {

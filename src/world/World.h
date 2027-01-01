@@ -29,8 +29,8 @@
 #include "world/WorldSimulation.h"
 #include "world/RegionGenerationData.h"
 #include "world/BlockEntity.h"
-#include "world/RedstoneWorldState.h"
-#include "world/BlockTimeline.h"
+#include "world/RedstoneSystem.h"
+#include "world/BlockMutationService.h"
 #include "world/BlockLightLogic.h"
 #include "game/GameRuleRegistry.h"
 #include "game/Weather.h"
@@ -39,7 +39,7 @@ class IBlockStorage;
 
 // Authoritative block state and ordered simulation. Rendering and streaming
 // are separate owners. Neither can inspect transaction internals.
-class World : private ISimulationWorld, protected IChunkStreamingWorld, private IFluidWorld,
+class World final : private IBlockMutationHost, private ISimulationWorld, private IChunkStreamingWorld, private IFluidWorld,
                public IPlayerWorld, public IEntityWorld,
               public IWorldScene, public IWorldDiagnostics, public IEnvironmentView {
 public:
@@ -74,7 +74,7 @@ public:
         while(redstoneTickPending())tickInteractiveBlocks([](const auto&){return false;},{});
         flushDeferredBlockEdits();
         const int cx=worldToChunkX(position.x),cz=worldToChunkZ(position.z);
-        if (m_timeline.queue.timerChunks.count({cx,cz}))m_persistence.markTimers(cx,cz);
+        if (m_timeline.events().timerChunks.count({cx,cz}))m_persistence.markTimers(cx,cz);
         m_chunks.withUnique([&](ChunkStore&){m_persistence.saveOverrides(cx,cz);m_persistence.saveBlockEntities(cx,cz);});
     }
     bool flushModifiedChunks(size_t maxFiles = std::numeric_limits<size_t>::max()) {
@@ -88,7 +88,7 @@ public:
         return m_persistence.flushModifiedChunks(maxFiles);
     }
     void beginModifiedChunkAutosave() {
-        for(const auto& entry:m_timeline.queue.timerChunks)
+        for(const auto& entry:m_timeline.events().timerChunks)
             m_persistence.markTimers(entry.first.first,entry.first.second);
         m_persistence.beginModifiedChunkAutosave();
     }
@@ -104,11 +104,11 @@ public:
                       bool raining = false) {
         m_simulation.tickSurvival(playerPositions, tick, raining);
     }
-    uint64_t schedulerSequence() const { return m_timeline.queue.sequence(); }
+    uint64_t schedulerSequence() const { return m_timeline.events().sequence(); }
     void initializeScheduler(uint64_t tick,uint64_t sequence) {
-        if(m_timeline.queue.size() || m_timeline.queue.tick() || m_timeline.queue.sequence())
+        if(m_timeline.events().size() || m_timeline.events().tick() || m_timeline.events().sequence())
             throw std::logic_error("Cannot reset a live scheduler");
-        m_timeline.queue.restore({tick,sequence,false,{}});
+        m_timeline.events().restore({tick,sequence,false,{}});
     }
     void restoreFluidClock(uint64_t tick) {
         m_currentFluidTick=tick;
@@ -142,29 +142,28 @@ public:
     }
     std::vector<glm::ivec3> takeTntIgnitions() {
         auto result=m_simulation.takeTntIgnitions();
-        result.insert(result.end(),m_redstone.ignitions.begin(),m_redstone.ignitions.end());
-        m_redstone.ignitions.clear();return result;
+        m_circuits.appendIgnitions(result);
+        return result;
     }
     // Whole structures validate and publish together. Bulk callers may step
     // through independent groups, never through the middle of a structure.
-    class BlockEditBatch {
-    public:
-        explicit BlockEditBatch(World& owner,BlockEditMode kind):world(owner),mode(kind) {
-            if(kind==BlockEditMode::Generation || kind==BlockEditMode::Restore)
-                throw std::invalid_argument("Silent edits require a chunk installation");
-        }
-        void setBlock(glm::ivec3 p,BlockId block) { edits[Redstone::position(p)]=block; }
-        bool commit();
-    private:
-        World& world;
-        BlockEditMode mode;
-        std::map<Redstone::Position,BlockId> edits;
-    };
+    using BlockEditBatch = BlockMutationService::BlockEditBatch;
     BlockEditBatch beginBlockEditBatch(BlockEditMode mode=BlockEditMode::Atomic) {
-        return BlockEditBatch(*this,mode);
+        return BlockEditBatch(m_edit,mode);
     }
 
-    BlockEntity* getBlockEntity(const glm::ivec3& position) override {
+    void clearFurnaceExperience(const glm::ivec3& position) override {
+        const auto* furnace = std::as_const(*this).getBlockEntity(position);
+        if (furnace && furnace->type == BlockEntityType::Furnace && !furnace->furnaceExperience.empty())
+            m_persistence.getBlockEntity(position)->furnaceExperience.clear();
+    }
+    void setSpawnerDelay(const glm::ivec3& position, uint32_t delay) override {
+        const auto block = getLoadedBlock(position.x,position.y,position.z);
+        if (block != BlockId::BLAZE_SPAWNER && block != BlockId::MAGMA_SPAWNER) return;
+        if (auto* state = m_persistence.getBlockEntity(position))
+            state->burnRemaining = static_cast<decltype(state->burnRemaining)>(delay);
+    }
+    BlockEntity* getBlockEntity(const glm::ivec3& position) {
         auto* result=m_persistence.getBlockEntity(position);
         if(result)notifyContainerChanged(position);
         return result;
@@ -177,7 +176,7 @@ public:
         *destination = std::move(value);
         notifyContainerChanged(position);
     }
-    const BlockEntity* getBlockEntity(const glm::ivec3& position) const {
+    const BlockEntity* getBlockEntity(const glm::ivec3& position) const override {
         return m_persistence.getBlockEntity(position);
     }
     std::vector<glm::ivec3> loadedSpawners() const override {return m_persistence.loadedSpawners();}
@@ -215,41 +214,47 @@ public:
 
     // Sets a block and marks affected chunks dirty
     bool placePlayerBlock(glm::ivec3 p,BlockId id) override;
-    uint64_t circuitDeviceSamples() const {return m_redstone.deviceSamples;}
-    uint64_t circuitConsumerVisits() const {return m_redstone.consumerVisits;}
-    uint64_t circuitGraphVisits() const override {return m_redstone.graphVisits;}
+    uint64_t circuitDeviceSamples() const {return m_circuits.diagnostics().deviceSamples;}
+    uint64_t circuitConsumerVisits() const {return m_circuits.diagnostics().consumerVisits;}
+    uint64_t circuitGraphVisits() const override {return m_circuits.diagnostics().graphVisits;}
     size_t timerPressure(int cx,int cz) const override {
-        const auto it=m_timeline.queue.timerChunks.find({cx,cz});
-        return it==m_timeline.queue.timerChunks.end()?0:it->second.size();
+        const auto it=m_timeline.events().timerChunks.find({cx,cz});
+        return it==m_timeline.events().timerChunks.end()?0:it->second.size();
     }
-    auto scheduledSnapshot() const {return m_timeline.queue.snapshot();}
+    auto scheduledSnapshot() const {return m_timeline.events().snapshot();}
     size_t boundaryWaitCount() const override {return m_timeline.boundaryWaitCount();}
     enum class QueryState { Known, Unloaded, Loading, OutsideWorld };
     QueryState queryState(int x,int y,int z) const;
     QueryState chunkState(int cx,int cz) const;
-    auto& simulationTrace() { return m_timeline.queue.trace; }
-    const BlockUpdateScheduler::Trace& simulationTrace() const override { return m_timeline.queue.trace; }
-    size_t queuedUpdates() const override {return m_timeline.queue.size()+size_t(m_timeline.ordinary.current.has_value());}
-    uint64_t topologyHits() const override {return m_redstone.topologyHits;}
-    uint64_t topologyBuilds() const override {return m_redstone.topologyBuilds;}
-    const BlockUpdateScheduler::Stats& updateStats() const override {return m_timeline.queue.stats;}
+    auto& simulationTrace() { return m_timeline.events().trace; }
+    const BlockUpdateScheduler::Trace& simulationTrace() const override { return m_timeline.events().trace; }
+    size_t queuedUpdates() const override {return m_timeline.events().size()+size_t(m_updates.hasCurrent());}
+    uint64_t topologyHits() const override {return m_circuits.diagnostics().topologyHits;}
+    uint64_t topologyBuilds() const override {return m_circuits.diagnostics().topologyBuilds;}
+    const BlockUpdateScheduler::Stats& updateStats() const override {return m_timeline.events().stats;}
     void setBlock(int worldX, int worldY, int worldZ, BlockId id) override;
     void touchRedstoneOre(const glm::ivec3& position) override;
     bool placeRedstone(const glm::ivec3& position, BlockId block) override;
     bool interactRedstone(const glm::ivec3& position) override;
-    const std::vector<Redstone::PistonMotion>& pistonMotions() const override {return redstoneTickPending()?m_redstone.motionView:m_redstone.motions;}
-    std::vector<Redstone::PistonSweep> takePistonSweeps() {auto result=std::move(m_redstone.sweeps);m_redstone.sweeps.clear();return result;}
-    bool pistonReserved(const glm::ivec3&) const override;
-    std::vector<BlockCollisionBox> collisionBoxesAt(const glm::ivec3&) const override;
-    bool redstoneTickPending() const override {return m_timeline.ordinary.pending || m_redstone.phase!=RedstoneWorldState::Phase::Ready;}
+    const std::vector<Redstone::PistonMotion>& pistonMotions() const override {
+        return m_pistons.visible(redstoneTickPending());
+    }
+    auto takePistonSweeps() { return m_pistons.takeSweeps(); }
+    bool pistonReserved(const glm::ivec3& p) const override { return m_pistons.pistonReserved(p); }
+    std::vector<BlockCollisionBox> collisionBoxesAt(const glm::ivec3& p) const override {
+        return m_pistons.collisionBoxesAt(p,redstoneTickPending());
+    }
+    bool redstoneTickPending() const override { return m_updates.pending() || m_circuits.pending(); }
     const NaturalStats& naturalStats() const override {return m_naturalStats;}
     using ChunkGroup = std::set<std::pair<int, int>>;
     using TransactionSink = std::function<void(ChunkGroup)>;
-    void setTransactionSink(TransactionSink sink) { m_transactionSink = std::move(sink); }
+    void setTransactionSink(TransactionSink sink) { m_edit.setSink(std::move(sink)); }
     void flushDeferredBlockEdits();
-    bool hasPendingRedstoneEdits() const {return !m_redstone.externalEdits.empty();}
-    void notifyContainerChanged(const glm::ivec3& position) {m_redstone.containerChanged(Redstone::position(position));}
-    uint8_t redstoneReceived(const glm::ivec3& position, bool wire, bool& known) const;
+    bool hasPendingRedstoneEdits() const {return !m_circuits.diagnostics().externalEdits.empty();}
+    void notifyContainerChanged(const glm::ivec3& position) {m_circuits.containerChanged(Redstone::position(position));}
+    uint8_t redstoneReceived(const glm::ivec3& position, bool wire, bool& known) const {
+        return m_circuits.redstoneReceived(position,wire,known);
+    }
     bool placeDoor(const glm::ivec3& bottom, DoorState state) override;
     bool setDoorOpen(const glm::ivec3& position, bool open, bool villager = false) override;
     bool interactDoor(const glm::ivec3& position) override;
@@ -319,21 +324,15 @@ private:
     void waitForBoundary(glm::ivec3 p, Redstone::EventKind kind,BlockId id,
                          std::pair<int,int> missing,const Redstone::Event* event=nullptr) override;
     void touchTimerChunk(std::pair<int,int> key) override;
-    RedstoneWorldState m_redstone;
 
     void scheduleOrdinary(glm::ivec3 p,Redstone::EventKind kind,BlockId id,uint32_t delay);
     bool tickOrdinary(const std::function<bool(const glm::ivec3&)>& arrowPresent);
     NaturalStats m_naturalStats;
-    using LeafSection=std::tuple<int,int,int>;
-    void invalidateLeafColumn(int cx,int cz);
-    std::map<LeafSection,std::map<Redstone::Position,uint8_t>> m_leafPaths;
-    static LeafSection leafSection(Redstone::Position p);
-    void invalidateCanopy(glm::ivec3 p);
+    BlockUpdateSystem m_updates;
     void snapshotTimers(int cx,int cz,std::vector<PersistedBlockEntity>& entities,std::vector<SavedBlockTick>& ticks);
-    void drainNeighbors();
+    void drainNeighbors() override;
     void onRemoved(glm::ivec3, BlockId);
     void onPlaced(glm::ivec3, BlockId);
-    void onScheduledTick(const Redstone::Event&);
     std::vector<glm::ivec3> activeFires(uint64_t round, size_t limit) const override {
         return m_persistence.activeFires(round, limit);
     }
@@ -347,57 +346,46 @@ private:
         for (const auto& edit : edits) batch.setBlock(edit.position, edit.block);
         return batch.commit();
     }
-    std::deque<NeighborChange> m_neighbors;
-    std::set<Redstone::Position> m_notified;
-    bool m_draining=false;
-    size_t m_neighborBudget=Config::NEIGHBOR_BUDGET;
     void checkSupport(const glm::ivec3& q, bool resolveLegacyTorch = false);
-    void retireRedstoneChunkUnlocked(int,int,bool);
-    void registerRedstone(const glm::ivec3&,BlockId,bool notifyObservers,const std::vector<uint8_t>* saved=nullptr);
-    void redstoneChanged(const glm::ivec3&,BlockId previous,BlockId current);
-    bool tickRedstone(RedstoneWorkBudget budget);
-    bool tickPistons(size_t& work);
-    bool startPiston(Redstone::Position,bool);
-    void applyBlockTransaction(const std::map<Redstone::Position,BlockId>&,BlockEditMode);
-    void finishBlockChange(const glm::ivec3&,BlockId,BlockId,bool,uint64_t revision=0);
-    bool chunkPinned(int,int) const override;
-    TransactionSink m_transactionSink;
+    void finishBlockChange(const glm::ivec3&,BlockId,BlockId,bool,uint64_t revision=0) override;
+    bool chunkPinned(int x,int z) const override {
+        return m_circuits.pending() || m_pistons.chunkPinned(x,z,m_replicaMode);
+    }
     bool m_runningInteractive = false;
-    struct PendingBlockChange {glm::ivec3 position;BlockId previous,current;bool record;uint64_t revision;};
-    struct EditState {
-        bool writing = false;
-        bool committing = false;
-        bool paired = false;
-        std::vector<PendingBlockChange> changes;
-    } m_edit;
-    uint8_t redstoneOutput(const glm::ivec3&,Redstone::Face,bool wire,bool& known) const;
-    uint8_t redstoneConducted(const glm::ivec3&,bool strongOnly,bool& known) const;
-    void publishRedstone(Redstone::Position, const Redstone::State&);
-    void notifyRedstoneObservers(Redstone::Position);
+    bool acceptsEdit() const override {
+        return (!redstoneTickPending() || m_runningInteractive) && !m_replicaMode;
+    }
+    bool circuitPublishing() const override { return m_circuits.diagnostics().publishing; }
     bool m_replicaMode = false;
     std::function<void(int, int, uint64_t, uint32_t, BlockId, bool)> m_blockMutationCallback;
     GameRuleSet m_gameRules;
-    BlockUpdateScheduler& fluidTimers() override { return m_timeline.queue; }
+    BlockUpdateScheduler& fluidTimers() override { return m_timeline.events(); }
     bool fluidBatchActive() const override { return m_fluidBatchActive; }
-    bool limitedSimulation() const override { return m_timeline.limited; }
+    bool limitedSimulation() const override { return m_timeline.isLimited(); }
     void markFluidTimers(int x, int z) override { m_persistence.markTimers(x, z); }
     bool m_portalValidationActive=false;
-    std::set<std::tuple<int,int,int>> m_pendingDoorPower;
     std::vector<std::pair<glm::ivec3,ItemStack>> m_supportDrops;
     std::vector<glm::ivec3> m_fallingBlocks;
     std::vector<BlockInteractionSound> m_interactionSounds;
     void refreshDoorPower(const glm::ivec3& position);
     void updateButtonPower(const glm::ivec3& position, const ButtonState& state);
     void validateInteractiveNeighbors(const glm::ivec3& position,BlockId previous,BlockId current);
-protected:
+private:
+    friend class WorldRuntime;
     uint64_t fluidTick() const { return m_currentFluidTick; }
     void resetBlocks(uint64_t seed, WorldType type, DimensionId dimension, Plugins::GenerationConfig config);
     void changeReplicaMode(bool enabled);
     WorldLighting& lightingForReplica() { return m_lighting; }
-    auto& motionStorage() { return m_redstone.motions; }
+    void installMotions(std::vector<Redstone::PistonMotion> motions) {
+        m_pistons.installReplica(std::move(motions));
+    }
     const bool& replicaEnabled() const { return m_replicaMode; }
-    virtual void releaseRetiringMesh(Chunk&) {}
-    virtual void invalidateTogether(int, int) {}
+    std::function<void(Chunk&)> m_releaseMesh;
+    std::function<void(int,int)> m_invalidateMesh;
+    void releaseRetiringMesh(Chunk& chunk) { if (m_releaseMesh) m_releaseMesh(chunk); }
+    void invalidateTogether(int x, int z) override {
+        if (m_invalidateMesh) m_invalidateMesh(x,z);
+    }
     void prepareStreaming(int simulationDistance) {
         m_timeline.setLimited(simulationDistance >= 0);
     }
@@ -405,9 +393,10 @@ protected:
         m_executor = std::move(executor);
         m_simulation.setExecutor(m_executor);
     }
-    std::function<void(uint64_t, glm::ivec3)> m_cycleWarning;
+    void onCycle(std::function<void(uint64_t,glm::ivec3)> f) { m_circuits.onCycle(std::move(f)); }
     void bindStorage(IBlockStorage* store) {
         m_saveStore = store;
+        m_pistons.bind(store);
         m_persistence.setSaveStore(store);
     }
     ContentContext m_content;
@@ -419,6 +408,7 @@ private:
     FluidScheduler m_fluids{*this};
     WorldLighting m_lighting{m_chunks};
     WorldSimulation m_simulation{*this};
+    BlockMutationService m_edit{*this, m_updates, m_lighting, m_chunks, m_naturalStats};
 
     // ChunkStreamer can request these operations only through its streaming
     // interface; it cannot access persistence, mesh or lighting owners directly.
@@ -442,6 +432,14 @@ private:
 
     SimulationExecutor m_executor;
     IBlockStorage* m_saveStore = nullptr;
+    PistonSystem m_pistons{*this,m_persistence,m_chunks,m_edit,m_fluids,
+        [this](glm::ivec3 p, ItemStack item){ m_supportDrops.emplace_back(p,item); },
+        [this](glm::ivec3 p, bool extending) {
+            m_interactionSounds.push_back({p,false,extending,false,static_cast<uint8_t>(extending?5:6)});
+        }};
+    RedstoneSystem m_circuits{*this,m_timeline,m_persistence,m_edit,m_pistons,m_executor,
+        [this](const glm::ivec3& p){ refreshDoorPower(p); },
+        [this](int x,int z){ return generatedAt(x,z); }};
 
     struct FluidPositionHash {
         size_t operator()(const glm::ivec3& p) const {

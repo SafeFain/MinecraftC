@@ -8,6 +8,19 @@
 #include <mutex>
 #include <thread>
 
+#include <type_traits>
+
+template<class T> concept ExposesChunkCreation = requires(T& w) { w.getChunk(0, 0); };
+template<class T> concept ExposesRetirement = requires(T& w) { w.unloadChunk(0, 0); };
+template<class T> concept ExposesGeneration = requires(T& w) { w.generateChunk(0, 0); };
+static_assert(!std::is_base_of_v<World, WorldRuntime>);
+static_assert(!std::is_convertible_v<WorldRuntime&, World&>);
+static_assert(!ExposesChunkCreation<WorldRuntime> && !ExposesRetirement<WorldRuntime>);
+static_assert(!ExposesGeneration<WorldRuntime>);
+static_assert(ExposesGeneration<World> && ExposesRetirement<World>);
+static_assert(std::is_same_v<decltype(std::declval<WorldRuntime&>().getBlockEntity({})), const BlockEntity*>);
+static_assert(std::is_same_v<decltype(std::declval<WorldRuntime&>().findResidentChunk(0, 0)), const Chunk*>);
+
 namespace {
 // An in-memory durable partition. Deliberately omit the regenerable base
 // cache to exercise the generation path after every residency change.
@@ -135,6 +148,13 @@ int main() try {
     };
     load(world);
     require(read.getLoadedBlock(-8, 210, 20) == BlockId::AIR, "Generated air");
+    const glm::ivec3 chest(-7, 210, 20);
+    world.setBlock(chest.x, chest.y, chest.z, BlockId::CHEST);
+    world.saves.beginModifiedChunkAutosave();
+    require(world.saves.flushModifiedChunks(), "Chest setup did not flush");
+    require(world.getBlockEntity(chest) && !world.hasModifiedChunks(),
+            "A container query marked the world dirty");
+    world.setBlock(chest.x, chest.y, chest.z, BlockId::AIR);
     IPlayerWorld& player = world;
     player.setBlock(-8, 210, 20, static_cast<BlockId>(Plugins::FIRST_CONTENT_ID));
     require(world.getBlockLight(-8, 210, 20) == 13, "Registry emission");
@@ -154,7 +174,7 @@ int main() try {
     button.attachment = FaceDir::TOP;
     require(player.placeButton({-8, 211, 20}, button) &&
             player.activateButton({-8, 211, 20}), "Button placement");
-    world.tickInteractiveBlocks([](const auto&) { return false; });
+    world.ticks.tickInteractiveBlocks([](const auto&) { return false; });
     storage->failNextWrite = true;
     bool retried = false;
     // A generated chunk remains pinned until its asynchronous cache write
@@ -182,12 +202,12 @@ int main() try {
     require(read.getBlock(-8, 210, 20) == BlockId::STONE &&
             decodeButton(read.getBlock(-8, 211, 20), button) && button.pressed, "Button reload");
     for (int i = 0; i < 32; ++i)
-        world.tickInteractiveBlocks([](const auto&) { return false; });
+        world.ticks.tickInteractiveBlocks([](const auto&) { return false; });
     require(decodeButton(read.getBlock(-8, 211, 20), button) && !button.pressed, "Button release");
     player.setBlock(-7, 210, 20, BlockId::WATER);
-    world.tickFluids(1000);
+    world.ticks.tickFluids(1000);
     require(isWater(read.getBlock(-7, 209, 20)), "Fluid fall");
-    world.flushModifiedChunks();
+    world.saves.flushModifiedChunks();
     world.resetForNewSeed(999, WorldType::Superflat);
     storage->failReads = true;
     rejected = false;

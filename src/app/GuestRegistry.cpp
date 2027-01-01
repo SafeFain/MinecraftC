@@ -1,4 +1,5 @@
 #include "app/GuestRegistry.h"
+#include "world/WorldRuntime.h"
 
 #include "app/DimensionSimulation.h"
 

@@ -58,20 +58,33 @@ terrain.streaming.processCompletedGenerations();
 Two runtimes may bind the same pool. Each owns its own task groups.
 Keep the pool and stores alive through runtime shutdown. Pump generation
 and completions on the owner thread while cache reads are pending. Call
-`beginModifiedChunkAutosave()` to queue dirty chunks, then drive
-`flushModifiedChunks()` to completion before changing the seed, detaching
+`terrain.saves.beginModifiedChunkAutosave()` to queue dirty chunks, then drive
+`terrain.saves.flushModifiedChunks()` to completion before changing the seed, detaching
 storage or shutting down. On durable read failure, stop loading that world. Explicit recovery
 belongs to the client.
 
 ## Migrating callers
 
-Use `World` for the simulation APIs formerly on `WorldBlocks`. Consumers
-can borrow `IPlayerWorld`, `IEntityWorld`, `IBlockView`, `IEnvironmentView`
-or `ILightSampler`. Access generation and loading progress through
-`terrain.streaming`. Use `terrain.presentation` for mesh builds, uploads
-and LOD. The LAN adapter submits snapshots, edits and batches through
-`terrain.replication`. Session consumers use `IWorldScene` for drawing and
-`IWorldDiagnostics` for simulation counters. The mesh pipeline owns the double buffers for each residency.
+A standalone simulation owns a `World`. A client dimension owns a
+`WorldRuntime`, which privately owns its simulation. The runtime cannot be
+converted to `World&`. Select the smallest interface needed by the caller.
+
+| Former runtime access | Current contract |
+|---|---|
+| `World&` in actor and scene code | Borrow `IPlayerWorld`, `IEntityWorld`, `IEnvironmentView`, `IWorldScene`, `IWorldDiagnostics` or `ILightSampler`. |
+| `getChunk`, synchronous generation or forced unload | Use `terrain.streaming` to request a window. Query `findResidentChunk` for a borrowed const column or `IBlockView::getLoadedBlock` for an optional voxel. Missing data differs from air. |
+| `tickInteractiveBlocks`, `tickFluids`, tick setup | Use `terrain.ticks`. Keep the current phase on a budget yield. |
+| Mutable entity pointers and edit batches | Read the const block entity, validate the window, then use `terrain.edits.commitContainer` with a copy. Use `terrain.edits.beginBlockEditBatch` for grouped writes. |
+| Saves and effect drains | Use `terrain.saves` for dirty partitions and `terrain.effects` for drops, sounds, ignitions and piston sweeps. |
+| Landing, host subscriptions and LOD corrections | Borrow `ILandingView` with a streaming handle, `ITransactionSource` or `IOverrideSource`. Copy data before queuing worker jobs. |
+| Mesh and replica state | Submit mesh work through `terrain.presentation`. Install validated columns and motions through `terrain.replication`. |
+
+Borrowed views expire with the dimension. Reacquire resident pointers after
+streaming or a reset. The mesh pipeline owns the double buffers per residency.
+Pass the same frozen content to storage and runtime. Resolve shapes, material
+indices and block behavior against `terrain.registry()` when handling a
+world-local ID. Two snapshots may assign different meanings to the same ID.
+
 Retirement saves overrides and block entities before releasing the mesh and
 retaining or removing CPU data. Upload and release run on the render thread.
 

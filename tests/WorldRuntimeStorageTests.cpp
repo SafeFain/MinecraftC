@@ -15,6 +15,10 @@ WorldContentSnapshot palette(uint16_t number, bool luminous) {
     block.key = luminous ? "example:lamp" : "example:rock";
     block.name = luminous ? "Lamp" : "Rock";
     block.properties.solid = true;
+    BlockCollisionBoxes geometry{};
+    geometry.count = 1;
+    geometry.boxes[0] = {{0,0,0}, {1,luminous ? 1.f : .5f,1}};
+    block.selection = block.collision = block.model = geometry;
     block.materials.fill(luminous ? "dirt" : "stone");
     block.emission = luminous ? 13 : 0;
     auto& item = data.items[number];
@@ -61,11 +65,20 @@ void openPair(const std::filesystem::path& root, ThreadPool& pool, bool writing)
     if (writing) {
         first.setBlock(-8, 210, 20, static_cast<BlockId>(lamp));
         second.setBlock(-8, 210, 20, static_cast<BlockId>(rock));
-        first.beginModifiedChunkAutosave();
-        second.beginModifiedChunkAutosave();
-        if (!second.flushModifiedChunks() || !first.flushModifiedChunks())
+        first.saves.beginModifiedChunkAutosave();
+        second.saves.beginModifiedChunkAutosave();
+        if (!second.saves.flushModifiedChunks() || !first.saves.flushModifiedChunks())
             throw std::runtime_error("Pair flush did not complete");
     }
+    const auto hits = [](const WorldRuntime& world, double y) {
+        auto hit = world.raycast({-7.5, y, 22.5}, {0, 0, -1}, 3);
+        return hit && hit->blockPos == glm::ivec3(-8, 210, 20);
+    };
+    if (hits(second, 210.75) || !hits(first, 210.75) ||
+        !hits(first, 210.25) || !hits(second, 210.25) ||
+        second.supportsFace({-8,210,20}, FaceDir::TOP) ||
+        !first.supportsFace({-8,210,20}, FaceDir::TOP))
+        throw std::runtime_error("Storage round trip changed world-specific geometry");
     if (first.getBlock(-8, 210, 20) != static_cast<BlockId>(lamp) ||
         second.getBlock(-8, 210, 20) != static_cast<BlockId>(rock) ||
         first.getBlockLight(-8, 210, 20) != 13 || second.getBlockLight(-8, 210, 20) != 0 ||

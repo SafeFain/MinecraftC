@@ -54,7 +54,7 @@ inline void checkSnapshot(const std::filesystem::path& root, const SaveSnapshot&
         if (!before.contains(key)) throw std::runtime_error(context + "added " + key);
 }
 inline void solid(WorldRuntime& world,int x,int y,int z,BlockId id){
-    auto* c=world.getChunk(HeavenPolicy::floorDiv(x,16),HeavenPolicy::floorDiv(z,16));
+    auto* c=WorldRuntimeFixture::chunk(world, HeavenPolicy::floorDiv(x,16),HeavenPolicy::floorDiv(z,16));
     c->setBlock((x%16+16)%16,y,(z%16+16)%16,id);c->generated=true;c->lifecycle=Chunk::LifecycleState::Renderable;
 }
 inline void landing(WorldRuntime& world,glm::dvec3 p){

@@ -1,4 +1,5 @@
 #include "app/GameSession.h"
+#include "world/WorldRuntime.h"
 
 #include "entity/EntityPresenter.h"
 #include "renderer/GameRenderer.h"
@@ -98,3 +99,9 @@ void GameSession::setBedCallback(
     std::function<void(const glm::ivec3&)> callback) {
     player.setBedCallback(std::move(callback));
 }
+
+const IWorldScene& GameSession::worldState() const { return world(); }
+
+const IWorldDiagnostics& GameSession::worldDiagnostics() const { return world(); }
+
+const WorldPresentation& GameSession::worldPresentation() const { return world().presentation; }

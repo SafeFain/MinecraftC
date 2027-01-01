@@ -203,7 +203,7 @@ void FluidScheduler::spreadTo(const glm::ivec3& from, const glm::ivec3& to,
         }
         return;
     }
-    if (!fluidCanReceiveAmount(target, lava, amount, falling)) return;
+    if (!fluidCanReceiveAmount(target, lava, amount, falling, m_world.registry())) return;
 
     const BlockId replacement = fluidBlockFromAmount(lava, amount,
                                                        downward && falling);
@@ -311,9 +311,9 @@ void FluidScheduler::updateCell(const glm::ivec3& position, uint64_t tick) {
     if (Config::isValidWorldY(below.y) && m_world.generatedAt(below.x, below.z)) {
         const BlockId target = m_world.getBlock(below.x, below.y, below.z);
         const auto targetState = decodeFluidState(target);
-        waterHoleBelow = isFluidWaterHole(target, lava);
+        waterHoleBelow = isFluidWaterHole(target, lava, m_world.registry());
         const bool canDown = !isOpposite(target, lava) &&
-            fluidCanReceiveAmount(target, lava, 8, true);
+            fluidCanReceiveAmount(target, lava, 8, true, m_world.registry());
         if (canDown) {
             spreadTo(position, below, lava, 8, true, tick);
             fell = true;
@@ -342,7 +342,7 @@ void FluidScheduler::updateCell(const glm::ivec3& position, uint64_t tick) {
                  },
                  [&neighborhood](const glm::ivec3& p) {
                      return neighborhood.available(p);
-                 },m_world.dimension()==DimensionId::Nether)) {
+                 },m_world.dimension()==DimensionId::Nether, m_world.registry())) {
             spreadTo(position, position + offset, lava,
                      state->falling ? 7 :
                          (state->amount > fluidHorizontalDecay(lava,m_world.dimension()==DimensionId::Nether)
@@ -361,7 +361,7 @@ void FluidScheduler::updateCell(const glm::ivec3& position, uint64_t tick) {
         return neighborhood.available(p);
     };
     for (const glm::ivec3& offset : preferredFluidDirectionsByAmount(
-             position, lava, state->amount, state->falling, sample, available,m_world.dimension()==DimensionId::Nether)) {
+             position, lava, state->amount, state->falling, sample, available,m_world.dimension()==DimensionId::Nether, m_world.registry())) {
         const uint8_t amount = state->falling
             ? static_cast<uint8_t>(7)
             : (state->amount > fluidHorizontalDecay(lava,m_world.dimension()==DimensionId::Nether)
@@ -388,7 +388,7 @@ void FluidScheduler::randomTickLava(glm::ivec3 lavaPosition,uint64_t random) {
                 for (const glm::ivec3& offset : FACE_OFFSETS)
                     fuel = fuel || isFlammable(m_world.getBlock(
                         candidate.x + offset.x, candidate.y + offset.y,
-                        candidate.z + offset.z));
+                        candidate.z + offset.z), m_world.registry());
                 if (fuel) {
                     m_world.setBlock(candidate.x, candidate.y,
                                      candidate.z, BlockId::FIRE);
@@ -408,7 +408,7 @@ void FluidScheduler::randomTickLava(glm::ivec3 lavaPosition,uint64_t random) {
                 !m_world.generatedAt(above.x, above.z) ||
                 m_world.getBlock(above.x, above.y, above.z) != BlockId::AIR)
                 continue;
-            if (isFlammable(m_world.getBlock(base.x, base.y, base.z))) {
+            if (isFlammable(m_world.getBlock(base.x, base.y, base.z), m_world.registry())) {
                 m_world.setBlock(above.x, above.y, above.z, BlockId::FIRE);
                 break;
             }

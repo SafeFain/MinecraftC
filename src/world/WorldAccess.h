@@ -41,7 +41,8 @@ public:
     virtual bool redstoneTickPending() const = 0;
     virtual std::vector<BlockCollisionBox> collisionBoxesAt(const glm::ivec3&) const = 0;
     virtual std::optional<glm::ivec3> validBedFoot(const glm::ivec3&) const = 0;
-    virtual BlockEntity* getBlockEntity(const glm::ivec3&) = 0;
+    virtual const BlockEntity* getBlockEntity(const glm::ivec3&) const = 0;
+    virtual void clearFurnaceExperience(const glm::ivec3&) = 0;
     virtual void setBlock(int, int, int, BlockId) = 0;
 };
 
@@ -67,6 +68,7 @@ public:
     virtual void activateButtonsAtArrow(const glm::dvec3&) = 0;
     virtual void recordWorkstationSound(glm::ivec3, uint8_t) = 0;
     virtual std::vector<glm::ivec3> takeFallingBlocks() = 0;
+    virtual void setSpawnerDelay(const glm::ivec3&, uint32_t) = 0;
     virtual std::vector<glm::ivec3> loadedSpawners() const = 0;
     virtual uint8_t getBlockLight(int, int, int) const = 0;
     virtual uint64_t streamingRevision() const = 0;

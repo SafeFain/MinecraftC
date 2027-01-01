@@ -1,5 +1,12 @@
 # Redstone circuits
 
+[RedstoneSystem](../src/world/RedstoneSystem.h) owns circuit evaluation,
+graph state and the cursor for budgeted work. [PistonSystem](../src/world/PistonSystem.h)
+owns moving blocks, reservations, collision sweeps and journals. The runtime
+publishes grouped changes through a transaction subscription. A replica
+validates the batch clock, columns, block IDs and motion reservations before
+installing the batch. It cannot mutate the authoritative motion vector.
+
 Redstone runs on the authoritative World at 20 game ticks per second. A redstone
 tick is two game ticks. Each dimension shares one [scheduled event queue](block-updates.md) among its block behaviors and never powers another
 dimension. Replicas send interactions and receive committed terrain/motion state.

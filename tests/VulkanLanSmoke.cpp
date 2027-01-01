@@ -1,3 +1,4 @@
+#include "WorldRuntimeFixture.h"
 #include "plugins/Runtime.h"
 #include "TestSupport.h"
 #include "app/GameSession.h"
@@ -39,7 +40,7 @@ struct LanSmokeScenario {
         SessionScenario::context(session)->workers.waitIdle();
         world.setThreadPool(nullptr);
         for (int z = -2; z <= 2; ++z) for (int x = -2; x <= 2; ++x) {
-            auto* chunk = world.getChunk(x,z);
+            auto* chunk = WorldRuntimeFixture::chunk(world, x,z);
             for (int lz = 0; lz < 16; ++lz) for (int lx = 0; lx < 16; ++lx) chunk->setBlock(lx,0,lz,BlockId::GRASS);
             chunk->generated = true; chunk->lifecycle = Chunk::LifecycleState::Renderable;
         }

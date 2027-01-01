@@ -1,4 +1,6 @@
 #include "app/GameSession.h"
+#include "world/WorldRuntime.h"
+#include "world/ChunkCoordinates.h"
 
 #include "Config.h"
 #include "debug/Log.h"
@@ -173,7 +175,7 @@ void GameSession::recoverPlayerSpawn() {
     const int px = static_cast<int>(std::floor(player.getPosition().x));
     const int pz = static_cast<int>(std::floor(player.getPosition().z));
     // Missing terrain cannot establish that the spawn column is empty.
-    if(world().chunkState(World::worldToChunkX(px),World::worldToChunkZ(pz))!=World::QueryState::Known)
+    if(world().chunkState(ChunkCoordinates::worldToChunkX(px),ChunkCoordinates::worldToChunkZ(pz))!=WorldRuntime::QueryState::Known)
         return;
     for (int wy = Config::WORLD_MAX_Y - 1; wy >= Config::WORLD_MIN_Y; --wy) {
         const BlockId id = world().getBlock(px, wy, pz);
@@ -185,7 +187,7 @@ void GameSession::recoverPlayerSpawn() {
         return;
     }
     LOG_INFO("No ground found at spawn, creating platform");
-    auto platform=world().beginBlockEditBatch();
+    auto platform=world().edits.beginBlockEditBatch();
     for (int y = Config::SEA_LEVEL - 4; y <= Config::SEA_LEVEL - 1; ++y)
         platform.setBlock({px,y,pz},BlockId::STONE);
     platform.setBlock({px,Config::SEA_LEVEL,pz},BlockId::GRASS);
@@ -228,7 +230,7 @@ bool GameSession::advanceLoading(
             world().streaming.processCompletedGenerations(false);
             const auto& active=world().getActiveChunks();
             if(std::any_of(active.begin(),active.end(),[&](const Chunk* chunk) {
-                return world().chunkState(chunk->cx,chunk->cz)!=World::QueryState::Known;
+                return world().chunkState(chunk->cx,chunk->cz)!=WorldRuntime::QueryState::Known;
             }))return false;
             if (loadingNewWorld) {
                 world().streaming.persistGeneratedChunks();
@@ -246,7 +248,7 @@ bool GameSession::advanceLoading(
                     }
                     if(!found) {
                         const int y=std::clamp(metadata().worldSpawn.y,Config::WORLD_MIN_Y+1,Config::WORLD_MAX_Y-3);
-                        auto landing=world().beginBlockEditBatch();
+                        auto landing=world().edits.beginBlockEditBatch();
                         landing.setBlock({x,y-1,z},BlockId::STONE);
                         landing.setBlock({x,y,z},BlockId::AIR);
                         landing.setBlock({x,y+1,z},BlockId::AIR);
@@ -255,7 +257,7 @@ bool GameSession::advanceLoading(
                     }
                     player.setPosition(candidate);
                 }
-                persistence.collect(saveSnapshot());world().beginModifiedChunkAutosave();world().flushModifiedChunks();
+                persistence.collect(saveSnapshot());world().saves.beginModifiedChunkAutosave();world().saves.flushModifiedChunks();
                 persistence.writeMetadata();
                 std::filesystem::remove(persistence.directory()/SaveStore::RECOVERY_SPAWN_MARKER);
                 loadingRecoverySpawn=false;
@@ -321,7 +323,7 @@ void GameSession::resetTransientState(
     playerDead = false;
     pendingRespawn = false;
     survivalTicks() = worldTicks;
-    world().restoreFluidClock(worldTicks);
+    world().ticks.restoreFluidClock(worldTicks);
     tickScheduler = {};
     localInput = {};
     dimensionStepper = {};

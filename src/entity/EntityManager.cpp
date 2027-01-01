@@ -1607,7 +1607,7 @@ void EntityManager::explode(const glm::dvec3& center,
                     }
                 }
                 if(block==BlockId::FURNACE && m_world.gameRules().boolean(GameRuleId::BlockDrops))
-                    if(auto* furnace=m_world.getBlockEntity(p)) {settleFurnaceExperience(glm::dvec3(p)+glm::dvec3(.5),furnace->furnaceExperience);furnace->furnaceExperience.clear();}
+                    if(auto* furnace=m_world.getBlockEntity(p)) {settleFurnaceExperience(glm::dvec3(p)+glm::dvec3(.5),furnace->furnaceExperience);m_world.clearFurnaceExperience(p);}
                 destruction.push_back(p);
             }
         }
@@ -1848,19 +1848,19 @@ void EntityManager::tickSpawners(bool peaceful) {
         const glm::dvec3 center=glm::dvec3(position)+glm::dvec3(.5);
         if(std::none_of(m_framePlayers.begin(),m_framePlayers.end(),[&](const auto& view){return view.targetable&&glm::distance(view.player->getPosition(),center)<16;}))continue;
         auto* state=m_world.getBlockEntity(position);if(!state)continue;
-        if(state->burnRemaining>20){state->burnRemaining-=20;continue;}
+        if(state->burnRemaining>20){m_world.setSpawnerDelay(position,state->burnRemaining-20);continue;}
         const auto block=m_world.getBlock(position.x,position.y,position.z);
         if(block!=BlockId::BLAZE_SPAWNER&&block!=BlockId::MAGMA_SPAWNER)continue;
         const auto type=block==BlockId::BLAZE_SPAWNER?EntityType::Blaze:EntityType::MagmaCube;
         const auto count=std::count_if(m_entities.begin(),m_entities.end(),[&](const auto& e){return e.type==type&&e.health>0&&glm::distance(e.position,center)<9;});
-        if(count>=6){state->burnRemaining=100;continue;}
+        if(count>=6){m_world.setSpawnerDelay(position,100);continue;}
         const auto seed=hash32(uint32_t(position.x)^uint32_t(position.z)*31u^uint32_t(m_aiTime*20));
         for(int i=0;i<4 && count+i<6 && monsters+size_t(i)<64;++i) {
             if(std::count_if(m_entities.begin(),m_entities.end(),[](const auto& e){return e.health>0&&hostile(e.type);})>=64)break;
             const auto roll=hash32(seed+uint32_t(i));
             spawnMob(type,center+glm::dvec3(int(roll%7)-3,int((roll>>8)%3)-1,int((roll>>16)%7)-3));
         }
-        state->burnRemaining=200+seed%401;
+        m_world.setSpawnerDelay(position,200+seed%401);
     }
 }
 

@@ -1,4 +1,6 @@
 #include "app/GameSession.h"
+#include "world/WorldRuntime.h"
+#include "world/ChunkCoordinates.h"
 #include "game/DimensionRules.h"
 #include "world/NetherPortal.h"
 #include "debug/Log.h"
@@ -74,7 +76,7 @@ GameSession::AnchorRespawnResult GameSession::consumeAnchorRespawn(const glm::iv
             if(!ground||!feet||!head){missing=true;continue;}
             if(!isFullCollisionBlock(*ground)||*ground==BlockId::MAGMA_BLOCK||!safe(*feet)||!safe(*head))continue;
             terrain.setBlock(p.x,p.y,p.z,respawnAnchorBlock(charge-1));
-            terrain.persistChunkAt(p);
+            terrain.saves.persistChunkAt(p);
             return {AnchorRespawnStatus::Ready,landing};
         }
     return {missing?AnchorRespawnStatus::Pending:AnchorRespawnStatus::Invalid,{}};
@@ -86,12 +88,12 @@ std::optional<glm::dvec3> GameSession::preparePortalLanding(
     struct RestoreInterests {std::function<void()> restore;~RestoreInterests(){restore();}} restore{[this]{updateLanInterests();}};
     const auto prepare=[&](const glm::dvec3& point) {
         std::vector<StreamingInterest> interests;
-        interests.push_back({World::worldToChunkX(point.x),World::worldToChunkZ(point.z),2});
+        interests.push_back({ChunkCoordinates::worldToChunkX(point.x),ChunkCoordinates::worldToChunkZ(point.z),2});
         if(dimension==target) {
-            const auto p=player.getPosition();interests.push_back({World::worldToChunkX(p.x),World::worldToChunkZ(p.z),std::clamp(Config::RENDER_DISTANCE,2,16)});
+            const auto p=player.getPosition();interests.push_back({ChunkCoordinates::worldToChunkX(p.x),ChunkCoordinates::worldToChunkZ(p.z),std::clamp(Config::RENDER_DISTANCE,2,16)});
         }
         for(auto [peer, guest] : guests.ordered())if(guest.profile.dimension==target) {
-            const auto p=guest.player.getPosition();interests.push_back({World::worldToChunkX(p.x),World::worldToChunkZ(p.z),guest.radius});
+            const auto p=guest.player.getPosition();interests.push_back({ChunkCoordinates::worldToChunkX(p.x),ChunkCoordinates::worldToChunkZ(p.z),guest.radius});
         }
         terrain.streaming.setAdditionalStreamingInterests(std::move(interests));
         terrain.streaming.update(point);terrain.streaming.enqueueGeneration(true);terrain.streaming.waitForInitialGeneration(1500);terrain.streaming.processCompletedGenerations(false);
@@ -158,11 +160,11 @@ std::optional<glm::dvec3> GameSession::preparePortalLanding(
     if(best) {
         prepare(*best);
         if(!terrain.getLoadedBlock(int(std::floor(best->x)),int(std::floor(best->y)),int(std::floor(best->z))))return {};
-        terrain.flushModifiedChunks();return best;
+        terrain.saves.flushModifiedChunks();return best;
     }
     prepare(center);
     const int baseX=int(std::floor(center.x)),baseZ=int(std::floor(center.z));
-    const auto buildGate=[](World::BlockEditBatch& batch,int x,int floor,int z) {
+    const auto buildGate=[](WorldRuntime::BlockEditBatch& batch,int x,int floor,int z) {
         for(int u=-1;u<=2;++u)for(int v=0;v<=4;++v) {
             const bool frame=u==-1 || u==2 || v==0 || v==4;
             batch.setBlock({x+u,floor+v,z},frame?BlockId::OBSIDIAN:BlockId::NETHER_PORTAL_X);
@@ -181,8 +183,8 @@ std::optional<glm::dvec3> GameSession::preparePortalLanding(
             if(!air||*air!=BlockId::AIR||!ground||!isFullCollisionBlock(*ground)||*ground==BlockId::MAGMA_BLOCK){safe=false;break;}
         }
         if(!safe)continue;
-        auto gate=terrain.beginBlockEditBatch();
-        if(buildGate(gate,x,floor,z)){terrain.flushModifiedChunks();return glm::dvec3(x+.5,floor+1.01,z+.5);}
+        auto gate=terrain.edits.beginBlockEditBatch();
+        if(buildGate(gate,x,floor,z)){terrain.saves.flushModifiedChunks();return glm::dvec3(x+.5,floor+1.01,z+.5);}
     }
     const int x=baseX,z=baseZ;
     // Natural shelf when available; otherwise a protected obsidian apron.
@@ -191,13 +193,13 @@ std::optional<glm::dvec3> GameSession::preparePortalLanding(
     floor=std::clamp(floor,target==DimensionId::Nether?0:Config::WORLD_MIN_Y,target==DimensionId::Nether?248:Config::WORLD_MAX_Y-8);
     for(int dz=-4;dz<=4;++dz)for(int dx=-4;dx<=5;++dx)
         if(!terrain.getLoadedBlock(x+dx,floor,z+dz))return {};
-    auto shelter=terrain.beginBlockEditBatch();
+    auto shelter=terrain.edits.beginBlockEditBatch();
     for(int dz=-4;dz<=4;++dz)for(int dx=-4;dx<=5;++dx)for(int dy=0;dy<8;++dy) {
         const bool barrier=dy==0||dy==7||dx==-4||dx==5||dz==-4||dz==4;
         shelter.setBlock({x+dx,floor+dy,z+dz},barrier?BlockId::OBSIDIAN:BlockId::AIR);
     }
     if(!buildGate(shelter,x,floor,z))return {};
-    terrain.flushModifiedChunks();
+    terrain.saves.flushModifiedChunks();
     return glm::dvec3(x+.5,floor+1.01,z+.5);
 }
 

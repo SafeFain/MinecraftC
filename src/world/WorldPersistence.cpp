@@ -188,19 +188,20 @@ void WorldPersistence::recordOverride(int cx, int cz, uint32_t localIndex,
         const auto timer=entities.find(localIndex);
         if(timer!=entities.end()&&timer->second.type==BlockEntityType::Resource){entities.erase(timer);m_dirtyBlockEntityChunks.insert({cx,cz});}
         ButtonState button;
-        if (blockEntityTypeForBlock(id) || decodeButton(id, button)) {
-            if(decodeButton(id,button))m_dirtyBlockEntityChunks.insert({cx,cz});
+        const bool isButton = decodeButton(id, button, m_chunks.content());
+        if (blockEntityTypeForBlock(id) || isButton) {
+            if(isButton)m_dirtyBlockEntityChunks.insert({cx,cz});
             const auto expected=blockEntityTypeForBlock(id).value_or(BlockEntityType::Button);
             const auto old=entities.find(localIndex);
             if(old!=entities.end() && old->second.type!=expected)entities.erase(old);
             if (entities.count(localIndex) == 0) {
                 BlockEntity entity;
                 entity.type = blockEntityTypeForBlock(id).value_or(BlockEntityType::Button);
-                entity.buttonRemaining = button.pressed ? static_cast<uint16_t>(buttonReleaseTicks(button)) : 0;
+                entity.buttonRemaining = button.pressed ? static_cast<uint16_t>(buttonReleaseTicks(button, m_chunks.content())) : 0;
                 entities.emplace(localIndex, entity);
                 m_dirtyBlockEntityChunks.insert({cx, cz});
             } else if(expected==BlockEntityType::Button) {
-                entities.at(localIndex).buttonRemaining=button.pressed?static_cast<uint16_t>(buttonReleaseTicks(button)):0;
+                entities.at(localIndex).buttonRemaining=button.pressed?static_cast<uint16_t>(buttonReleaseTicks(button, m_chunks.content())):0;
             }
         } else if (entities.erase(localIndex) != 0) {
             m_dirtyBlockEntityChunks.insert({cx, cz});

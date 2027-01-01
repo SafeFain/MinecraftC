@@ -7,20 +7,23 @@
 #include "world/WorldStorage.h"
 
 WorldRuntime::WorldRuntime(ContentContext content)
-    : World(std::move(content)), streaming(*this, m_chunks, m_generator,
-          [this](int distance) { prepareStreaming(distance); }),
-      presentation(m_source, m_chunks),
-      replication(m_chunks, lightingForReplica(), replicaEnabled(), motionStorage(),
+    : m_core(std::move(content)), streaming(m_core, m_core.m_chunks, m_core.m_generator,
+          [this](int distance) { m_core.prepareStreaming(distance); }),
+      presentation(m_source, m_core.m_chunks),
+      replication(m_core.m_chunks, m_core.lightingForReplica(), m_core.replicaEnabled(),
+          [this](auto motions) { m_core.installMotions(std::move(motions)); },
           [this](int x, int z) { presentation.queueAtomicChunkMesh(x, z); }) {
+    m_core.m_releaseMesh = [this](Chunk& chunk) { releaseRetiringMesh(chunk); };
+    m_core.m_invalidateMesh = [this](int x,int z) { invalidateTogether(x,z); };
     streaming.m_streamer.setPresentationStatus([this](const Chunk& chunk) {
         const auto& state = presentation.meshState(chunk);
         return ChunkStreamer::PresentationStatus{state.meshInProgress.load(), state.meshReady.load()};
     });
-    m_cycleWarning = [](uint64_t tick, glm::ivec3 p) {
+    m_core.onCycle([](uint64_t tick, glm::ivec3 p) {
         LOG_WARN("Repeated circuit state at tick " << tick << " position "
                  << p.x << ',' << p.y << ',' << p.z);
-    };
-    presentation.m_lod.reset(&m_generator);
+    });
+    presentation.m_lod.reset(&m_core.m_generator);
 }
 
 void WorldRuntime::resetForNewSeed(
@@ -31,8 +34,8 @@ void WorldRuntime::resetForNewSeed(
 void WorldRuntime::openDimension(IWorldStorage* store, uint64_t newSeed, WorldType worldType,
                                  DimensionId dimension, Plugins::GenerationConfig config) {
     if(dimension!=DimensionId::Overworld&&config==Plugins::GenerationConfig{})
-        config=Plugins::dimensionContent(dimension, m_content.state()).generation;
-    Plugins::validateGeneration(config,static_cast<uint32_t>(dimension), m_content.state());
+        config=Plugins::dimensionContent(dimension, m_core.m_content.state()).generation;
+    Plugins::validateGeneration(config,static_cast<uint32_t>(dimension), m_core.m_content.state());
     waitForTasks();
     presentation.m_meshes.releaseAllMeshes();
     presentation.m_atomicMeshes.clear();
@@ -44,8 +47,8 @@ void WorldRuntime::openDimension(IWorldStorage* store, uint64_t newSeed, WorldTy
     streaming.m_streamer.setExternalSnapshots(false);
     streaming.m_streamer.setRenderDistanceLimit(std::numeric_limits<int>::max());
     replication.reset();
-    resetBlocks(newSeed, worldType, dimension, std::move(config));
-    presentation.m_lod.reset(&m_generator);
+    m_core.resetBlocks(newSeed, worldType, dimension, std::move(config));
+    presentation.m_lod.reset(&m_core.m_generator);
 }
 
 WorldRuntime::~WorldRuntime() {
@@ -59,7 +62,7 @@ void WorldRuntime::setReplicaMode(bool enabled) {
         replication.reset();
         presentation.m_atomicMeshes.clear();
     }
-    changeReplicaMode(enabled);
+    m_core.changeReplicaMode(enabled);
     streaming.m_streamer.setExternalSnapshots(enabled);
     streaming.m_streamer.setRenderDistanceLimit(enabled ? 16 : std::numeric_limits<int>::max());
 }
@@ -75,7 +78,7 @@ void WorldRuntime::setThreadPool(ThreadPool* pool) {
         executor.available = [pool] { return pool->idle() ? pool->threadCount() : size_t{0}; };
         executor.submit = [pool](auto job) { return pool->enqueue(std::move(job)); };
     }
-    bindExecutor(std::move(executor));
+    m_core.bindExecutor(std::move(executor));
     m_pool = pool;
     presentation.m_meshes.setThreadPool(pool);
     streaming.m_streamer.setThreadPool(pool);

@@ -96,7 +96,7 @@ public:
     LodTerrainSystem(const LodTerrainSystem&) = delete;
     LodTerrainSystem& operator=(const LodTerrainSystem&) = delete;
 
-    void waitForTasks() { m_tasks.wait(); }
+    void waitForTasks() { m_requests.tasks.wait(); }
     void setThreadPool(ThreadPool* pool) {
         if (m_threadPool != pool) waitForTasks();
         m_threadPool = pool;
@@ -123,7 +123,7 @@ public:
     bool coverageReady() const;
     float coverageFraction() const;
     size_t residentTileCountAtLevel(uint8_t level) const;
-    int tasksInFlight() const { return m_tasksInFlight.load(); }
+    int tasksInFlight() const { return m_requests.tasksInFlight.load(); }
     size_t selectedTileCount() const { return m_desired.size(); }
     size_t selectedTileCountAtLevel(uint8_t level) const;
     bool isTileSelected(const LodTileKey& key) const;
@@ -178,8 +178,17 @@ private:
     struct ReplicaColumns { uint64_t revision = 0; LodTileData data; };
     std::unordered_map<LodTileKey, ReplicaColumns, LodTileKeyHash> m_replicaColumns;
     size_t m_replicaBytes = 0;
+    struct RequestQueue {
+        TaskGroup tasks;
+        std::atomic<int> tasksInFlight{0};
+        uint64_t epoch = 1;
+        std::mutex completionMutex;
+        std::deque<Completion> completions;
+        std::deque<ExactCompletion> exactCompletions;
+        uint8_t nextRequestLevel = 0;
+    };
+    RequestQueue m_requests;
     LodSettings m_settings;
-    TaskGroup m_tasks;
     ThreadPool* m_threadPool = nullptr;
     IWorldStorage* m_saveStore = nullptr;
     WorldGenerator* m_generator = nullptr;
@@ -194,20 +203,16 @@ private:
     // Level-zero LOD remains behind near chunks until their replacement mesh
     // is actually renderable. This set tracks only that transient fallback.
     std::unordered_set<uint64_t> m_nearFallbackChunks;
-    std::deque<Completion> m_completions;
-    std::deque<ExactCompletion> m_exactCompletions;
-    std::mutex m_completionMutex;
-    std::atomic<int> m_tasksInFlight{0};
-    uint64_t m_epoch = 1;
     int m_centerChunkX = 0;
     int m_centerChunkZ = 0;
     int m_nearDistanceChunks = 8;
     glm::dvec3 m_playerPosition{0.0};
     bool m_selectionDirty = true;
-    uint8_t m_nextRequestLevel = 0;
     size_t m_cpuBytes = 0;
     size_t m_gpuBytes = 0;
 
+    static std::vector<Request> selectTiles(const LodSettings& settings,
+        int centerX, int centerZ, int nearDistance, const std::unordered_set<uint64_t>& fallback);
     void rebuildSelection();
     void enqueueRequests(bool allowRefinements = true);
     void observeExactChunks(const std::vector<Chunk*>& activeChunks);

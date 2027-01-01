@@ -34,7 +34,7 @@ struct Scene {
     unsigned step(RedstoneWorkBudget budget,Pending pending) {
         unsigned slices=0;
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
-        while(!world.tickInteractiveBlocks([](const auto&){return false;},budget)) {
+        while(!world.ticks.tickInteractiveBlocks([](const auto&){return false;},budget)) {
             ++slices;pending();
             require(std::chrono::steady_clock::now()<deadline,"bounded circuit tick did not finish");
         }
@@ -130,10 +130,10 @@ inline void pistonEdgesAndDrops() {
         scene.put({9,231,8},Redstone::Kind::Torch,Redstone::Face::Up,15);
         scene.put({8,231,8},Redstone::Kind::Block,Redstone::Face::North,15);
         for(int i=0;i<4;++i)scene.step({1,1});
-        const auto drops=scene.world.takeSupportDrops();
+        const auto drops=scene.world.effects.takeSupportDrops();
         require(drops.size()==1 && drops[0].second.id==ItemId::REDSTONE_TORCH && drops[0].second.count==1,"moving support did not drop its torch exactly once");
         scene.world.setBlock(9,230,8,BlockId::AIR);
-        const auto pistonDrop=scene.world.takeSupportDrops();
+        const auto pistonDrop=scene.world.effects.takeSupportDrops();
         require(scene.world.getBlock(8,230,8)==BlockId::AIR && pistonDrop.size()==1 && pistonDrop[0].second.id==ItemId::PISTON,"broken head left or duplicated its base");
     }
     {
@@ -142,7 +142,7 @@ inline void pistonEdgesAndDrops() {
         scene.put({8,231,8},Redstone::Kind::Piston,Redstone::Face::East);
         scene.put({8,232,8},Redstone::Kind::Block,Redstone::Face::North,15);
         for(int i=0;i<3;++i)scene.step({1,1});
-        const auto drops=scene.world.takeSupportDrops();
+        const auto drops=scene.world.effects.takeSupportDrops();
         require(drops.size()==1 && drops[0].second.id==itemForBlock(doorBlock(door)) && scene.world.getBlock(9,232,8)==BlockId::AIR,"piston duplicated door drop or left its upper half");
     }
     {
@@ -151,7 +151,7 @@ inline void pistonEdgesAndDrops() {
         scene.world.setBlock(9,240,8,BlockId::STONE);scene.world.setBlock(10,240,8,BlockId::WATER);
         scene.put({8,241,8},Redstone::Kind::Block,Redstone::Face::North,15);
         for(int i=0;i<3;++i)scene.step();
-        require(scene.world.getBlock(10,240,8)==BlockId::STONE && scene.world.getBlock(11,240,8)==BlockId::AIR && scene.world.takeSupportDrops().empty(),"piston moved water or produced a fluid item");
+        require(scene.world.getBlock(10,240,8)==BlockId::STONE && scene.world.getBlock(11,240,8)==BlockId::AIR && scene.world.effects.takeSupportDrops().empty(),"piston moved water or produced a fluid item");
     }
     for(const auto blocked:std::array<BlockId,6>{{BlockId::BEDROCK,BlockId::OBSIDIAN,BlockId::CRYING_OBSIDIAN,BlockId::RESPAWN_ANCHOR,BlockId::ENCHANTING_TABLE,BlockId::BLAZE_SPAWNER}}) {
         Scene scene;scene.put({8,240,8},Redstone::Kind::Piston,Redstone::Face::East);
@@ -187,9 +187,9 @@ inline void pistonEdgesAndDrops() {
         scene.put({7,211,8},Redstone::Kind::Lever,Redstone::Face::Up,0,true);
         scene.put({8,211,8},Redstone::Kind::Repeater,Redstone::Face::East,0,false,4);
         scene.step();
-        require(!scene.world.tickInteractiveBlocks([](const auto&){return false;},{1,1}),"pending-save fixture did not exhaust scan work");
-        scene.world.persistChunkAt({8,211,8});
-        scene.world.beginModifiedChunkAutosave();while(!scene.world.flushModifiedChunks(32)){}
+        require(!scene.world.ticks.tickInteractiveBlocks([](const auto&){return false;},{1,1}),"pending-save fixture did not exhaust scan work");
+        scene.world.saves.persistChunkAt({8,211,8});
+        scene.world.saves.beginModifiedChunkAutosave();while(!scene.world.saves.flushModifiedChunks(32)){}
         drainWorkers(scene.world,scene.pool);scene.world.resetForNewSeed(1001,WorldType::Superflat);
         loadTarget(scene.world);generateTarget(scene.world,scene.pool);
         for(int i=0;i<5;++i){scene.step({1,1});require(scene.power({8,211,8})==0,"pending save consumed component delay");}
@@ -231,7 +231,7 @@ inline void piston(bool sticky,Redstone::Face face,unsigned length,bool blocked=
         scene.step();
         // Deliberately persist only the base partition. The journal must repair
         // the other side of a cross-chunk write after a partial autosave.
-        scene.world.persistChunkAt(base);
+        scene.world.saves.persistChunkAt(base);
         drainWorkers(scene.world,scene.pool);scene.world.resetForNewSeed(1001,WorldType::Superflat);
         loadTarget(scene.world);generateTarget(scene.world,scene.pool);
         require(scene.world.pistonMotions().size()==1 && scene.world.pistonMotions()[0].age==1,"saved piston lost motion progress");

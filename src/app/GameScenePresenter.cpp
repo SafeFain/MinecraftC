@@ -1,4 +1,5 @@
 #include "world/ChunkMeshState.h"
+#include "world/WorldPresentation.h"
 #include "renderer/NetherEnvironment.h"
 #include "plugins/Runtime.h"
 #include "app/GameScenePresenter.h"

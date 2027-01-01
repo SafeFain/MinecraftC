@@ -44,14 +44,14 @@ void testAttachmentSupport(WorldRuntime& world) {
     const glm::ivec3 pos(2,212,3);
     const auto wall=BlockId::WALL_TORCH_EAST;
     require(!world.placePlayerBlock(pos,wall) && !world.placePlayerBlock(pos,BlockId::TORCH) &&
-            world.takeSupportDrops().empty(),"unsupported placement produced loot");
+            world.effects.takeSupportDrops().empty(),"unsupported placement produced loot");
     world.setBlock(2,211,3,BlockId::PLANKS_SLAB_BOTTOM);
     require(!world.placePlayerBlock(pos,BlockId::TORCH),"lower slab supported torch");
     world.setBlock(2,211,3,BlockId::PLANKS_SLAB_TOP);
     require(world.placePlayerBlock(pos,BlockId::TORCH),"upper slab rejected torch");
     world.setBlock(1,212,3,BlockId::STONE);
     world.setBlock(2,211,3,BlockId::AIR);
-    require(world.getBlock(2,212,3)==BlockId::AIR && world.takeSupportDrops().size()==1,
+    require(world.getBlock(2,212,3)==BlockId::AIR && world.effects.takeSupportDrops().size()==1,
             "floor torch switched to nearby wall");
     require(world.placePlayerBlock(pos,wall),"wall placement failed");
     const auto hit=world.raycast({4.5,212.5,3.5},{-1,0,0},5);
@@ -59,14 +59,14 @@ void testAttachmentSupport(WorldRuntime& world) {
     require(hit && hit->blockPos==pos && miss && miss->blockPos.x==1,"wall torch selection filled the voxel");
     world.setBlock(2,211,3,BlockId::STONE);
     world.setBlock(1,212,3,BlockId::PLANKS_SLAB_TOP);
-    const auto drops=world.takeSupportDrops();
+    const auto drops=world.effects.takeSupportDrops();
     require(world.getBlock(2,212,3)==BlockId::AIR && drops.size()==1 &&
             drops[0].second.id==ItemId::TORCH && drops[0].second.count==1,"wall torch support loss");
     world.setBlock(2,211,3,BlockId::AIR);
     world.setBlock(1,212,3,BlockId::STONE);
     require(world.placePlayerBlock(pos,wall),"water fixture placement");
     world.setBlock(2,212,3,BlockId::WATER);
-    require(world.takeSupportDrops().size()==1,"water displaced a torch without a drop");
+    require(world.effects.takeSupportDrops().size()==1,"water displaced a torch without a drop");
     world.setBlock(2,212,3,BlockId::AIR);
     for (auto base : {BlockId::AMETHYST_CLUSTER,BlockId::QUARTZ_CLUSTER}) {
         for (int f=0;f<FACE_COUNT;++f) {
@@ -76,7 +76,7 @@ void testAttachmentSupport(WorldRuntime& world) {
             world.setBlock(q.x,q.y,q.z,BlockId::STONE);
             require(world.placePlayerBlock(pos,id) && itemForBlock(id)==itemForBlock(base),"cluster facing");
             world.setBlock(q.x,q.y,q.z,BlockId::AIR);
-            require(world.getBlock(2,212,3)==BlockId::AIR && world.takeSupportDrops().size()==1,"cluster survived");
+            require(world.getBlock(2,212,3)==BlockId::AIR && world.effects.takeSupportDrops().size()==1,"cluster survived");
         }
     }
     for (auto id : {BlockId::HANGING_ROOTS,BlockId::WEEPING_VINES,BlockId::POINTED_DRIPSTONE_DOWN}) {
@@ -87,7 +87,7 @@ void testAttachmentSupport(WorldRuntime& world) {
         if (chain) require(world.placePlayerBlock({2,211,3},id),"chain refused extension");
         world.setBlock(2,213,3,BlockId::AIR);
         require(world.getBlock(2,212,3)==BlockId::AIR && world.getBlock(2,211,3)==BlockId::AIR &&
-                world.takeSupportDrops().size()==(chain ? 2u : 1u),"hanging support did not cascade");
+                world.effects.takeSupportDrops().size()==(chain ? 2u : 1u),"hanging support did not cascade");
     }
 }
 
@@ -156,19 +156,19 @@ void testDoorsAndButtons() {
         const auto ray=world.raycast({1.5,211.5,4.5},{0,0,-1},6);
         require(ray && ray->blockPos==stonePos,"button selection missed its narrow shape");
         require(blockCollisionBoxes(world.getBlock(1,211,2)).count==0,"button blocks movement");
-        for(int tick=0;tick<20;++tick)world.tickInteractiveBlocks([](const auto&){return false;});
+        for(int tick=0;tick<20;++tick)world.ticks.tickInteractiveBlocks([](const auto&){return false;});
         require(decodeButton(world.getBlock(1,211,2),stone) && !stone.pressed &&
             decodeDoor(world.getBlock(0,211,1),door) && door.open,"stone timing or multi-button power failed");
         world.activateButton(woodPos); // Already pressed: does not reset the remaining ten ticks.
-        for(int tick=0;tick<10;++tick)world.tickInteractiveBlocks([](const auto&){return false;});
+        for(int tick=0;tick<10;++tick)world.ticks.tickInteractiveBlocks([](const auto&){return false;});
         require(decodeDoor(world.getBlock(0,211,1),door) && !door.open && !door.powered,
             "last pulse did not close iron door or repeated use extended pulse");
         world.activateButton(woodPos);
-        for(int tick=0;tick<10;++tick)world.tickInteractiveBlocks([](const auto&){return false;});
+        for(int tick=0;tick<10;++tick)world.ticks.tickInteractiveBlocks([](const auto&){return false;});
         world.setBlock(0,213,2,BlockId::STONE);
         require(world.placePlayerBlock({-1,213,2},BlockId::WALL_TORCH_WEST),"cross-chunk torch placement");
-        world.beginModifiedChunkAutosave();
-        while(!world.flushModifiedChunks(32)) {}
+        world.saves.beginModifiedChunkAutosave();
+        while(!world.saves.flushModifiedChunks(32)) {}
         drainWorkers(world,pool);world.resetForNewSeed(1001);
         // Simulate a save from before wall states existed, including an orphan.
         auto overrides=store.loadChunkOverrides(0,0);
@@ -178,31 +178,31 @@ void testDoorsAndButtons() {
         overrides.push_back({legacy+4,BlockId::TORCH});
         store.saveChunkOverrides(0,0,overrides);
         loadTarget(world);generateTarget(world,pool);
-        for(int tick=0;tick<19;++tick)world.tickInteractiveBlocks([](const auto&){return false;});
+        for(int tick=0;tick<19;++tick)world.ticks.tickInteractiveBlocks([](const auto&){return false;});
         require(decodeDoor(world.getBlock(0,211,1),door) && door.open,"saved button timer expired early");
-        world.tickInteractiveBlocks([](const auto&){return false;});
+        world.ticks.tickInteractiveBlocks([](const auto&){return false;});
         require(decodeDoor(world.getBlock(0,211,1),door) && !door.open,"saved button timer failed to release");
         require(world.getBlock(8,240,8)==BlockId::WALL_TORCH_WEST &&
-                world.getBlock(12,240,8)==BlockId::AIR && world.takeSupportDrops().size()==1,
+                world.getBlock(12,240,8)==BlockId::AIR && world.effects.takeSupportDrops().size()==1,
                 "legacy torches must find a wall or detach once");
         require(world.getBlock(-1,213,2)==BlockId::WALL_TORCH_WEST,"saved torch lost its wall");
         world.setBlock(0,213,2,BlockId::AIR);
-        require(world.getBlock(-1,213,2)==BlockId::AIR && world.takeSupportDrops().size()==1,
+        require(world.getBlock(-1,213,2)==BlockId::AIR && world.effects.takeSupportDrops().size()==1,
                 "cross-chunk torch did not detach exactly once");
         world.activateButton(woodPos);
-        for(int tick=0;tick<60;++tick)world.tickInteractiveBlocks([&](const auto& p){return p==woodPos;});
+        for(int tick=0;tick<60;++tick)world.ticks.tickInteractiveBlocks([&](const auto& p){return p==woodPos;});
         require(decodeButton(world.getBlock(1,211,0),wood) && wood.pressed,"arrow did not hold wooden button");
-        for(int tick=0;tick<30;++tick)world.tickInteractiveBlocks([](const auto&){return false;});
+        for(int tick=0;tick<30;++tick)world.ticks.tickInteractiveBlocks([](const auto&){return false;});
         require(decodeButton(world.getBlock(1,211,0),wood) && !wood.pressed,"removed arrow left button latched");
         world.activateButtonsAtArrow({1.5,211.5,2.03125});
         require(decodeButton(world.getBlock(1,211,2),stone) && !stone.pressed,"arrow activated stone button");
         world.activateButtonsAtArrow({1.5,211.5,.9375});
         require(decodeButton(world.getBlock(1,211,0),wood) && wood.pressed,"arrow impact failed to activate wood button");
-        for(int tick=0;tick<30;++tick)world.tickInteractiveBlocks([](const auto&){return false;});
+        for(int tick=0;tick<30;++tick)world.ticks.tickInteractiveBlocks([](const auto&){return false;});
         world.setBlock(1,211,1,BlockId::GLASS);
         world.activateButton(woodPos);
         require(decodeDoor(world.getBlock(0,211,1),door) && !door.open,"transparent support conducted strong power");
-        for(int tick=0;tick<30;++tick)world.tickInteractiveBlocks([](const auto&){return false;});
+        for(int tick=0;tick<30;++tick)world.ticks.tickInteractiveBlocks([](const auto&){return false;});
         world.setBlock(1,211,1,BlockId::STONE);
         // Power crosses a negative-coordinate chunk edge without recursive wiring.
         const glm::ivec3 edgeDoor(-1,211,3),edgeButton(0,211,4);
@@ -211,7 +211,7 @@ void testDoorsAndButtons() {
         require(world.placeDoor(edgeDoor,door) && world.placeButton(edgeButton,stone),"boundary fixture placement failed");
         world.activateButton(edgeButton);
         require(decodeDoor(world.getBlock(-1,211,3),door) && door.open,"button power failed across negative chunk edge");
-        for(int tick=0;tick<20;++tick)world.tickInteractiveBlocks([](const auto&){return false;});
+        for(int tick=0;tick<20;++tick)world.ticks.tickInteractiveBlocks([](const auto&){return false;});
         require(decodeDoor(world.getBlock(-1,211,3),door) && !door.open,"cross-boundary release failed");
         world.setBlock(0,212,1,BlockId::AIR);
         require(world.getBlock(0,211,1)==BlockId::AIR,"breaking upper door left lower half");
@@ -221,12 +221,12 @@ void testDoorsAndButtons() {
         world.setBlock(0,210,1,BlockId::AIR);
         require(world.getBlock(0,211,1)==BlockId::AIR && world.getBlock(0,212,1)==BlockId::AIR,
             "support removal left door halves");
-        const auto drops=world.takeSupportDrops();
+        const auto drops=world.effects.takeSupportDrops();
         require(drops.size()==1 && drops[0].second.id==ItemId::OAK_DOOR,"door support dropped more than one item");
         world.setBlock(1,211,1,BlockId::AIR);
         require(world.getBlock(1,211,0)==BlockId::AIR && world.getBlock(1,211,2)==BlockId::AIR,
             "unsupported buttons remained installed");
-        require(world.takeSupportDrops().size()==2,"unsupported buttons did not drop once each");
+        require(world.effects.takeSupportDrops().size()==2,"unsupported buttons did not drop once each");
         testAttachmentSupport(world);
         drainWorkers(world,pool);
     }
@@ -250,7 +250,7 @@ void testRedstoneCircuits() {
         for(int x=-8;x<=6;++x)require(world.placeRedstone({x,211,8},Redstone::block(dust)),"dust placement");
         DoorState door;door.material=DoorMaterial::Iron;
         require(world.placeDoor({7,211,8},door),"wired door placement");
-        const auto tick=[&](int count){for(int i=0;i<count;++i)world.tickInteractiveBlocks([](const auto&){return false;});};
+        const auto tick=[&](int count){for(int i=0;i<count;++i)world.ticks.tickInteractiveBlocks([](const auto&){return false;});};
         require(world.interactRedstone({-9,211,8}),"lever interaction");tick(2);
         require(decodeDoor(world.getBlock(7,211,8),door)&&door.open,"fifteen-wire door did not open");
         for(int x=-8;x<=6;++x) {
@@ -279,7 +279,7 @@ void testRedstoneCircuits() {
         require(world.placeRedstone({-9,211,8},Redstone::block(lever)),"restore lever after support loss");
         world.interactRedstone({-9,211,8});tick(1);
         require(Redstone::blockState(world.getBlock(0,211,8))->power==0,"saved repeater fixture already fired");
-        world.beginModifiedChunkAutosave();while(!world.flushModifiedChunks(32)){}
+        world.saves.beginModifiedChunkAutosave();while(!world.saves.flushModifiedChunks(32)){}
         drainWorkers(world,pool);world.resetForNewSeed(1001);loadTarget(world);generateTarget(world,pool);
         tick(2);require(Redstone::blockState(world.getBlock(0,211,8))->power==0,"saved repeater delay expired early");
         tick(1);require(Redstone::blockState(world.getBlock(0,211,8))->power==15,"saved repeater delay restarted or was lost");
@@ -296,7 +296,7 @@ void testRedstoneCircuits() {
         }
         Redstone::State compare;compare.kind=Redstone::Kind::Comparator;compare.facing=Redstone::Face::East;
         world.setBlock(-1,221,8,BlockId::CHEST);
-        auto* chest=world.getBlockEntity({-1,221,8});require(chest!=nullptr,"comparator chest fixture");
+        auto* chest= WorldRuntimeFixture::entity(world, {-1,221,8});require(chest!=nullptr,"comparator chest fixture");
         for(int i=0;i<14;++i)chest->chest[i]={ItemId::STONE,64,0};
         world.setBlock(0,221,8,Redstone::block(compare));
         lever.alternate=true;world.setBlock(0,221,7,Redstone::block(lever));tick(3);
@@ -311,7 +311,7 @@ void testRedstoneCircuits() {
         // A side diode contributes its actual output face and analog strength.
         Redstone::State side;side.kind=Redstone::Kind::Comparator;side.facing=Redstone::Face::South;
         world.setBlock(0,221,6,BlockId::CHEST);
-        auto* sideChest=world.getBlockEntity({0,221,6});require(sideChest!=nullptr,"side comparator chest fixture");
+        auto* sideChest= WorldRuntimeFixture::entity(world, {0,221,6});require(sideChest!=nullptr,"side comparator chest fixture");
         for(int i=0;i<6;++i)sideChest->chest[i]={ItemId::STONE,64,0};
         world.setBlock(0,221,7,Redstone::block(side));tick(6);
         require(comparePower()==8,"comparison mode rejected weaker side diode");
@@ -322,7 +322,7 @@ void testRedstoneCircuits() {
         // The rear solid block's strength fifteen takes precedence over a
         // container beyond it; weaker power must yield to the container read.
         world.setBlock(-2,221,8,BlockId::CHEST);
-        auto* farChest=world.getBlockEntity({-2,221,8});require(farChest!=nullptr,"far comparator chest fixture");
+        auto* farChest= WorldRuntimeFixture::entity(world, {-2,221,8});require(farChest!=nullptr,"far comparator chest fixture");
         farChest->chest[0]={ItemId::STONE,1,0};
         world.setBlock(-1,221,8,BlockId::STONE);tick(3);
         require(comparePower()==1,"comparator failed to read through conductive block");
@@ -333,7 +333,7 @@ void testRedstoneCircuits() {
         require(comparePower()==1,"container did not resume after rear block depowered");
         observer.facing=Redstone::Face::West;
         world.setBlock(-3,221,8,Redstone::block(observer));tick(4);
-        farChest=world.getBlockEntity({-2,221,8});
+        farChest= WorldRuntimeFixture::entity(world, {-2,221,8});
         for(int i=0;i<14;++i)farChest->chest[i]={ItemId::STONE,64,0};
         for(int i=0;i<8;++i) {
             tick(1);require(Redstone::blockState(world.getBlock(-3,221,8))->power==0,"inventory mutation triggered observer");
@@ -373,11 +373,11 @@ void testRedstoneCircuits() {
         world.setBlock(-3,250,8,Redstone::block(constant));
         tick(1);
         require(!world.pistonMotions().empty(),"leaf piston did not start");
-        world.beginModifiedChunkAutosave();while(!world.flushModifiedChunks(32)){}
+        world.saves.beginModifiedChunkAutosave();while(!world.saves.flushModifiedChunks(32)){}
         drainWorkers(world,pool);world.resetForNewSeed(1001);loadTarget(world);generateTarget(world,pool);
         tick(4);
         size_t budget=2048;
-        world.simulation().onRandomTick({0,250,8},BlockId::LEAVES,5,budget);
+        WorldRuntimeFixture::simulation(world).onRandomTick({0,250,8},BlockId::LEAVES,5,budget);
         tick(1);
         require(world.getBlock(0,250,8)==BlockId::LEAVES,"piston journal lost leaf provenance");
 
@@ -390,7 +390,7 @@ void testRedstoneCircuits() {
         require(std::count(starts.begin(),starts.end(),glm::ivec3(0,250,10))==1,"pushed gravel lost gravity");
         world.setBlock(5,250,10,BlockId::RED_SAND);
         tick(1);
-        world.beginModifiedChunkAutosave();while(!world.flushModifiedChunks(32)){}
+        world.saves.beginModifiedChunkAutosave();while(!world.saves.flushModifiedChunks(32)){}
         drainWorkers(world,pool);world.resetForNewSeed(1001);loadTarget(world);generateTarget(world,pool);
         tick(1);
         const auto resumed=world.takeFallingBlocks();
@@ -415,9 +415,9 @@ void testRedstoneCircuits() {
         ButtonState button;button.material=DoorMaterial::Iron;button.attachment=FaceDir::TOP;
         require(world.placeButton({8,221,10},button),"warm button placement");
         require(world.activateButton({8,221,10}),"warm button activation");
-        const auto tick=[&](int count){for(int i=0;i<count;++i)world.tickInteractiveBlocks([](const auto&){return false;});};
+        const auto tick=[&](int count){for(int i=0;i<count;++i)world.ticks.tickInteractiveBlocks([](const auto&){return false;});};
         tick(2);
-        auto* origin=world.getChunk(0,0);
+        auto* origin=WorldRuntimeFixture::chunk(world, 0,0);
         for(int i=0;i<400 && origin->lifecycle.load()!=Chunk::LifecycleState::Warm;++i) {
             world.streaming.update({16.5,64.0,.5},1);world.streaming.enqueueGeneration();world.streaming.processCompletedGenerations(false);
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -426,7 +426,7 @@ void testRedstoneCircuits() {
         tick(40);
         require(world.getBlockEntity({8,221,10})->buttonRemaining==18,"warm button consumed release time");
         world.streaming.update({.5,64.0,.5},1);world.streaming.enqueueGeneration();world.streaming.processCompletedGenerations(false);
-        require(world.getChunk(0,0)==origin && origin->lifecycle.load()!=Chunk::LifecycleState::Warm,"warm circuit promotion");
+        require(WorldRuntimeFixture::chunk(world, 0,0)==origin && origin->lifecycle.load()!=Chunk::LifecycleState::Warm,"warm circuit promotion");
         tick(5);require(Redstone::blockState(world.getBlock(8,221,8))->power==0,"warm repeater expired early");
         tick(1);require(Redstone::blockState(world.getBlock(8,221,8))->power==15,"warm repeater lost remaining delay");
         tick(11);require(decodeButton(world.getBlock(8,221,10),button)&&button.pressed,"promoted button released early");

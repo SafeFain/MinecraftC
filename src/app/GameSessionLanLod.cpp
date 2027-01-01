@@ -1,4 +1,5 @@
 #include "app/GameSession.h"
+#include "world/WorldRuntime.h"
 #include "network/LodProtocol.h"
 
 void GameSession::pollReplicaLod() {

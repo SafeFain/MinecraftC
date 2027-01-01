@@ -108,9 +108,9 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         ButtonState b;decodeButton(button,b);b.attachment=FaceDir::BACK;
         check(world.placeButton({1,211,2},b)&&world.activateButton({1,211,2}),"plugin button placement/press");
         check(decodeDoor(world.getBlock(0,211,1),d)&&d.powered&&d.open,"plugin button power ignored");
-        for(int tick=0;tick<4;++tick)world.tickInteractiveBlocks([](const auto&){return false;});
+        for(int tick=0;tick<4;++tick)world.ticks.tickInteractiveBlocks([](const auto&){return false;});
         check(decodeButton(world.getBlock(1,211,2),b)&&b.pressed,"configured duration released early");
-        world.tickInteractiveBlocks([](const auto&){return false;});check(decodeDoor(world.getBlock(0,211,1),d)&&!d.open&&!d.powered,"configured button release");
+        world.ticks.tickInteractiveBlocks([](const auto&){return false;});check(decodeDoor(world.getBlock(0,211,1),d)&&!d.open&&!d.powered,"configured button release");
         DoorState locked;decodeDoor(Plugins::resolveBlock("block_shapes_data:locked_door"),locked);
         check(world.placeDoor({3,211,1},locked)&&!world.setDoorOpen({3,211,1},true)&&world.setDoorOpen({3,211,1},true,true),"independent manual/villager permissions");
         ButtonState slow;decodeButton(Plugins::resolveBlock("block_shapes_data:slow_button"),slow);slow.attachment=FaceDir::TOP;
@@ -120,13 +120,13 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
         check(decodeDoor(world.getBlock(0,211,1),d)&&d.open,"queued SDK door operation");
         {Plugins::ActorScope actor({1,0,MC_CLIENT});check(api->press_button(&ctx,0,1,211,2)!=0,"client state mutation accepted");}
         check(!api->press_button(&ctx,0,1,211,2),"SDK button operation");plugins.flushOperations();
-        for(int tick=0;tick<2;++tick)world.tickInteractiveBlocks([](const auto&){return false;});
+        for(int tick=0;tick<2;++tick)world.ticks.tickInteractiveBlocks([](const auto&){return false;});
         bool failed=false;session.saveNow([&]{failed=true;});check(!failed,"shape state save");session.leaveWorld();session.startWorld(path,false,0);
         loaded=false;for(int i=0;i<4000;++i){if(session.advanceLoading(&renderer,clock.now())){loaded=true;break;}std::this_thread::sleep_for(std::chrono::milliseconds(2));}check(loaded,"shape state reload");
         auto& reloaded=SessionScenario::world(session);check(decodeButton(reloaded.getBlock(1,211,2),b)&&b.pressed&&b.family==static_cast<uint16_t>(button),"saved pressed state lost identity");
-        for(int tick=0;tick<2;++tick)reloaded.tickInteractiveBlocks([](const auto&){return false;});
+        for(int tick=0;tick<2;++tick)reloaded.ticks.tickInteractiveBlocks([](const auto&){return false;});
         check(decodeButton(reloaded.getBlock(1,211,2),b)&&b.pressed,"saved remaining timer lost");
-        reloaded.tickInteractiveBlocks([](const auto&){return false;});check(decodeButton(reloaded.getBlock(1,211,2),b)&&!b.pressed,"saved timer failed to release");
+        reloaded.ticks.tickInteractiveBlocks([](const auto&){return false;});check(decodeButton(reloaded.getBlock(1,211,2),b)&&!b.pressed,"saved timer failed to release");
         check(decodeButton(reloaded.getBlock(2,211,2),slow)&&slow.pressed,"long saved timer was rejected or truncated");
         reloaded.setBlock(0,212,1,BlockId::AIR);check(reloaded.getBlock(0,211,1)==BlockId::AIR,"plugin door partner not removed");
         check(session.openLanRoom(0,2,true),"shape LAN host start");

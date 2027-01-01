@@ -77,7 +77,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
             auto& entities = SessionScenario::entities(host);
             const glm::ivec3 position{8, 8, 8};
             terrain.setBlock(position.x, position.y, position.z, BlockId::FURNACE);
-            auto* furnace = terrain.getBlockEntity(position);
+            auto* furnace = WorldRuntimeFixture::entity(terrain, position);
             require(furnace != nullptr, "Recipe furnace placed for destruction test");
             furnace->input = {Plugins::resolveItem("recipe_demo:blank"), 1};
             furnace->fuel = {ItemId::COAL, 1};
@@ -174,7 +174,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
                 require(!client.inventoryWindowPending(), "Workstation inventory action was not acknowledged");
             };
             terrain.setBlock(position.x, position.y, position.z, BlockId::BREWING_STAND);
-            auto* stand = terrain.getBlockEntity(position);
+            auto* stand = WorldRuntimeFixture::entity(terrain, position);
             require(stand && stand->type == BlockEntityType::BrewingStand, "Missing authoritative brewing stand");
             stand->chest[0] = {ItemId::WATER_BOTTLE, 1};
             stand->chest[3] = {ItemId::GRANITE, 1};
@@ -206,7 +206,7 @@ inline int run(const std::filesystem::path& assets,const std::filesystem::path& 
             waitForInventory();
 
             terrain.setBlock(position.x, position.y, position.z, BlockId::SMITHING_TABLE);
-            auto* smith = terrain.getBlockEntity(position);
+            auto* smith = WorldRuntimeFixture::entity(terrain, position);
             require(smith && smith->type == BlockEntityType::SmithingTable, "Missing authoritative smithing table");
             smith->chest[0] = {ItemId::FLINT, 2};
             smith->chest[1] = {blank, 2};

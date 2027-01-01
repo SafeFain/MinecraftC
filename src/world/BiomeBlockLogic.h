@@ -3,15 +3,15 @@
 #include "world/Block.h"
 #include "minecraftc/extensions.h"
 
-inline bool isBiomePlant(BlockId block) {
-    if(isSemanticPlant(block))return true;
+inline bool isBiomePlant(BlockId block, const Plugins::ContentState& registry = Plugins::content()) {
+    if(isSemanticPlant(block, registry))return true;
     return (block >= BlockId::FERN && block <= BlockId::BEACH_GRASS) ||
         (block >= BlockId::CLOVER && block <= BlockId::JUNGLE_FERN) ||
         block == BlockId::CAVE_GLOWSHROOM;
 }
 
-inline bool isNaturalRock(BlockId block) {
-    return hasNaturalRockTag(block);
+inline bool isNaturalRock(BlockId block, const Plugins::ContentState& registry = Plugins::content()) {
+    return hasNaturalRockTag(block, registry);
 }
 
 inline bool isCrystalCluster(BlockId block) {
@@ -19,16 +19,16 @@ inline bool isCrystalCluster(BlockId block) {
     return block == BlockId::AMETHYST_CLUSTER || block == BlockId::QUARTZ_CLUSTER;
 }
 
-inline bool isNaturalDecoration(BlockId block) {
-    return isBiomePlant(block) || isCrystalCluster(block);
+inline bool isNaturalDecoration(BlockId block, const Plugins::ContentState& registry = Plugins::content()) {
+    return isBiomePlant(block, registry) || isCrystalCluster(block);
 }
 
 // Generation and manual placement share substrate rules. These plants occupy
 // air, never water; riverbank proximity is a generation constraint only.
-inline bool supportsBiomePlant(BlockId plant, BlockId soil) {
-    if(const auto support=semanticPlantSupport(plant,soil))return *support;
-    if (!isBiomePlant(plant)) return false;
-    const auto tags=blockSemanticTags(soil);
+inline bool supportsBiomePlant(BlockId plant, BlockId soil, const Plugins::ContentState& registry = Plugins::content()) {
+    if(const auto support=semanticPlantSupport(plant,soil, registry))return *support;
+    if (!isBiomePlant(plant, registry)) return false;
+    const auto tags=blockSemanticTags(soil, registry);
     const bool fertile=(tags&MC_TAG_FERTILE)!=0;
     const bool sandy=(tags&MC_TAG_SAND)!=0;
     if (plant == BlockId::CAVE_GLOWSHROOM)
@@ -56,8 +56,8 @@ inline bool supportsBiomePlant(BlockId plant, BlockId soil) {
     return fertile;
 }
 
-inline bool supportsNaturalDecoration(BlockId block, BlockId soil) {
-    return isCrystalCluster(block) ? isNaturalRock(soil) : supportsBiomePlant(block, soil);
+inline bool supportsNaturalDecoration(BlockId block, BlockId soil, const Plugins::ContentState& registry = Plugins::content()) {
+    return isCrystalCluster(block) ? isNaturalRock(soil, registry) : supportsBiomePlant(block, soil, registry);
 }
 
 inline bool isBiomeSoil(BlockId block) {
@@ -88,17 +88,17 @@ struct BlockBehaviorRegistry {
         return id==BlockId::WOOD || id==BlockId::BIRCH_WOOD || id==BlockId::JUNGLE_WOOD ||
                id==BlockId::ACACIA_WOOD || id==BlockId::SPRUCE_WOOD || id==BlockId::SKYROOT_WOOD;
     }
-    static bool canSurvive(BlockId id,BlockId soil) {
+    static bool canSurvive(BlockId id,BlockId soil, const Plugins::ContentState& registry = Plugins::content()) {
         if(id>=BlockId::WHEAT_0 && id<=BlockId::WHEAT_7)return isFarmland(soil);
         if(id==BlockId::SUNFLOWER_TOP)return soil==BlockId::SUNFLOWER_BOTTOM;
         if(isSapling(id)||id==BlockId::SUNFLOWER_BOTTOM)
             return soil==BlockId::DIRT || soil==BlockId::PODZOL || soil==BlockId::GRASS;
-        if(id==BlockId::REEDS)return soil==id || (blockSemanticTags(soil)&(MC_TAG_FERTILE|MC_TAG_SAND)) || soil==BlockId::CLAY;
-        if(id==BlockId::CACTUS_BLOCK)return soil==id || (blockSemanticTags(soil)&MC_TAG_SAND);
+        if(id==BlockId::REEDS)return soil==id || (blockSemanticTags(soil, registry)&(MC_TAG_FERTILE|MC_TAG_SAND)) || soil==BlockId::CLAY;
+        if(id==BlockId::CACTUS_BLOCK)return soil==id || (blockSemanticTags(soil, registry)&MC_TAG_SAND);
         if(id==BlockId::FLOWER || id==BlockId::TALL_GRASS || (id>=BlockId::DANDELION && id<=BlockId::OXEYE_DAISY))
-            return (blockSemanticTags(soil)&MC_TAG_FERTILE)!=0;
+            return (blockSemanticTags(soil, registry)&MC_TAG_FERTILE)!=0;
         if(id==BlockId::WEEPING_VINES || id==BlockId::TWISTING_VINES)return true;
-        if(isBiomePlant(id))return supportsBiomePlant(id,soil);
+        if(isBiomePlant(id, registry))return supportsBiomePlant(id,soil, registry);
         return true;
     }
 };

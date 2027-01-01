@@ -20,7 +20,7 @@ void reconcileStructureSupport(const Plugins::ContentState& registry, const Chan
         if(!Config::isValidWorldY(y))continue;
         const auto id=read(b.worldX,y,b.worldZ);
         const auto* behavior=Plugins::blockBehavior(id, registry);
-        if((isSemanticPlant(id)&&!supportsBiomePlant(id,read(b.worldX,y-1,b.worldZ)))||
+        if((isSemanticPlant(id, registry)&&!supportsBiomePlant(id,read(b.worldX,y-1,b.worldZ), registry))||
            (behavior&&behavior->support==2&&read(b.worldX,y+1,b.worldZ)==BlockId::AIR))
             write(b.worldX,y,b.worldZ,BlockId::AIR);
     }

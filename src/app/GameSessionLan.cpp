@@ -1,4 +1,6 @@
 #include "plugins/Runtime.h"
+#include "world/WorldRuntime.h"
+#include "world/ChunkCoordinates.h"
 #include "app/GameSession.h"
 #include <utility>
 #include "debug/Log.h"
@@ -223,7 +225,7 @@ void GameSession::updateLanPlayers(float dt) {
         auto& runtime = simulation(guest.profile.dimension);
         if(runtime.world.redstoneTickPending())continue;
         const auto position = guest.player.getPosition();
-        const int cx = World::worldToChunkX(position.x), cz = World::worldToChunkZ(position.z);
+        const int cx = ChunkCoordinates::worldToChunkX(position.x), cz = ChunkCoordinates::worldToChunkZ(position.z);
         bool ready = true;
         for (int dx = -1; dx <= 1; ++dx) for (int dz = -1; dz <= 1; ++dz)
             if(dx*dx+dz*dz<=guest.radius*guest.radius)

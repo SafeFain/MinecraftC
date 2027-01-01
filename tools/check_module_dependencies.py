@@ -44,6 +44,7 @@ DEFAULT_HEADERS = (
     "entity/EntityPresentation.h",
     "entity/EntityManager.h",
     "app/GameSession.h",
+    "app/DimensionSimulation.h",
 )
 
 

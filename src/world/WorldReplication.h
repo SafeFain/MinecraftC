@@ -12,10 +12,10 @@ public:
     WorldReplication(const WorldReplication&) = delete;
     WorldReplication& operator=(const WorldReplication&) = delete;
     WorldReplication(ChunkStore& chunks, WorldLighting& lighting, const bool& enabled,
-                     std::vector<Redstone::PistonMotion>& motions,
+                     std::function<void(std::vector<Redstone::PistonMotion>)> install,
                      std::function<void(int, int)> invalidate)
         : m_chunks(chunks), m_lighting(lighting), m_enabled(enabled),
-          m_motions(motions), m_invalidate(std::move(invalidate)) {}
+          m_install(std::move(install)), m_invalidate(std::move(invalidate)) {}
 
     struct ReplicaColumn {
         int x, z;
@@ -32,7 +32,7 @@ private:
     ChunkStore& m_chunks;
     WorldLighting& m_lighting;
     const bool& m_enabled;
-    std::vector<Redstone::PistonMotion>& m_motions;
+    std::function<void(std::vector<Redstone::PistonMotion>)> m_install;
     std::function<void(int, int)> m_invalidate;
     uint64_t m_tick = 0;
 };

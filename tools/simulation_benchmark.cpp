@@ -1,5 +1,5 @@
 #include "world/RedstoneScheduler.h"
-#include "world/WorldRuntime.h"
+#include "../tests/WorldRuntimeFixture.h"
 #include "world/RedstoneBlocks.h"
 #include "world/BulkBlockEdit.h"
 #include "world/BiomeBlockLogic.h"
@@ -78,7 +78,7 @@ uint64_t timerRoundTrip() {
 std::unique_ptr<WorldRuntime> benchmarkWorld() {
     auto world=std::make_unique<WorldRuntime>();
     for (int cx=-4;cx<4;++cx) for (int cz=-4;cz<4;++cz) {
-        auto* chunk=world->getChunk(cx,cz);
+        auto* chunk=WorldRuntimeFixture::chunk(*world, cx,cz);
         chunk->generated=true;
         chunk->lifecycle=Chunk::LifecycleState::Renderable;
     }
@@ -101,13 +101,13 @@ void parallelBatchReplay() {
             group.push_back({p,i>=8128?BlockId::STONE:BlockId::DIRT});
         });
         auto step=[&] {
-            auto status=edit.step(*world,workers);
+            auto status=edit.step(world->edits,workers);
             if(threads>1) {
                 if(status!=BulkBlockEdit::Result::Pending || edit.completed() ||
                    world->getBlock(0,8,0)!=BlockId::AIR)
                     throw std::logic_error("worker exposed uncommitted changes");
                 workers.waitIdle();
-                status=edit.step(*world,workers);
+                status=edit.step(world->edits,workers);
             }
             return status;
         };
@@ -124,7 +124,7 @@ void parallelBatchReplay() {
 
 void circuitTick(WorldRuntime& world,RedstoneWorkBudget budget) {
     size_t slices=0;
-    while(!world.tickInteractiveBlocks([](const auto&){return false;},budget))
+    while(!world.ticks.tickInteractiveBlocks([](const auto&){return false;},budget))
         if(++slices>1000000)throw std::logic_error("circuit failed to finish a logical tick");
 }
 
@@ -201,15 +201,15 @@ void deviceLocality() {
     RedstoneWorkBudget reference;
     reference.referenceScan=true;
     circuitTick(*world,reference);
-    const auto samples=world->circuitDeviceSamples(),consumers=world->circuitConsumerVisits();
+    const auto samples=WorldRuntimeFixture::circuitDeviceSamples(*world),consumers=WorldRuntimeFixture::circuitConsumerVisits(*world);
     if(samples!=2000 || consumers!=1000)throw std::logic_error("incomplete reference scan");
     circuitTick(*world,{});
-    if(samples!=world->circuitDeviceSamples() || consumers!=world->circuitConsumerVisits())
+    if(samples!=WorldRuntimeFixture::circuitDeviceSamples(*world) || consumers!=WorldRuntimeFixture::circuitConsumerVisits(*world))
         throw std::logic_error("idle circuit resampled");
     for(int i=0;i<9;++i)world->interactRedstone(origin(513));
     circuitTick(*world,{1,1});
-    const auto local=world->circuitDeviceSamples()-samples;
-    const auto recipients=world->circuitConsumerVisits()-consumers;
+    const auto local=WorldRuntimeFixture::circuitDeviceSamples(*world)-samples;
+    const auto recipients=WorldRuntimeFixture::circuitConsumerVisits(*world)-consumers;
     if(local!=2 || recipients!=1)throw std::logic_error("duplicate or missing recipient");
     for(int i=0;i<1000;++i)
         if(powerAt(*world,origin(i)+glm::ivec3{1,0,0})!=(i==513?15:0))
@@ -228,7 +228,7 @@ void emptySeamWakeup() {
        !world->placeRedstone({-1,10,5},block({Kind::Lamp})))
         throw std::logic_error("edge fixture failed");
     circuitTick(*world,{});
-    auto* edge=world->getChunk(0,0);
+    auto* edge=WorldRuntimeFixture::chunk(*world, 0,0);
     edge->generationInProgress=true;
     world->interactRedstone({-1,10,3});
     circuitTick(*world,{1,1});
@@ -269,8 +269,9 @@ void checkDeviceQueue() {
             if(tick==4 || tick==18) {
                 auto* entity=w->getBlockEntity(chest);
                 if(!entity)throw std::logic_error("missing chest");
-                entity->chest.fill(tick==4?ItemStack{ItemId::BREAD,64,0}:ItemStack{});
-                w->notifyContainerChanged(chest);
+                auto replacement = *entity;
+                replacement.chest.fill(tick==4?ItemStack{ItemId::BREAD,64,0}:ItemStack{});
+                w->edits.commitContainer(chest, std::move(replacement));
             }
             if(tick==3 || tick==4 || tick==15 || tick==23)w->interactRedstone(source);
             if(tick<48 && tick%3==0)w->interactRedstone(support+glm::ivec3{0,0,1});
@@ -306,7 +307,7 @@ uint64_t gravityReplay(int width,int layers) {
     player.setPosition({.5,20,.5});
     auto rules=world->gameRules();
     rules.set(GameRuleId::SpawnMobs,{GameRuleType::Boolean,0});
-    world->setGameRules(rules);
+    world->ticks.setGameRules(rules);
     const auto fill=[&](int y,BlockId block) {
         for(int x=0;x<width;++x) for(int z=0;z<width;++z)
             world->setBlock(x-width/2,y,z-width/2,block);
@@ -317,7 +318,7 @@ uint64_t gravityReplay(int width,int layers) {
     fill(6,BlockId::AIR);
     SimulationStateHasher state;
     for(int tick=1;tick<=layers*4+100;++tick) {
-        world->tickInteractiveBlocks([](const auto&){return false;});
+        world->ticks.tickInteractiveBlocks([](const auto&){return false;});
         entities.update(player,.05f,true,true,false,false,false,false,tick);
         state.add(entities.entities().size());
     }
@@ -382,12 +383,12 @@ uint64_t canopyReplay(int width,bool report=false,ThreadPool* workers=nullptr) {
         world->setBlock(wx,0,wz,BlockId::WOOD);
         for(int y=1;y<=10;++y) {
             world->setBlock(wx,y,wz,BlockId::LEAVES);
-            world->simulation().onRandomTick({wx,y,wz},BlockId::LEAVES,0,remaining);
+            WorldRuntimeFixture::simulation(*world).onRandomTick({wx,y,wz},BlockId::LEAVES,0,remaining);
         }
     }
     if(remaining)throw std::logic_error("leaf selection failed");
     for(int i=0;i<2000 && world->queuedUpdates();++i)
-        world->tickInteractiveBlocks([](const auto&){return false;});
+        world->ticks.tickInteractiveBlocks([](const auto&){return false;});
     SimulationStateHasher state;
     if(report) {
         const auto cold=independentCanopySearches(width);
@@ -424,16 +425,16 @@ void batchModeReplay() {
        chunk->baseSnapshot()[4096*4]!=uint16_t(BlockId::LEAVES))
         throw std::logic_error("restore corrupted generated base");
     auto world=benchmarkWorld();
-    auto blast=world->beginBlockEditBatch(BlockEditMode::Explosion);
+    auto blast=world->edits.beginBlockEditBatch(BlockEditMode::Explosion);
     blast.setBlock({0,10,0},BlockId::STONE);
     if(blast.commit())throw std::logic_error("explosion placed a block");
-    auto single=world->beginBlockEditBatch(BlockEditMode::Normal);
+    auto single=world->edits.beginBlockEditBatch(BlockEditMode::Normal);
     single.setBlock({-1,10,0},BlockId::STONE);
     single.setBlock({0,10,0},BlockId::STONE);
     if(single.commit())throw std::logic_error("normal edit split a group");
     size_t publications = 0;
     world->setTransactionSink([&](auto){ ++publications; });
-    auto group=world->beginBlockEditBatch(BlockEditMode::Atomic);
+    auto group=world->edits.beginBlockEditBatch(BlockEditMode::Atomic);
     group.setBlock({-1,10,0},BlockId::STONE);
     group.setBlock({0,10,0},BlockId::STONE);
     if(!group.commit() || publications!=1)
@@ -454,11 +455,11 @@ uint64_t fluidReplay(int width,bool interrupt) {
     uint64_t changed=0;
     for(uint64_t tick=1;tick<=10000;++tick) {
         if(interrupt) {
-            const auto paused=world->tickFluids(tick,FluidTickBudget{
+            const auto paused=world->ticks.tickFluids(tick,FluidTickBudget{
                 Config::FLUID_UPDATES_PER_TICK,std::chrono::steady_clock::time_point::min()});
             if(paused.examined || paused.changed)throw std::logic_error("expired slice did work");
         }
-        const auto stats=world->tickFluids(tick,FluidTickBudget{});
+        const auto stats=world->ticks.tickFluids(tick,FluidTickBudget{});
         if(stats.examined>Config::FLUID_UPDATES_PER_TICK)
             throw std::logic_error("fluid logical budget exceeded");
         changed+=stats.changed;
@@ -487,7 +488,7 @@ uint64_t bulkReplay(size_t count,bool report=false) {
     });
     while (bulk.remaining()) {
         const auto before=bulk.completed();
-        if (bulk.step(*world)==BulkBlockEdit::Result::Blocked ||
+        if (bulk.step(world->edits)==BulkBlockEdit::Result::Blocked ||
             bulk.completed()<=before || bulk.completed()-before>Config::BULK_EDIT_SLICE)
             throw std::logic_error("bulk cursor stalled or exceeded slice");
     }

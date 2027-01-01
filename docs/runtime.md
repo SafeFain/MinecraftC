@@ -30,14 +30,25 @@ for packaged resources. See [path lookup](building.md#assets-and-user-data).
 
 ## Opening a world
 
-Each dimension owns a [WorldRuntime](../src/world/WorldRuntime.h) that adds
-streaming and presentation to [World](../src/world/World.h) simulation. Player and entity simulation borrow their own
-access interfaces. Entity rendering only receives a light sampler. The
-[world library guide](world-libraries.md) covers independent use and storage.
+[DimensionSimulation](../src/app/DimensionSimulation.cpp) constructs one
+[WorldRuntime](../src/world/WorldRuntime.h) per dimension at a stable address.
+The runtime owns its [World](../src/world/World.h) privately. Player and entity
+simulation borrow distinct interfaces. Entity rendering receives a light sampler.
+The game session exposes read-only scene and diagnostics views.
+See the [migration table](world-libraries.md#migrating-callers) for write operations.
 
-[GameSessionLoading.cpp](../src/app/GameSessionLoading.cpp) coordinates the
-loading screen. [ChunkStreamer](../src/world/ChunkStreamer.cpp) maintains
-interests, prioritizes nearby requests and limits work in flight.
+[GameSessionLoading.cpp](../src/app/GameSessionLoading.cpp) coordinates loading.
+[Interest selection](../src/world/ChunkInterests.cpp) prioritizes nearby requests.
+[Cache I/O](../src/world/ChunkCache.cpp) and [generation](../src/world/ChunkGeneration.cpp)
+have separate in-flight limits. [ChunkStreamer](../src/world/ChunkStreamer.cpp)
+installs completions under the main-thread budget. A world switch waits for its
+own task groups and drains outstanding cache writes while the old store is alive.
+
+[LOD selection](../src/world/LodSelection.cpp) retains fallback coverage until
+near meshes are ready. [Requests](../src/world/LodRequests.cpp) combine cached
+tiles, sampled columns and exact refinements on workers.
+[Residency](../src/world/LodResidency.cpp) checks the epoch and source revision
+before accepting results. GPU upload and release stay on the render thread.
 
 | Stage | Work that can proceed | What the player sees |
 |---|---|---|

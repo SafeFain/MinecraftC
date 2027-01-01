@@ -252,10 +252,10 @@ void WorldSimulation::tickWeather(const WeatherSystem& weather, bool daytime,
                 hasFuel = true;
                 continue;
             }
-            if (!isFlammable(block)) continue;
+            if (!isFlammable(block, m_world.registry())) continue;
             hasFuel = true;
             const uint64_t roll = positionRandom(q, direction + age * 17ULL);
-            if (roll % 300 < burnOdds(block)) {
+            if (roll % 300 < burnOdds(block, m_world.registry())) {
                 m_world.setBlock(q.x, q.y, q.z,
                                  (roll >> 10) % 2 == 0 ? BlockId::FIRE : BlockId::AIR);
             }
@@ -274,7 +274,7 @@ void WorldSimulation::tickWeather(const WeatherSystem& weather, bool daytime,
             for (const glm::ivec3& offset : FACE_OFFSETS) {
                 encouragement = std::max(
                     encouragement, fireEncouragement(m_world.getBlock(
-                        q.x + offset.x, q.y + offset.y, q.z + offset.z)));
+                        q.x + offset.x, q.y + offset.y, q.z + offset.z), m_world.registry()));
             }
             if (encouragement > 0 &&
                 (roll >> 24) % (300 + 20 * age) < encouragement)

@@ -71,7 +71,7 @@ inline int run(const std::filesystem::path& assets) {
     {
         Scene scene(assets,PresentationMode::Unset);
         auto& w=scene.world;
-        const auto tick=[&](){w.tickInteractiveBlocks([](const glm::ivec3&){return false;});scene.step(.05f);};
+        const auto tick=[&](){w.ticks.tickInteractiveBlocks([](const glm::ivec3&){return false;});scene.step(.05f);};
         w.setBlock(3,5,0,BlockId::SAND);
         w.setBlock(3,5,0,BlockId::STONE);
         tick();tick();
@@ -86,17 +86,17 @@ inline int run(const std::filesystem::path& assets) {
         for(int y=2;y<310;++y)w.setBlock(-1,y,0,BlockId::REEDS);
         w.setBlock(-1,1,0,BlockId::AIR);
         require(w.getBlock(-1,309,0)==BlockId::AIR,"iterative plant chain");
-        w.takeSupportDrops();
+        w.effects.takeSupportDrops();
         w.setBlock(1,1,1,BlockId::DIRT);
         w.placePlayerBlock({1,2,1},BlockId::SUNFLOWER_BOTTOM);
         w.setBlock(1,1,1,BlockId::AIR);
-        require(w.getBlock(1,3,1)==BlockId::AIR && w.takeSupportDrops().size()==1,"sunflower drops once");
+        require(w.getBlock(1,3,1)==BlockId::AIR && w.effects.takeSupportDrops().size()==1,"sunflower drops once");
     }
     {
         Scene scene(assets,PresentationMode::Unset);
         scene.world.setBlock(3,6,0,BlockId::ANVIL);
         scene.player.setPosition({3.5,1,.5});
-        for(int i=0;i<2;++i)scene.world.tickInteractiveBlocks([](const glm::ivec3&){return false;});
+        for(int i=0;i<2;++i)scene.world.ticks.tickInteractiveBlocks([](const glm::ivec3&){return false;});
         scene.mobs.update(scene.player,.05f,false,false,false,false);
         require(scene.world.getBlock(3,6,0)==BlockId::AIR&&!scene.mobs.entities().empty(),"Unsupported anvil becomes an authority-owned falling entity");
         auto snapshot=scene.mobs.saveEntities();scene.mobs.clear();scene.mobs.loadEntities(snapshot);
@@ -116,7 +116,7 @@ inline int run(const std::filesystem::path& assets) {
         const auto timers=scene.world.getBlockEntity({1,0,0});
         require(timers&&timers->type==BlockEntityType::Resource&&timers->resourceRemaining>0,"Frosted ice has a durable melt timer");
         scene.player.inventory().armor()[3].clear();
-        for(int i=0;i<121;++i)scene.world.tickInteractiveBlocks([](const glm::ivec3&){return false;});
+        for(int i=0;i<121;++i)scene.world.ticks.tickInteractiveBlocks([](const glm::ivec3&){return false;});
         require(scene.world.getBlock(1,0,0)==BlockId::WATER,"Temporary ice melts back to water");
     }
     {

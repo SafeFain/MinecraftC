@@ -1,5 +1,6 @@
 #pragma once
 
+#include "WorldRuntimeFixture.h"
 #include "app/GameSession.h"
 #include "EntityAiTestRenderer.h"
 #include "entity/EntityPresenter.h"
@@ -114,7 +115,7 @@ struct SessionScenario {
         s.startWorld(path.filename().string(),false,RuntimeClock{}.now());ctx->workers.waitIdle();
         for(const auto& dimension:scenes) {
             auto& model=runtime(s,dimension.first);ctx->workers.waitIdle();
-            for(const auto& saved:dimension.second){auto* chunk=model.world.getChunk(saved.first.x,saved.first.y);
+            for(const auto& saved:dimension.second){auto* chunk=WorldRuntimeFixture::chunk(model.world, saved.first.x,saved.first.y);
                 chunk->loadRawBlocks(saved.second);chunk->generated=true;chunk->lifecycle=Chunk::LifecycleState::Renderable;}
         }
         complete(s);
@@ -191,7 +192,7 @@ struct SessionScenario {
     static WorldRuntime& netherFlat(GameSession& s,DimensionId d) {
         auto& model=runtime(s,d);context(s)->workers.waitIdle();model.world.setThreadPool(nullptr);model.entities.setNaturalSpawningEnabled(false);
         for(int z=-2;z<=2;++z)for(int x=-2;x<=2;++x) {
-            auto* c=model.world.getChunk(x,z);
+            auto* c=WorldRuntimeFixture::chunk(model.world, x,z);
             for(int bz=0;bz<16;++bz)for(int bx=0;bx<16;++bx)for(int y=64;y<74;++y)c->setBlock(bx,y,bz,y==64?BlockId::OBSIDIAN:BlockId::AIR);
             c->generated=true;c->lifecycle=Chunk::LifecycleState::Renderable;
         }
@@ -201,7 +202,7 @@ struct SessionScenario {
         ensureWorld(s);metadata(s,[](auto& value){value.worldSpawn={0,0,0};});
         context(s)->workers.waitIdle();world(s).setThreadPool(nullptr);
         for(int cx=-1;cx<=1;++cx)for(int cz=-1;cz<=1;++cz) {
-            auto* chunk=world(s).getChunk(cx,cz);
+            auto* chunk=WorldRuntimeFixture::chunk(world(s), cx,cz);
             for(int x=0;x<16;++x)for(int z=0;z<16;++z)chunk->setBlock(x,0,z,BlockId::STONE);
             chunk->generated=true;chunk->lifecycle=Chunk::LifecycleState::Renderable;
         }
@@ -217,7 +218,7 @@ struct SessionScenario {
     }
     static WorldRuntime& pluginDimension(GameSession& s,DimensionId id) {
         auto& model=runtime(s,id);context(s)->workers.waitIdle();model.world.setThreadPool(nullptr);
-        for(int x=-1;x<=1;++x)for(int z=-1;z<=1;++z){auto* c=model.world.getChunk(x,z);c->generated=true;c->lifecycle=Chunk::LifecycleState::Renderable;}
+        for(int x=-1;x<=1;++x)for(int z=-1;z<=1;++z){auto* c=WorldRuntimeFixture::chunk(model.world, x,z);c->generated=true;c->lifecycle=Chunk::LifecycleState::Renderable;}
         return model.world;
     }
     static void setTerrainReady(GameSession& s,bool ready) {
@@ -228,14 +229,14 @@ struct SessionScenario {
     static void pluginHostLoading(GameSession& s,bool loading) {setTerrainReady(s,!loading);}
     static void fishingPond(GameSession& s,GameMode mode) {
         ensureWorld(s);context(s)->workers.waitIdle();world(s).setThreadPool(nullptr);world(s).streaming.update({8.5,65,1.5},1);
-        auto* c=world(s).getChunk(0,0);c->generated=true;c->lifecycle=Chunk::LifecycleState::Renderable;
+        auto* c=WorldRuntimeFixture::chunk(world(s), 0,0);c->generated=true;c->lifecycle=Chunk::LifecycleState::Renderable;
         for(int z=0;z<16;++z)for(int x=0;x<16;++x){c->setBlock(x,62,z,BlockId::STONE);c->setBlock(x,63,z,BlockId::WATER);c->setBlock(x,64,z,BlockId::WATER);}
         player(s).setPosition({8.5,65,1.5});player(s).configureRules(mode,Difficulty::Peaceful);
         s.inventory().slot(0)={ItemId::FISHING_ROD,1,63};s.setSelectedSlot(0);
     }
     static void tickFishing(GameSession& s,float dt) {s.updateFishing(dt);}
     static void tickFishingDrops(GameSession& s,float dt) {entities(s).update(player(s),dt,true,true,true,true,false,false,0);}
-    static void retireFishingPond(GameSession& s) {world(s).getChunk(0,0)->lifecycle=Chunk::LifecycleState::Warm;}
+    static void retireFishingPond(GameSession& s) {WorldRuntimeFixture::chunk(world(s), 0,0)->lifecycle=Chunk::LifecycleState::Warm;}
     static std::string replicaLoadingDiagnostic(const GameSession& s) {const auto p=s.loadingSnapshot();return "phase="+std::to_string(int(p.phase))+" "+s.lanError();}
     static void emitLanEvent(GameSession& s,Lan::GameEvent event) {
         for(const auto& peer:context(s)->host.peers()) {

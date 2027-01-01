@@ -1,4 +1,5 @@
 #include "app/CommandExecutor.h"
+#include "world/WorldRuntime.h"
 
 #include "app/DimensionSimulation.h"
 #include "app/GuestRegistry.h"

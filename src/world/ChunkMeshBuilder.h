@@ -431,9 +431,9 @@
                         shape != RenderShape::Button && shape != RenderShape::Boxes)
                         continue;
                     const auto torch = torchFace(id);
-                    BlockCollisionBoxes geometry = blockModelBoxes(id);
+                    BlockCollisionBoxes geometry = blockModelBoxes(id, registry);
                     if(const auto state=Redstone::blockState(id);state && state->kind==Redstone::Kind::Dust) {
-                        const auto connections=Redstone::connections({chunkWorldX+x,y,chunkWorldZ+z},state->alternate,[&](Redstone::Position p){
+                        const auto connections=Redstone::connections({chunkWorldX+x,y,chunkWorldZ+z},state->alternate,registry,[&](Redstone::Position p){
                             const int lx=p.x-chunkWorldX,lz=p.z-chunkWorldZ;
                             if(lx>=0 && lx<Config::CHUNK_SIZE_X && lz>=0 && lz<Config::CHUNK_SIZE_Z && Config::isValidWorldY(p.y))return static_cast<BlockId>(blocks[localIdx(lx,p.y,lz)]);
                             return getNeighbor(p.x,p.y,p.z);
@@ -441,7 +441,7 @@
                         geometry=Redstone::wireGeometry(connections);
                     }
                     ArchitecturalBlockState architecture;
-                    decodeArchitecturalBlock(id, architecture);
+                    decodeArchitecturalBlock(id, architecture, registry);
                     const glm::vec2 sampled = normalizedLight(x, y, z);
                     auto neighborOccludes = [&](FaceDir face,
                                                 const BlockCollisionBox& box) {
@@ -461,7 +461,7 @@
                         if ((!neighbor.solid && neighbor.shape!=RenderShape::Boxes) ||
                             neighbor.layer != RenderLayer::Opaque) return false;
                         const BlockCollisionBoxes neighborBoxes =
-                            blockModelBoxes(neighborId);
+                            blockModelBoxes(neighborId, registry);
                         const size_t neighborCount = std::min<size_t>(
                             neighborBoxes.count, neighborBoxes.boxes.size());
                         const int normalAxis = face == FaceDir::TOP ||
@@ -673,7 +673,7 @@
                         }
                     };
                     if(shape==RenderShape::Boxes) {
-                        for(const auto& surface:blockModelFaces(id))emitBoxFace(0,surface.face,&surface.box);
+                        for(const auto& surface:blockModelFaces(id, registry))emitBoxFace(0,surface.face,&surface.box);
                     } else {
                         for (uint8_t box = 0; box < geometry.count; ++box)
                             for (FaceDir face : {FaceDir::TOP, FaceDir::BOTTOM,
@@ -709,7 +709,7 @@
                         // once the adjacent chunk is published.
                         return std::max(0.0f, fluidCornerHeight(
                             {chunkWorldX + cornerX, y, chunkWorldZ + cornerZ},
-                            lava, fluidSample, fluidAvailable));
+                            lava, fluidSample, fluidAvailable, registry));
                     };
                     const float h00 = cornerHeight(x, z);
                     const float h10 = cornerHeight(x + 1, z);
@@ -725,7 +725,7 @@
                         static_cast<uint8_t>(std::round(light*15.0f)));
                     const glm::vec2 flow = fluidFlowVector(
                         {chunkWorldX + x, y, chunkWorldZ + z}, lava,
-                        fluidSample, fluidAvailable);
+                        fluidSample, fluidAvailable, registry);
                     auto emit = [&](FaceDir face, const glm::vec3 (&positions)[4]) {
                         const unsigned int base = static_cast<unsigned int>(vertices.size());
                         glm::vec2 uv[4] = {{1,1},{1,0},{0,0},{0,1}};
@@ -838,7 +838,7 @@
                     emitCrossPlane(fx + 0.88f, fz + 0.12f,
                                    fx + 0.12f, fz + 0.88f, fy, sky, props);
                     if (isCrystalCluster(id)) {
-                        const auto face = Redstone::Face(*attachmentFace(id));
+                        const auto face = Redstone::Face(*attachmentFace(id, registry));
                         const glm::vec3 origin(fx,fy,fz);
                         for (size_t i = first; i < vertices.size(); ++i) {
                             auto& vertex = vertices[i];

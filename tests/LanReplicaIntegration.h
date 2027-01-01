@@ -166,7 +166,7 @@ inline int run(const std::filesystem::path& assets) {
             "close follows the confirmed place without losing or duplicating held contents");
     guest.player.setPosition({.5, 1.01, .5}); guest.player.setOrientation(0, 0);
     SessionScenario::world(host).setBlock(0, 2, 2, BlockId::CHEST);
-    auto* chest = SessionScenario::world(host).getBlockEntity({0, 2, 2});
+    auto* chest = WorldRuntimeFixture::entity(SessionScenario::world(host), {0, 2, 2});
     require(chest != nullptr, "shared chest fixture exists");
     chest->chest[0] = {ItemId::EMERALD, 2, 0};
     client.openInventoryWindow(InventoryWindowKind::Container, {0, 2, 2});
@@ -371,7 +371,7 @@ inline int run(const std::filesystem::path& assets) {
     const auto previousCoarseHandle=oldCoarse->renderHandle;
     // A gameplay edit occurs after the host loads the saved column, not on an
     // ungenerated placeholder that still reads AIR before its overrides apply.
-    auto* loadedCoarse = SessionScenario::world(host).getChunk(coarse->x * 2, coarse->z * 2);
+    auto* loadedCoarse = WorldRuntimeFixture::chunk(SessionScenario::world(host), coarse->x * 2, coarse->z * 2);
     loadedCoarse->setBlock(1,101,1,BlockId::DIAMOND_ORE);
     loadedCoarse->generated = true; loadedCoarse->lifecycle = Chunk::LifecycleState::Renderable;
     SessionScenario::world(host).setBlock(coarseX, 101, coarseZ, BlockId::AIR);
@@ -441,7 +441,7 @@ inline int run(const std::filesystem::path& assets) {
             client.metadata().activeDimension == DimensionId::Overworld, "guest respawn returns to Overworld with a fresh stream epoch");
     // The retained fixture uses no generator; supply its full requested near target.
     for (int z = -2; z <= 2; ++z) for (int x = -2; x <= 2; ++x) {
-        auto* chunk = SessionScenario::world(host).getChunk(x,z);
+        auto* chunk = WorldRuntimeFixture::chunk(SessionScenario::world(host), x,z);
         if (!chunk->generated.load()) {
             for (int lz = 0; lz < 16; ++lz) for (int lx = 0; lx < 16; ++lx) chunk->setBlock(lx,0,lz,BlockId::STONE);
             chunk->generated = true; chunk->lifecycle = Chunk::LifecycleState::Renderable;

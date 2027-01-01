@@ -115,7 +115,7 @@ inline int run(const std::filesystem::path& assets) {
         Scene source(assets),target(assets);
         target.world.resetForNewSeed(7,WorldType::Superflat,DimensionId::Nether);
         for(int z=-3;z<=3;++z)for(int x=-3;x<=3;++x) {
-            auto* chunk=target.world.getChunk(x,z);
+            auto* chunk=WorldRuntimeFixture::chunk(target.world, x,z);
             for(int bz=0;bz<16;++bz)for(int bx=0;bx<16;++bx)chunk->setBlock(bx,0,bz,BlockId::OBSIDIAN);
             chunk->generated=true;
         }
