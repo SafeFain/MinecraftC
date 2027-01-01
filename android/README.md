@@ -120,10 +120,7 @@ the installation code without changing the core `1.4.0`. See the root
 [version rules](../docs/releasing.md) for channel ordering,
 numbering limits and the shared mobile version-code formula.
 
-GitHub Actions builds the same unsigned arm64 release APK on every workflow run.
-Only a pushed tag exactly matching `v<VERSION>` publishes it as
-`MinecraftC-<version>-android-arm64-unsigned.apk` alongside the other platform
-packages, after all platform jobs pass. For example, `v1.4.0-beta.1` publishes
-`MinecraftC-1.4.0-beta.1-android-arm64-unsigned.apk` as a GitHub prerelease.
-Alpha/beta/rc are prereleases; `release` is a normal release. Branch pushes and
-manual workflow runs build without publishing.
+PR and manual builds produce `MinecraftC-<version>-android-arm64-unsigned.apk`.
+For example, download `MinecraftC-1.4.0-beta.1-android-arm64-unsigned.apk` from
+the CI artifacts for that build. Only a stable `-release` bump merged into
+`main` from this repository publishes the tested APK with the other packages.

@@ -136,21 +136,46 @@ commit or PR. Never publish private task records or credentials.
   Expect `version`, `linux`, `Windows x86_64`, `Windows arm64`, `macos-universal`,
   `ios-arm64` and `android-arm64` to pass on PRs. The post-merge `release` job
   must stay outside required PR checks. See [release rules](releasing.md).
+- Before handoff, fetch `origin/main` and confirm that the tested base is still
+  current. If it advanced, follow the [concurrent PR rules](releasing.md#concurrent-prs).
+  Update the task branch with a normal merge of `origin/main` when safe.
+  Preserve unrelated edits and stop on ambiguous conflicts. Repeat this check
+  when resuming a pending PR. A green run on an old base can be stale.
 - Once verified, report the PR URL, head, checks and remaining risks. Set the
   task to **awaiting user merge** and checkpoint it. The user decides whether
   and when to squash merge. Never merge, enable auto-merge or bypass review
   on the strength of green CI. A new push requires fresh validation.
 - After confirming the PR merged, record the merge SHA. For stable version bumps,
-  verify publication separately and report any failure. Fetch and fast-forward
-  local `main` only when safe. Preserve divergent commits and report them.
-  GitHub may delete the merged head branch if configured by the owner.
+  verify publication separately and report any failure. Perform the
+  [local cleanup](#automatic-cleanup-after-merge) before archiving.
   A closed, unmerged PR must be recorded as such. Follow
   [completion and rotation](#complete-and-rotate) for the actual outcome.
 
 Direct pushes to `main` are outside this workflow. Rebase, reset, force pushes,
-manual branch deletion, manual tags or releases and repository settings changes require
-separate explicit user authorization. A request to push or open a PR never
+branch deletion outside the cleanup below, manual tags or releases and repository
+settings changes require separate explicit user authorization. A request to push or open a PR never
 authorizes merging it. Respect explicit exclusions and local-only requests.
+
+### Automatic cleanup after merge
+
+After the user merges, automatically clean up only the verified local task
+branch. GitHub handles remote branch deletion independently.
+
+1. Verify the repository, merged state, base `main`, head branch, final head SHA
+   and merge commit with `gh`. A closed PR or a missing remote branch alone
+   is insufficient. Fetch `origin` and prune only stale remote-tracking branches.
+2. Check `git status --short --branch`, untracked files and `git worktree list`.
+   Stop and report if the worktree is dirty, another task is checked out, a
+   required branch is in use elsewhere, local `main` has unique commits or any
+   evidence is uncertain. Preserve work and branches. Never auto-stash or reset.
+3. Confirm the merge commit is an ancestor of `origin/main`. Switch to `main`,
+   run `git merge --ff-only origin/main` and verify the two tips match.
+4. Recheck that the local task tip equals the merged PR head SHA. Prefer
+   `git branch -d`. If squash merging prevents normal deletion, `git branch -D`
+   is authorized only for that same branch when its tree also matches the merge
+   commit. Never delete `main`, other branches, remote branches, tags or worktrees.
+5. Verify a clean status and synchronized `main`. Record the result and any
+   retained branches in task history. Preserve ignored files, caches and backups.
 
 ## Historical evidence gaps
 
