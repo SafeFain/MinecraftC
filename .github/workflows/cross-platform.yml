@@ -2,9 +2,10 @@ name: Cross-platform build and release
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
     tags: ['v*']
   pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       cxx_modules:

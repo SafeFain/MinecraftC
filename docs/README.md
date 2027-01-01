@@ -53,7 +53,7 @@ examples. Links into source, test fixtures and CI configuration require a checko
 - [GI measurement](gi-performance.md) · [GI smoke](vulkan-gi-smoke.md) ·
   [Cloud LOD smoke](vulkan-cloud-lod-smoke.md)
 - [Build caching and mobile CI](building.md#ci-compilation-cache) ·
-  [Versioning and releases](releasing.md) · [Local task workflow](task-workflow.md)
+  [Versioning and releases](releasing.md) · [Task workflow and pull requests](task-workflow.md)
 
 ## Assets and third-party components
 

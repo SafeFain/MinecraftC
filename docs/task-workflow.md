@@ -1,7 +1,7 @@
 # Recoverable Task Workflow
 
 These rules complement AGENTS.md. Task state and evidence remain local under the
-existing ignore rules; automatic local Git commits follow the completion policy below.
+existing ignore rules. Follow the [branch and PR policy](#git-completion-policy) below.
 
 ## Start or resume
 
@@ -13,7 +13,7 @@ existing ignore rules; automatic local Git commits follow the completion policy 
    files, risks, checks and completion criteria; record the matching objective,
    actual state and next actions in PROGRESS.md and TASKS.md.
 4. Record the current user instruction and its authorized scope. Apply the Git
-   completion policy; do not infer permission to rebase, reset, delete branches or delete documents.
+   completion policy before editing. Do not infer permission to delete documents.
 5. Save a checkpoint before substantive code edits:
 
 ```bash
@@ -53,12 +53,18 @@ Snapshots reflect their actual capture time; never fabricate earlier checkpoints
 
 ## Complete and rotate
 
+For a PR, wait for confirmed merge or an explicit decision to close the work.
+Keep an open PR awaiting the user's decision out of completed history. If a new
+task starts meanwhile, checkpoint the pending task and preserve its branch, PR,
+head and status in a deferred TASKS.md entry. Resume it when the outcome is known.
+For local-only work, finish after the applicable local checks.
+
 1. Run the applicable configuration, build, complete CTest, difference checks and
    real Vulkan smoke for renderer/UI work. Report warnings and unrun checks separately.
 2. Check every completion criterion against the actual implementation and evidence.
    Mark PROGRESS.md completed and save a final-validation checkpoint.
 3. Create one `docs/tasks/archive/YYYY-MM-DD-short-task-name.md` containing:
-   - Status, start/completion dates, related commits and branch.
+   - Status, start/completion dates, related commits, branch and any PR URL and outcome.
    - Goal, final implementation, meaningful changed files and lasting decisions.
    - Useful rejected approaches, actual check commands/results, warnings and limits.
 4. Unknown historical values must say `未记录` / `not recorded`. A filename date,
@@ -79,23 +85,66 @@ It is an explicit local-workspace tool, not a CI dependency on ignored context f
 
 ## Git completion policy
 
-- The user authorizes an automatic local commit once all goals in the current
-  requested scope are complete, required validation has passed, and task records
-  have been finalized. No additional confirmation is needed under these conditions.
-- Completion means the entire user objective, including all stages and subtasks,
-  not merely one turn, one task execution, a checkpoint, or a partial deliverable.
-  Do not commit when work is paused, interrupted, blocked, or still has unfinished
-  goals or required checks. Preserve changes and recovery checkpoints.
-- Include user changes as well as agent changes in the completion commit, including
-  pre-existing tracked modifications and non-ignored untracked files. Preserve their
-  contents; do not discard or rewrite user work to prepare the commit. Existing
-  ignore rules for local task records and generated files continue to apply.
-- Inspect the complete staged changes and current branch before committing.
-  If the commit fails, retain local work and report the exact remaining limitation.
-- Do not push automatically. Push only when the user explicitly requests it.
-- Rebase, reset, branch deletion, force pushes, tags and releases require separate
-  explicit authorization. More specific user instructions such as “do not commit”
-  or an explicit exclusion of files override automatic completion behavior.
+Use one short-lived branch and one pull request per task. The user authorizes
+the following steps for repository changes unless they give narrower instructions.
+Read-only requests and changes confined to ignored local files need no branch,
+commit or PR. Never publish private task records or credentials.
+
+### Start a task branch
+
+- Inspect local status, staged and unstaged changes, untracked files, remotes,
+  recent history and open PRs. For GitHub reads use GitHub CLI (`gh`) first.
+  If unavailable for that check, use the GitHub skill or fetch the relevant page.
+- Fetch the target branch. Create a task branch from current `origin/main` or
+  resume the branch for this task. Use a descriptive name such as `feat/terrain-lod`,
+  `fix/world-save`, `refactor/streaming`, `perf/meshing`, `docs/controls`,
+  `test/lighting`, `ci/builds`, `chore/dependencies` or `hotfix/startup`.
+- Keep unrelated local commits and edits intact. If switching would mix or
+  overwrite work, isolate the task in a separate worktree and keep the local
+  task records available. Never move local `main` backwards to match the remote.
+
+### Commit and publish
+
+1. Make focused local commits at verified milestones, including fixes during CI.
+   A commit does not close a task. Review the branch, staged diff and
+   `git diff --cached --check` each time. Stage only task-related changes,
+   including relevant user edits. Preserve unrelated staged and unstaged work.
+2. Before publishing, run the applicable [local checks](development.md#validation-and-tools),
+   `python3 tools/task_state.py check` and `git diff --check`. Inspect the full
+   `git log origin/main..HEAD` and `git diff origin/main...HEAD` for scope.
+3. Push only the named task branch to the intended remote with a normal push.
+   Open a PR targeting `main` with `gh pr create`, or update the existing PR
+   for that branch. Include purpose, scope, checks run, skips, risks and any
+   outstanding decisions. Record the PR URL and head SHA in local progress.
+   No additional permission is needed for these steps.
+
+### Check CI and hand off
+
+- Inspect the current PR head and all expected checks with `gh pr view` and
+  `gh pr checks`. Watch until they finish. Inspect failures with
+  `gh run view <run-id> --log-failed`. Fix in-scope failures, retest locally,
+  commit and push to the same branch, then check the new head. Do not weaken
+  tests, change protections or bypass CI. Report missing jobs, unresolved
+  failures and external blockers with links. Keep blocked tasks recoverable.
+- The [cross-platform workflow](../.github/workflows/cross-platform.yml) runs
+  on PRs targeting `main`, pushes to `main`, `v*` tag pushes and manual dispatch.
+  Expect `version`, `linux`, `Windows x86_64`, `Windows arm64`, `macos-universal`,
+  `ios-arm64` and `android-arm64` to pass on PRs. The tag-only `release` job
+  is excluded from required PR checks. See [release rules](releasing.md).
+- Once verified, report the PR URL, head, checks and remaining risks. Set the
+  task to **awaiting user merge** and checkpoint it. The user decides whether
+  and when to squash merge. Never merge, enable auto-merge or bypass review
+  on the strength of green CI. A new push requires fresh validation.
+- After confirming the PR merged, record the merge SHA. Fetch and fast-forward
+  local `main` only when safe. Preserve divergent commits and report them.
+  GitHub may delete the merged head branch if configured by the owner.
+  A closed, unmerged PR must be recorded as such. Follow
+  [completion and rotation](#complete-and-rotate) for the actual outcome.
+
+Direct pushes to `main` are outside this workflow. Rebase, reset, force pushes,
+manual branch deletion, tags, releases and repository settings changes require
+separate explicit user authorization. A request to push or open a PR never
+authorizes merging it. Respect explicit exclusions and local-only requests.
 
 ## Historical evidence gaps
 
