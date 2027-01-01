@@ -1,0 +1,39 @@
+name: Publish merged stable version
+
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+    paths: [VERSION]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare the merged version with its first parent
+        id: version
+        run: |
+          git show HEAD^1:VERSION > "$RUNNER_TEMP/previous-version"
+          cmake -DPREVIOUS_VERSION_FILE="$RUNNER_TEMP/previous-version" -P tools/ci_version.cmake
+      - name: Publish packages from the matching successful PR build
+        if: steps.version.outputs.changed == 'true' && steps.version.outputs.channel == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: python3 tools/publish_release.py

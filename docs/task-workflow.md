@@ -109,7 +109,9 @@ commit or PR. Never publish private task records or credentials.
    A commit does not close a task. Review the branch, staged diff and
    `git diff --cached --check` each time. Stage only task-related changes,
    including relevant user edits. Preserve unrelated staged and unstaged work.
-2. Before publishing, run the applicable [local checks](development.md#validation-and-tools),
+2. Before final validation, apply the [per-task version bump](releasing.md) once.
+   State the version in the PR and whether merging it will publish a stable release.
+   Before publishing the branch, run the applicable [local checks](development.md#validation-and-tools),
    `python3 tools/task_state.py check` and `git diff --check`. Inspect the full
    `git log origin/main..HEAD` and `git diff origin/main...HEAD` for scope.
 3. Push only the named task branch to the intended remote with a normal push.
@@ -127,23 +129,26 @@ commit or PR. Never publish private task records or credentials.
   tests, change protections or bypass CI. Report missing jobs, unresolved
   failures and external blockers with links. Keep blocked tasks recoverable.
 - The [cross-platform workflow](../.github/workflows/cross-platform.yml) runs
-  on PRs targeting `main`, `v*` tag pushes and manual dispatch. Merging a PR
-  into `main` does not trigger another build.
+  on PRs targeting `main` and manual dispatch. Neither branch nor tag pushes
+  trigger builds. Only a merged `-release` increase publishes the tested packages.
+  The [publisher](../.github/workflows/release.yml) skips alpha, beta and rc.
+  Continue bumping and validating those versions without creating tags or releases.
   Expect `version`, `linux`, `Windows x86_64`, `Windows arm64`, `macos-universal`,
-  `ios-arm64` and `android-arm64` to pass on PRs. The tag-only `release` job
-  is excluded from required PR checks. See [release rules](releasing.md).
+  `ios-arm64` and `android-arm64` to pass on PRs. The post-merge `release` job
+  must stay outside required PR checks. See [release rules](releasing.md).
 - Once verified, report the PR URL, head, checks and remaining risks. Set the
   task to **awaiting user merge** and checkpoint it. The user decides whether
   and when to squash merge. Never merge, enable auto-merge or bypass review
   on the strength of green CI. A new push requires fresh validation.
-- After confirming the PR merged, record the merge SHA. Fetch and fast-forward
+- After confirming the PR merged, record the merge SHA. For stable version bumps,
+  verify publication separately and report any failure. Fetch and fast-forward
   local `main` only when safe. Preserve divergent commits and report them.
   GitHub may delete the merged head branch if configured by the owner.
   A closed, unmerged PR must be recorded as such. Follow
   [completion and rotation](#complete-and-rotate) for the actual outcome.
 
 Direct pushes to `main` are outside this workflow. Rebase, reset, force pushes,
-manual branch deletion, tags, releases and repository settings changes require
+manual branch deletion, manual tags or releases and repository settings changes require
 separate explicit user authorization. A request to push or open a PR never
 authorizes merging it. Respect explicit exclusions and local-only requests.
 

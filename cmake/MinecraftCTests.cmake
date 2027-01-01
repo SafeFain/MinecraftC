@@ -49,6 +49,8 @@ if(BUILD_TESTING)
                 "${CMAKE_BINARY_DIR}/minecraftc-module-headers.tsv")
     minecraftc_add_test(NAME module_boundary_guard_mutations
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_module_boundaries.py)
+    minecraftc_add_test(NAME merged_pr_release
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_publish_release.py)
     minecraftc_add_test(NAME numbered_prerelease_versions
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_project_version.py
                 --cmake ${CMAKE_COMMAND})
