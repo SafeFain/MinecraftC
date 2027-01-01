@@ -169,6 +169,7 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
     struct ModelBatch {
         uint32_t model=0, primitive=0, page=0, first=0, count=0;
         bool blended=false, viewModel=false;
+        RenderMaterialHandle skinMaterial{};
     };
     struct ModelPassSubmission {
         model::ModelDraw draw;

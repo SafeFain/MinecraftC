@@ -3,6 +3,7 @@
 #include "model/GltfLoader.h"
 #include "plugins/PluginManager.h"
 #include "ui/PluginMenu.h"
+#include "ui/SkinMenu.h"
 #include "app/Application.h"
 #include "renderer/StartupAnimation.h"
 #include "app/ApplicationInputController.h"
@@ -218,6 +219,7 @@ private:
     Window      m_window;
     std::unique_ptr<VulkanRenderer> m_renderer;
     GameSession m_session;
+    std::unique_ptr<Skins::Library> m_skins;
     Platform::LanDiscovery m_lanDiscovery;
     GameScenePresenter m_scene;
     GameUiController m_ui;
@@ -632,6 +634,14 @@ private:
         };
 
         m_ui.menuCallbacks.onOpenSettings = [this] { openSettings(); };
+
+        m_skins=std::make_unique<Skins::Library>(m_paths.dataRoot);
+        m_session.setLocalSkin(m_skins->active());
+        m_ui.menuCallbacks.onOpenSkins=[this] {
+            m_flow.openSubmenu(std::make_unique<SkinMenu>(*m_skins,m_ui.localization,&m_clipboard,
+                [this]{m_flow.closeSubmenu();},[this]{m_session.setLocalSkin(m_skins->active());},
+                Platform::pickSkin));
+        };
 
         // ── Show main menu ────────────────────────────────────────────
         m_flow.showMainMenu();

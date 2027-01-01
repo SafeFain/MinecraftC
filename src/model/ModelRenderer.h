@@ -1,6 +1,7 @@
 #pragma once
 
 #include "model/ModelAnimation.h"
+#include "renderer/RenderHandles.h"
 #include "model/GltfLoader.h"
 #include "renderer/RenderEnvironment.h"
 #include "world/BlockLightLogic.h"
@@ -35,6 +36,7 @@ struct ModelDraw {
     glm::vec3 accent{1};
     bool attacking=false;
     bool viewModel=false;
+    RenderMaterialHandle skinMaterial{};
 };
 
 class IModelRenderBackend {

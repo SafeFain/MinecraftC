@@ -1,4 +1,5 @@
 #include "player/PlayerRenderer.h"
+#include "player/SkinGeometry.h"
 
 #include "debug/Log.h"
 #include "model/AnimationGraph.h"
@@ -11,6 +12,51 @@
 #include <stdexcept>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+
+model::ModelHandle PlayerRenderer::uploadSkinRig(const EntityModelRegistry& registry,
+                                                 model::ModelRenderer& renderer,bool slim) {
+    auto asset=std::make_shared<model::ModelAsset>(*registry.playerDefinition()->asset);
+    auto& mesh=asset->primitives.at(0);
+    auto& material=asset->materials.at(mesh.material);
+    material.alphaMode=model::AlphaMode::Mask;
+    material.alphaCutoff=.5f;
+    mesh.vertices.clear();
+    mesh.indices.clear();
+    mesh.boundsMin=glm::vec3(10);
+    mesh.boundsMax=glm::vec3(-10);
+    const auto& joints=asset->skins.at(0).joints;
+    for(int part=0;part<Skins::Count;++part) {
+        const auto bone=std::find_if(joints.begin(),joints.end(),[&](int i) {
+            return asset->nodes.at(i).name==Skins::joints[part];
+        });
+        if(bone==joints.end()) throw std::runtime_error("Missing player skin joint");
+        for(bool outer:{false,true}) for(int side=0;side<6;++side) {
+            auto f=Skins::surface(part,side,outer,slim);
+            const auto base=static_cast<uint32_t>(mesh.vertices.size());
+            for(glm::vec2 corner:{glm::vec2(0,0),glm::vec2(1,0),glm::vec2(1,1),glm::vec2(0,1)}) {
+                model::Vertex v;
+                v.position=f.origin+f.across*corner.x+f.down*corner.y;
+                v.normal=f.normal;
+                v.uv=(glm::vec2(f.uv.x,f.uv.y)+corner*glm::vec2(f.uv.w,f.uv.h))/64.f;
+                v.joints.x=static_cast<uint32_t>(bone-joints.begin());
+                mesh.vertices.push_back(v);
+                mesh.boundsMin=glm::min(mesh.boundsMin,v.position);
+                mesh.boundsMax=glm::max(mesh.boundsMax,v.position);
+            }
+            if(glm::dot(glm::cross(f.across,f.down),f.normal)>0)
+                mesh.indices.insert(mesh.indices.end(),{base,base+1,base+2,base,base+2,base+3});
+            else mesh.indices.insert(mesh.indices.end(),{base,base+2,base+1,base,base+3,base+2});
+        }
+    }
+    return renderer.upload(asset);
+}
+
+void PlayerRenderer::queue(IGameRenderer& renderer,model::ModelDraw draw) const {
+    draw.model=m_skinRig?m_skinRig:m_definition->handle;
+    draw.skinMaterial=m_skinMaterial;
+    draw.instance=&m_actor.instance;
+    renderer.modelRenderer().queue(draw);
+}
 
 void PlayerRenderer::bind(const EntityModelRegistry& registry) {
     *this = PlayerRenderer{};
@@ -158,7 +204,7 @@ PlayerHandTransforms PlayerRenderer::renderThirdPerson(
             glm::rotate(glm::mat4(1), glm::radians(90.0f),
                         glm::vec3(0, 0, 1));
     }
-    m_actor.queue(*m_definition, renderer.modelRenderer(), {.transform=world, .light=light});
+    queue(renderer, {.transform=world, .light=light});
     renderer.flushModels(viewProjection);
     PlayerHandTransforms hands;
     if (m_right.hand >= 0) hands.right = world * pose.global[m_right.hand];
@@ -207,6 +253,6 @@ void PlayerRenderer::renderFirstPerson(IGameRenderer& renderer, const glm::mat4&
     if (left) place(m_left, *left);
     m_actor.compose(*m_definition);
     if (light.sky < 0) light = {1,0};
-    m_actor.queue(*m_definition, renderer.modelRenderer(), {.light=light, .viewModel=true});
+    queue(renderer, {.light=light, .viewModel=true});
     renderer.flushModels(projection);
 }

@@ -278,6 +278,7 @@ void MainMenu::rebuildButtons() {
         m_buttons.emplace_back(m_localization.format("menu.home.language",
                                {std::string(languageNativeName(m_settings.language))}),
                                [this]() { showLanguage(); });
+        if(m_callbacks.onOpenSkins) m_buttons.emplace_back(m_localization.text("skin.title"),m_callbacks.onOpenSkins);
         if(m_callbacks.onOpenPlugins) m_buttons.emplace_back(m_localization.text("plugins.title"),m_callbacks.onOpenPlugins);
         m_buttons.emplace_back(m_localization.text("menu.home.quit"), m_callbacks.onQuit);
         m_buttons.emplace_back(m_localization.text("menu.home.about"),

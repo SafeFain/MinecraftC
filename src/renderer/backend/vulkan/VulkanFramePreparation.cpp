@@ -280,10 +280,11 @@ void VulkanRenderer::Impl::prepareModelBuffer() {
             const auto& last=modelBatches.back();
             merge=last.model==draw.model.value && last.primitive==static_cast<uint32_t>(binding.primitive) &&
                 last.page==pageIndex && last.first+last.count==first && last.blended==item.blend && last.viewModel==draw.viewModel &&
+                last.skinMaterial==draw.skinMaterial &&
                 page.instances.back().indices.z==instance.indices.z;
         }
         if(merge) ++modelBatches.back().count;
-        else modelBatches.push_back({draw.model.value,static_cast<uint32_t>(binding.primitive),pageIndex,first,1,item.blend,draw.viewModel});
+        else modelBatches.push_back({draw.model.value,static_cast<uint32_t>(binding.primitive),pageIndex,first,1,item.blend,draw.viewModel,draw.skinMaterial});
         page.instances.push_back(instance);
     };
     for(const auto& item:opaque) append(item);
