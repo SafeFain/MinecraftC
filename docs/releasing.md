@@ -2,10 +2,18 @@
 
 The root `VERSION` file is the single version source. It uses
 `X.Y.Z-alpha|beta|rc|release`, with an optional `.N` after alpha, beta, or rc
-(for example `1.4.0-beta.2`). The core version can stay at `1.4.0` across any
-number of commits; increase the channel iteration only when you want to identify
-a new prerelease. Iterations run from 1 to 999. Existing unnumbered versions
-remain supported; `release` does not take an iteration.
+(for example `1.4.0-beta.2`). Each task that produces a PR increments
+`VERSION` once, before final validation. This includes documentation and CI tasks.
+Keep fixes, retries and follow-up commits on that PR at the same version.
+
+- For alpha, beta or rc, increment the iteration, for example `1.5.0-rc.1` to
+  `1.5.0-rc.2`. Start an unnumbered prerelease at `.1`. Iterations run through 999.
+- For a stable release, increment the patch, for example `1.5.0-release` to
+  `1.5.1-release`. Stable releases have no iteration.
+- Compare with current `origin/main` before merging. If another PR has claimed
+  that version, update the branch and validate the next available version.
+  Respect an explicit version requested by the owner. Ask before changing channels
+  or exceeding the supported range. Read-only and local-only work needs no bump.
 
 | VERSION | Runtime display | Release tag | GitHub release type |
 |---|---|---|---|
@@ -14,15 +22,33 @@ remain supported; `release` does not take an iteration.
 | `1.4.0-rc.1` | `1.4.0-RC.1` | `v1.4.0-rc.1` | Prerelease |
 | `1.4.0-release` | `1.4.0-Release` | `v1.4.0-release` | Release |
 
-CMake, Android/iOS/macOS metadata, runtime output, package names, and release CI
-all derive from this file. Pull requests targeting `main` and manual
-runs build and test. Updates to an open PR run CI through the pull request
-event. Branch pushes, including merges into `main`, trigger no separate build. See the
-[branch and PR policy](task-workflow.md#git-completion-policy).
-Desktop CI continues to run CTest. A `v*` tag push publishes all
-platform packages only if the tag exactly matches `v<VERSION>` and every platform
-job passes. Manual runs do not publish, including runs on a tag. Package filenames include the full version
-(for example `MinecraftC-1.4.0-beta.2-linux-x86_64.tar.gz`).
+## Automatic publication
+
+CMake, mobile metadata, runtime output and package names derive from `VERSION`.
+The [build workflow](../.github/workflows/cross-platform.yml) runs on PRs targeting
+`main` and on manual dispatch. It checks for version regressions and records
+the tested merge tree for a bump. Branch and tag pushes do not trigger it.
+
+The owner controls publication by merging the version PR. The separate
+[publisher](../.github/workflows/release.yml) runs for merged, same-repository
+PRs targeting `main` that change `VERSION`. It compares the version code with
+the first parent of the actual merge. An unchanged version, a closed unmerged
+PR or a manual build cannot publish.
+
+- The publisher matches the successful PR workflow by repository, head SHA,
+  PR number and Git tree. The squash commit can have a different commit ID
+  while containing exactly the tested files. No second build runs.
+- All seven platform packages must exist and match the version. The publisher
+  generates `SHA256SUMS`, uses GitHub-generated notes and creates `v<VERSION>`
+  at the merge commit. Alpha, beta and rc publish as prereleases. Stable
+  versions publish as Latest. No manual tag push is needed.
+- PR artifacts expire after 14 days. Refresh stale branches and rerun the PR
+  build before merging if necessary. A mismatched tree or missing artifact
+  stops publication. For a transient failure, rerun the failed publisher
+  while the artifacts are available. It never moves a tag or overwrites an
+  existing release. Inspect conflicting tags or incomplete drafts manually.
+
+See the [branch and PR policy](task-workflow.md#git-completion-policy).
 
 Windows produces separate `MinecraftC-<version>-windows-x86_64.zip` and
 `MinecraftC-<version>-windows-arm64.zip` portable packages. The Windows matrix

@@ -12,7 +12,7 @@ CMAKE = "cmake"
 
 
 class ProjectVersionTests(unittest.TestCase):
-    def parse(self, version, ref="refs/heads/main", ref_name="main"):
+    def parse(self, version, ref="refs/heads/main", ref_name="main", previous=None):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             version_file = directory / "VERSION"
@@ -21,9 +21,13 @@ class ProjectVersionTests(unittest.TestCase):
             env_file = directory / "env"
             environment = dict(os.environ, GITHUB_REF=ref, GITHUB_REF_NAME=ref_name,
                                GITHUB_OUTPUT=str(output_file), GITHUB_ENV=str(env_file))
+            args = [CMAKE, f"-DMINECRAFTC_VERSION_FILE={version_file}"]
+            if previous is not None:
+                old = directory / "previous"
+                old.write_text(previous + "\n", encoding="utf-8")
+                args.append(f"-DPREVIOUS_VERSION_FILE={old}")
             result = subprocess.run(
-                [CMAKE, f"-DMINECRAFTC_VERSION_FILE={version_file}", "-P",
-                 str(ROOT / "tools/ci_version.cmake")],
+                args + ["-P", str(ROOT / "tools/ci_version.cmake")],
                 env=environment, text=True, capture_output=True)
             values = {}
             for file in (output_file, env_file):
@@ -94,6 +98,21 @@ class ProjectVersionTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("must exactly match VERSION", result.stderr)
             self.assertEqual(values, {})
+
+    def test_publish_only_a_newer_version(self):
+        for old, new, changed in [
+            ("1.5.0-rc.1", "1.5.0-rc.1", "false"),
+            ("1.5.0-rc.1", "1.5.0-rc.2", "true"),
+            ("1.5.0-rc.2", "1.5.0-release", "true"),
+            ("1.5.0-release", "1.5.1-release", "true"),
+        ]:
+            with self.subTest(old=old, new=new):
+                result, values = self.parse(new, previous=old)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(values["changed"], changed)
+        result, values = self.parse("1.5.0-rc.2", previous="1.5.0-release")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(values, {})
 
     def test_crlf_version_files(self):
         values = self.valid("1.3.4-beta.2\r")
