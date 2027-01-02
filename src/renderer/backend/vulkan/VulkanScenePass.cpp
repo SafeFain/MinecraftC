@@ -350,22 +350,16 @@ void VulkanRenderer::Impl::recordScenePass(VkCommandBuffer command, uint32_t ima
         uint32_t clearCount = 1;
         clears[0].aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
         clears[0].clearValue.depthStencil = {1.0f, 0};
-        // Near terrain/clouds use another projection. The depth clear must also
-        // retire LOD surface data, or post effects pair stale far normals
-        // and GI albedo with the new near depth buffer.
-        if (swapchain.surfaceDataEnabled) {
-            clears[clearCount].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-            clears[clearCount].colorAttachment = 1;
-            ++clearCount;
-        }
-        if (swapchain.voxelGiEnabled) {
-            clears[clearCount].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-            clears[clearCount].colorAttachment = 2;
-            ++clearCount;
-        }
-        if(swapchain.waterDepth){
-            clears[clearCount].aspectMask=VK_IMAGE_ASPECT_COLOR_BIT;
-            clears[clearCount++].colorAttachment=3;
+        // Sky and clouds only write scene color and depth. Without far
+        // terrain or plugin passes the auxiliary attachments are still clear.
+        if (!submittedLodDraws.empty() || pluginBackend) {
+            const auto clearColor = [&](uint32_t index) {
+                clears[clearCount].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+                clears[clearCount++].colorAttachment = index;
+            };
+            if (swapchain.surfaceDataEnabled) clearColor(1);
+            if (swapchain.voxelGiEnabled) clearColor(2);
+            if (swapchain.waterDepth) clearColor(3);
         }
         VkClearRect clearRect{};
         clearRect.rect = scissor;
