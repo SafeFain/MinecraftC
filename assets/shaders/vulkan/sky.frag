@@ -110,22 +110,26 @@ void main(){
     color+=vec3(0.30,0.40,0.72)*moonHalo*0.14;
     color+=vec3(0.24,0.34,0.68)*moonHalo*0.10*enhanced;
     color=mix(color,vec3(0.72,0.80,1.0),moon*sky.weather.x);
-    float starFace=0.0;vec2 starUv=cubeSkyUv(ray,starFace);
-    float horizonFade=smoothstep(-0.015,0.20,ray.y);
     float clearNight=sky.weather.x*pow(max(celestial,0.0),1.7);
-    float moonOcclusion=1.0-smoothstep(1.0-0.0035*max(.0001,sky.moonDirection.w*sky.moonDirection.w),1.0-0.00045*max(.0001,sky.moonDirection.w*sky.moonDirection.w),dot(ray,sky.moonDirection.xyz))*step(0.0001,sky.moonDirection.w);
-    vec3 milkyNormal=normalize(vec3(0.28,0.91,-0.30));
-    float latitude=abs(dot(ray,milkyNormal));
-    float band=exp(-latitude*latitude*76.0);
-    float textureValue=cloudNoise(starUv*7.5+vec2(starFace*17.3,starFace*9.1));
-    textureValue*=0.55+0.45*cloudNoise(starUv*18.0+vec2(starFace*4.7,31.0));
-    color+=mix(vec3(0.075,0.095,0.18),vec3(0.16,0.12,0.23),
-        smoothstep(0.25,0.85,textureValue))*band*(0.035+textureValue*0.055)*
-        clearNight*horizonFade;
-    vec3 stars=starLayer(starUv,starFace,185.0,0.988,0.78,sky.weather.w);
-    stars+=starLayer(starUv,starFace,96.0,0.966,1.0,sky.weather.w);
-    stars+=starLayer(starUv,starFace,52.0,0.975,1.34,sky.weather.w)*1.18;
-    color+=stars*clearNight*horizonFade*moonOcclusion;
+    // Uniform across the draw: starLayer uses screen-space derivatives.
+    // Daylight and full cloud cover give both the stars and the band zero weight.
+    if(clearNight!=0.0){
+        float starFace=0.0;vec2 starUv=cubeSkyUv(ray,starFace);
+        float horizonFade=smoothstep(-0.015,0.20,ray.y);
+        float moonOcclusion=1.0-smoothstep(1.0-0.0035*max(.0001,sky.moonDirection.w*sky.moonDirection.w),1.0-0.00045*max(.0001,sky.moonDirection.w*sky.moonDirection.w),dot(ray,sky.moonDirection.xyz))*step(0.0001,sky.moonDirection.w);
+        vec3 milkyNormal=normalize(vec3(0.28,0.91,-0.30));
+        float latitude=abs(dot(ray,milkyNormal));
+        float band=exp(-latitude*latitude*76.0);
+        float textureValue=cloudNoise(starUv*7.5+vec2(starFace*17.3,starFace*9.1));
+        textureValue*=0.55+0.45*cloudNoise(starUv*18.0+vec2(starFace*4.7,31.0));
+        color+=mix(vec3(0.075,0.095,0.18),vec3(0.16,0.12,0.23),
+            smoothstep(0.25,0.85,textureValue))*band*(0.035+textureValue*0.055)*
+            clearNight*horizonFade;
+        vec3 stars=starLayer(starUv,starFace,185.0,0.988,0.78,sky.weather.w);
+        stars+=starLayer(starUv,starFace,96.0,0.966,1.0,sky.weather.w);
+        stars+=starLayer(starUv,starFace,52.0,0.975,1.34,sky.weather.w)*1.18;
+        color+=stars*clearNight*horizonFade*moonOcclusion;
+    }
     if(sky.layers[0].w>0.0&&sky.options.x>0.5){
         vec2 seaUv=ray.xz/max(abs(ray.y),sky.layers[5].x)*sky.layers[0].x+
             vec2(sky.weather.w*sky.layers[0].y,sky.weather.w*sky.layers[0].z);
