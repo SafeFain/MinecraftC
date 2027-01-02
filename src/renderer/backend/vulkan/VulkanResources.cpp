@@ -389,36 +389,41 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(
                                   &result.sceneImageViews[i]),
                 "vkCreateImageView(scene)");
     }
+    // Only resolved targets survive the scene pass. The graphics queue orders
+    // reuse of depth and transient MSAA attachments via the external dependency.
+    const auto createImageSet = [&](VkFormat format, VkExtent2D imageExtent,
+            VkSampleCountFlagBits samples, VkImageUsageFlags usage,
+            std::vector<VkImage>& images,
+            std::vector<VmaAllocation>& allocations,
+            std::vector<VkImageView>& views, const char* label) {
+        const bool depth = (usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0;
+        const size_t count = depth || (usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)
+            ? 1 : result.images.size();
+        images.assign(count, VK_NULL_HANDLE);
+        allocations.assign(count, VK_NULL_HANDLE);
+        views.assign(count, VK_NULL_HANDLE);
+        VkImageCreateInfo imageInfo = sceneImageInfo;
+        imageInfo.format = format;
+        imageInfo.extent = {imageExtent.width, imageExtent.height, 1};
+        imageInfo.samples = samples;
+        imageInfo.usage = usage;
+        for (size_t i = 0; i < count; ++i) {
+            require(vmaCreateImage(params.allocator, &imageInfo,
+                                   &allocationInfo, &images[i],
+                                   &allocations[i], nullptr), label);
+            VkImageViewCreateInfo view{};
+            view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+            view.image = images[i];
+            view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            view.format = format;
+            view.subresourceRange.aspectMask = depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+            view.subresourceRange.levelCount = 1;
+            view.subresourceRange.layerCount = 1;
+            require(vkCreateImageView(params.device, &view, nullptr, &views[i]),
+                    label);
+        }
+    };
     if (result.surfaceDataEnabled) {
-        const auto createImageSet = [&](VkFormat format, VkExtent2D imageExtent,
-                VkSampleCountFlagBits samples, VkImageUsageFlags usage,
-                std::vector<VkImage>& images,
-                std::vector<VmaAllocation>& allocations,
-                std::vector<VkImageView>& views, const char* label) {
-            images.assign(result.images.size(), VK_NULL_HANDLE);
-            allocations.assign(result.images.size(), VK_NULL_HANDLE);
-            views.assign(result.images.size(), VK_NULL_HANDLE);
-            VkImageCreateInfo imageInfo = sceneImageInfo;
-            imageInfo.format = format;
-            imageInfo.extent = {imageExtent.width, imageExtent.height, 1};
-            imageInfo.samples = samples;
-            imageInfo.usage = usage;
-            for (size_t i = 0; i < result.images.size(); ++i) {
-                require(vmaCreateImage(params.allocator, &imageInfo,
-                                       &allocationInfo, &images[i],
-                                       &allocations[i], nullptr), label);
-                VkImageViewCreateInfo view{};
-                view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-                view.image = images[i];
-                view.viewType = VK_IMAGE_VIEW_TYPE_2D;
-                view.format = format;
-                view.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-                view.subresourceRange.levelCount = 1;
-                view.subresourceRange.layerCount = 1;
-                require(vkCreateImageView(params.device, &view, nullptr, &views[i]),
-                        label);
-            }
-        };
         createImageSet(result.surfaceFormat, result.swapchainExtent,
             VK_SAMPLE_COUNT_1_BIT,
             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
@@ -539,74 +544,14 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(
         }
     }
     result.depthFormat = findDepthFormat(params.physicalDevice);
-    result.depthImages.assign(result.images.size(), VK_NULL_HANDLE);
-    result.depthAllocations.assign(result.images.size(), VK_NULL_HANDLE);
-    result.depthImageViews.assign(result.images.size(), VK_NULL_HANDLE);
-    VkImageCreateInfo depthImageInfo{};
-    depthImageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    depthImageInfo.imageType = VK_IMAGE_TYPE_2D;
-    depthImageInfo.extent = {result.swapchainExtent.width,
-                             result.swapchainExtent.height, 1};
-    depthImageInfo.mipLevels = 1;
-    depthImageInfo.arrayLayers = 1;
-    depthImageInfo.format = result.depthFormat;
-    depthImageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-    depthImageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    depthImageInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-    depthImageInfo.samples = result.sampleCount;
-    depthImageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    for (size_t i = 0; i < result.images.size(); ++i) {
-        require(vmaCreateImage(params.allocator, &depthImageInfo,
-                               &allocationInfo, &result.depthImages[i],
-                               &result.depthAllocations[i], nullptr),
-                "vmaCreateImage");
-        VkImageViewCreateInfo viewInfo{};
-        viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        viewInfo.image = result.depthImages[i];
-        viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        viewInfo.format = result.depthFormat;
-        viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-        viewInfo.subresourceRange.levelCount = 1;
-        viewInfo.subresourceRange.layerCount = 1;
-        require(vkCreateImageView(params.device, &viewInfo, nullptr,
-                                  &result.depthImageViews[i]),
-                "vkCreateImageView");
-    }
+    createImageSet(result.depthFormat, result.swapchainExtent, result.sampleCount,
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, result.depthImages,
+        result.depthAllocations, result.depthImageViews, "create scene depth");
     if (result.sampleCount != VK_SAMPLE_COUNT_1_BIT) {
-        result.colorImages.assign(result.images.size(), VK_NULL_HANDLE);
-        result.colorAllocations.assign(result.images.size(), VK_NULL_HANDLE);
-        result.colorImageViews.assign(result.images.size(), VK_NULL_HANDLE);
-        VkImageCreateInfo colorImageInfo{};
-        colorImageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        colorImageInfo.imageType = VK_IMAGE_TYPE_2D;
-        colorImageInfo.extent = {result.swapchainExtent.width,
-                                 result.swapchainExtent.height, 1};
-        colorImageInfo.mipLevels = 1;
-        colorImageInfo.arrayLayers = 1;
-        colorImageInfo.format = result.sceneFormat;
-        colorImageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-        colorImageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        colorImageInfo.usage = VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT |
-                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        colorImageInfo.samples = result.sampleCount;
-        colorImageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        for (size_t i = 0; i < result.images.size(); ++i) {
-            require(vmaCreateImage(params.allocator, &colorImageInfo,
-                                   &allocationInfo, &result.colorImages[i],
-                                   &result.colorAllocations[i], nullptr),
-                    "vmaCreateImage");
-            VkImageViewCreateInfo view{};
-            view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-            view.image = result.colorImages[i];
-            view.viewType = VK_IMAGE_VIEW_TYPE_2D;
-            view.format = result.sceneFormat;
-            view.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-            view.subresourceRange.levelCount = 1;
-            view.subresourceRange.layerCount = 1;
-            require(vkCreateImageView(params.device, &view, nullptr,
-                                      &result.colorImageViews[i]),
-                    "vkCreateImageView");
-        }
+        createImageSet(result.sceneFormat, result.swapchainExtent, result.sampleCount,
+            VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+            result.colorImages, result.colorAllocations, result.colorImageViews,
+            "create MSAA scene color");
     }
 
     // ── Render passes and pipelines ─────────────────────────────────────
@@ -692,18 +637,18 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(
         const bool multisampled =
             result.sampleCount != VK_SAMPLE_COUNT_1_BIT;
         std::array<VkImageView, 9> attachments{
-            multisampled ? result.colorImageViews[i] : result.sceneImageViews[i],
-            result.depthImageViews[i],
+            multisampled ? result.colorImageViews.front() : result.sceneImageViews[i],
+            result.depthImageViews.front(),
             result.surfaceDataEnabled && !multisampled
                 ? result.surfaceImageViews[i] : result.sceneImageViews[i],
             result.surfaceDataEnabled
-                ? (multisampled ? result.surfaceMsaaImageViews[i]
+                ? (multisampled ? result.surfaceMsaaImageViews.front()
                                 : result.surfaceImageViews[i])
                 : VK_NULL_HANDLE,
             result.surfaceDataEnabled ? result.surfaceImageViews[i]
                                       : VK_NULL_HANDLE,
             result.voxelGiEnabled
-                ? (multisampled ? result.voxelGiAlbedoMsaaImageViews[i]
+                ? (multisampled ? result.voxelGiAlbedoMsaaImageViews.front()
                                 : result.voxelGiAlbedoImageViews[i])
                 : VK_NULL_HANDLE,
             result.voxelGiEnabled ? result.voxelGiAlbedoImageViews[i]
@@ -718,7 +663,7 @@ VulkanSwapchainBundle VulkanSwapchainBundle::create(
             : result.surfaceDataEnabled
                 ? (multisampled ? 5u : 3u) : (multisampled ? 3u : 2u);
         if(result.waterDepth){
-            if(multisampled)attachments[framebufferInfo.attachmentCount++]=result.opaqueDistanceMsaaImageViews[i];
+            if(multisampled)attachments[framebufferInfo.attachmentCount++]=result.opaqueDistanceMsaaImageViews.front();
             attachments[framebufferInfo.attachmentCount++]=result.opaqueDistanceImageViews[i];
         }
         framebufferInfo.pAttachments = attachments.data();

@@ -15,6 +15,48 @@ void requireSmoke(bool value, const char* message) {
     if (!value) throw std::runtime_error(message);
 }
 
+void checkStarVisibility(VulkanRenderer& renderer, float aspect) {
+    renderer.setVisualQuality(VisualQuality::High);
+    EnhancedVisualSettings settings;
+    settings.enabled = true;
+    renderer.setEnhancedVisualSettings(settings);
+    VulkanDiagnostics::setSceneTime(renderer, 12.0f);
+    const glm::vec3 camera(0);
+    const auto vp = glm::perspective(glm::radians(70.0f), aspect, 0.1f, 512.0f) *
+        glm::lookAt(camera, glm::vec3(0, 1, 1), glm::vec3(0, 1, 0));
+    const auto capture = [&](float stars, float rain) {
+        RenderEnvironment sky;
+        sky.zenithColor = sky.horizonColor = glm::vec3(0.015f);
+        sky.sunSize = sky.moonSize = 0.0f;
+        sky.starIntensity = stars;
+        sky.rainIntensity = rain;
+        renderer.beginFrame();
+        renderer.setEnvironment(sky, camera);
+        renderer.setViewProjection(vp);
+        renderer.renderSky(sky, glm::inverse(vp), camera, false);
+        PostProcessState post;
+        post.environment = sky;
+        post.inverseViewProjection = glm::inverse(vp);
+        renderer.finishScene(post);
+        VulkanDiagnostics::requestCapture(renderer);
+        renderer.endFrame();
+        return VulkanDiagnostics::readCapture(renderer);
+    };
+    // Hold daylight and the gradient fixed so only the star weight changes.
+    const auto brightness = [](const auto& pixels) {
+        uint64_t sum = 0;
+        for (size_t i = 0; i < pixels.size(); i += 4)
+            sum += pixels[i] + pixels[i+1] + pixels[i+2];
+        return sum;
+    };
+    const auto dark = brightness(capture(0, 0));
+    const auto faint = brightness(capture(0.25f, 0));
+    const auto bright = brightness(capture(1, 0));
+    requireSmoke(dark < faint && faint < bright, "lost partially visible stars");
+    requireSmoke(capture(0, 1) == capture(1, 1), "stars visible through full rain");
+    VulkanDiagnostics::setSceneTime(renderer, std::nullopt);
+}
+
 void runSmoke(const std::filesystem::path& assets, VisualQuality quality,
               const std::filesystem::path& evidence) {
     Window window(160, 96, "MinecraftC GI regression", Window::SurfaceMode::Vulkan, false, false);
@@ -404,6 +446,8 @@ void runSmoke(const std::filesystem::path& assets, VisualQuality quality,
     requireSmoke(!renderer.voxelGiStatus().active, "zero strength left GI active");
     renderer.waitIdle();
     renderer.releaseChunkMesh(mesh);
+    if (quality == VisualQuality::VeryHigh)
+        checkStarVisibility(renderer, window.aspectRatio());
     std::cout << "GI smoke tier=" << (quality == VisualQuality::Ultra ? "Ultra" : "VeryHigh")
               << " peak=" << peak << " AO=" << minimumAo
               << " single-plane=131072 bytes/4096 voxels; GPU local/full equal\n";

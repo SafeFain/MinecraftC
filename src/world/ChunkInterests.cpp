@@ -173,6 +173,19 @@ void ChunkStreamer::update(const glm::dvec3& playerPos, int loadBudgetOverride,
 
     bool activeChanged = targetChanged;
     if (m_streamCleanupPending) {
+        // A durable save can consume the whole streaming slice. Finish that
+        // retirement atomically, then yield before starting another one.
+        // Keep the full count budget for large backlogs and loading screens.
+        const bool timeSliced = simulationDistance >= 0 && loadBudgetOverride == 0 &&
+            m_chunks.size() <= m_desiredChunks.size() + m_warmChunkSet.size() +
+                               Config::CHUNK_WARM_CACHE_LIMIT;
+        const auto deadline = std::chrono::steady_clock::now() +
+            std::chrono::duration<double, std::milli>(Config::STREAMING_MAIN_BUDGET_MS);
+        bool exhausted = false;
+        const auto retire = [&](Chunk& chunk, bool warm) {
+            m_world.retireChunkUnlocked(chunk, warm);
+            exhausted = timeSliced && std::chrono::steady_clock::now() >= deadline;
+        };
         m_chunks.withUnique([&](ChunkStore& store) {
             std::vector<std::pair<int,int>> toRemove;
             toRemove.reserve(Config::CHUNK_UNLOADS_PER_FRAME);
@@ -185,6 +198,7 @@ void ChunkStreamer::update(const glm::dvec3& playerPos, int loadBudgetOverride,
                     return;
                 if (m_warmChunkSet.count(packedChunkKey(key.first, key.second)) != 0)
                     return;
+                if (exhausted) { cleanupRemaining = true; return; }
                 if(m_world.chunkPinned(key.first,key.second)) {cleanupRemaining=true;return;}
                 if (status(*chunk).busy ||
                     chunk->generationInProgress.load() ||
@@ -202,7 +216,7 @@ void ChunkStreamer::update(const glm::dvec3& playerPos, int loadBudgetOverride,
                     // Keep a small CPU-only hysteresis ring for short
                     // backtracks.  GPU handles are released, and the dirty
                     // flag causes a safe rebuild when the chunk is promoted.
-                    m_world.retireChunkUnlocked(*chunk, true);
+                    retire(*chunk, true);
                     const uint64_t packed = packedChunkKey(key.first, key.second);
                     m_warmChunkSet.insert(packed);
                     m_warmChunkOrder.push_back(key);
@@ -219,6 +233,7 @@ void ChunkStreamer::update(const glm::dvec3& playerPos, int loadBudgetOverride,
                     cleanupRemaining = true;
             });
             for (const auto& key : toRemove) {
+                if (exhausted) { cleanupRemaining = true; break; }
                 Chunk* chunk = store.findUnlocked(key.first, key.second);
                 if (chunk == nullptr) continue;
                 // Retained chunks keep their derived light. Unloading an
@@ -226,7 +241,7 @@ void ChunkStreamer::update(const glm::dvec3& playerPos, int loadBudgetOverride,
                 // invalidating the boundary strip here caused a synchronous
                 // relight whenever the player crossed a 16-block boundary.
                 if(m_world.chunkPinned(key.first,key.second)) {cleanupRemaining=true;continue;}
-                m_world.retireChunkUnlocked(*chunk, false);
+                retire(*chunk, false);
                 m_cache.prefetched.erase(key);
                 m_boundaryLightingChunks.erase(
                     packedChunkKey(key.first, key.second));

@@ -12,7 +12,6 @@ layout(push_constant) uniform CloudUniforms {
     vec4 nearRegion;
 } cloud;
 layout(location=0) flat out vec3 faceNormal;
-layout(location=1) flat out uint faceVisible;
 layout(location=2) out vec2 relativePosition;
 
 layout(location=3) out vec3 viewRay;
@@ -32,10 +31,15 @@ const vec3 normals[6]=vec3[6](
 
 void main(){
     int face=gl_VertexIndex/6;
+    // All six vertices share the instance mask. Clip the entire hidden
+    // face before rasterization in both the far and near projections.
+    if((inVisibleFaces&(1u<<uint(face)))==0u){
+        gl_Position=vec4(2.0,0.0,0.0,1.0);
+        return;
+    }
     vec3 size=vec3(inPositionAndWidth.w,inDepthAndHeight.y,inDepthAndHeight.x);
     vec3 world=cloud.origin.xyz+inPositionAndWidth.xyz+positions[gl_VertexIndex]*size;
     faceNormal=normals[face];
-    faceVisible=(inVisibleFaces>>uint(face))&1u;
     relativePosition=world.xz;
     viewRay=world-vec3(0.0,cloud.color.a,0.0);
     cellUv=positions[gl_VertexIndex].xz;

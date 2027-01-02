@@ -4,10 +4,12 @@
 #include "Config.h"
 
 #include <chrono>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 
 namespace {
 using namespace std::chrono_literals;
@@ -36,6 +38,43 @@ void publication() {
     require(attempts == 4 && !publisher.pending() && publisher.due(), "drain lost elapsed time");
     publisher.reset();
     require(!publisher.due(), "timer survived world change");
+}
+
+void backgroundPublication() {
+    std::promise<void> entered, release;
+    auto gate = release.get_future();
+    int attempts = 0;
+    CheckpointPublisher publisher;
+    publisher.start([&] {
+        if (++attempts == 1) {
+            entered.set_value();
+            if (gate.wait_for(5s) != std::future_status::ready)
+                throw std::runtime_error("frame waited for blocked storage");
+            return false;
+        }
+        if (attempts == 2) throw std::runtime_error("background write failed");
+        return true;
+    }, true);
+    publisher.advance();
+    require(entered.get_future().wait_for(5s) == std::future_status::ready,
+            "background writer did not start");
+    publisher.advance();
+    require(publisher.pending() && !publisher.elapse(31, true), "busy writer allowed recapture");
+    release.set_value();
+    bool failed = false;
+    try { publisher.finish(); } catch (const std::runtime_error& error) {
+        failed = std::string_view(error.what()) == "background write failed";
+    }
+    require(failed && publisher.pending() && attempts == 2, "background failure lost its cursor");
+    publisher.advance();
+    require(!publisher.pending() && attempts == 3 && publisher.due(), "background retry lost elapsed time");
+    publisher.start([] { return true; }, true);
+    publisher.reset();
+    require(!publisher.pending() && !publisher.due(), "synchronous drain left a pending job");
+    publisher.start([] { return false; }, true);
+    publisher.advance();
+    publisher.discard();
+    require(!publisher.pending() && !publisher.due(), "faulted session retained a writer");
 }
 
 void scheduling() {
@@ -152,6 +191,7 @@ void inputBuffer() {
 int main() {
     try {
         publication();
+        backgroundPublication();
         scheduling();
         singleStep();
         timingHistory();

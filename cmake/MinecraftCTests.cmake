@@ -93,6 +93,7 @@ if(BUILD_TESTING)
     add_executable(vulkan_index_rebase_tests
         tests/VulkanIndexRebaseTests.cpp)
     target_include_directories(vulkan_index_rebase_tests PRIVATE src)
+    target_link_libraries(vulkan_index_rebase_tests PRIVATE glm::glm)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(vulkan_index_rebase_tests PRIVATE
             -Wall -Wextra -Wpedantic)
@@ -579,7 +580,7 @@ if(BUILD_TESTING)
 
     add_executable(save_store_tests tests/SaveStoreTests.cpp)
     target_link_libraries(save_store_tests PRIVATE
-        minecraftc_assets minecraftc_json minecraftc_sdk glm::glm minecraftc_platform
+        minecraftc_assets minecraftc_json minecraftc_sdk glm::glm minecraftc_platform Threads::Threads
         minecraftc_simulation_common minecraftc_heaven minecraftc_content_registry
         minecraftc_atlas_bindings)
     target_include_directories(save_store_tests PRIVATE src external/FastNoiseLite)

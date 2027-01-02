@@ -57,6 +57,7 @@ void ChunkStreamer::enqueueCacheReads() {
         }
     });
 
+    if (candidates.empty()) return;
     if (!m_saveStore) {
         m_chunks.withUnique([&](ChunkStore& store) {
             for (const auto& key : candidates) {

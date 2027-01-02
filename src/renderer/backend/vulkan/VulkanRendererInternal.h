@@ -8,6 +8,7 @@
 #include "model/ModelRenderLogic.h"
 #include "renderer/BlockAtlasData.h"
 #include "renderer/CloudRenderData.h"
+#include "renderer/backend/vulkan/VulkanChunkGeometry.h"
 #include "renderer/backend/vulkan/VulkanHelpers.h"
 #include "renderer/backend/vulkan/VulkanPluginBackend.h"
 #include "renderer/backend/vulkan/VulkanPipelineFactory.h"
@@ -65,6 +66,13 @@ struct VulkanRenderer::Impl : vkp::VulkanDeviceContext {
         VkDeviceSize vertexBytes = 0;
         VkDeviceSize indexBytes = 0;
         uint32_t indexCount = 0;
+        uint32_t shadowFirst = 0;
+        VkIndexType indexType = VK_INDEX_TYPE_UINT32;
+        vkp::ChunkSections opaqueSections, shadowSections;
+        uint32_t firstIndex() const {
+            return static_cast<uint32_t>(indexOffset /
+                (indexType == VK_INDEX_TYPE_UINT16 ? sizeof(uint16_t) : sizeof(uint32_t)));
+        }
         MeshVertexLayout layout = MeshVertexLayout::PositionUv;
     };
     struct GpuTexture {

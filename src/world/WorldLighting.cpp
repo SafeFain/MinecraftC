@@ -50,54 +50,69 @@ void WorldLighting::rebuild() {
         bool hasSources = false;
         std::vector<InitializedChunk> initialized;
         std::unordered_set<Chunk*> lightChanged;
+        constexpr int sx = Config::CHUNK_SIZE_X, sz = Config::CHUNK_SIZE_Z;
+        const auto air = lookup(BlockId::AIR);
+        std::vector<uint16_t> blocks;
         store.forEachUniqueUnlocked([&](Chunk* chunk) {
-            if (!chunk->generated.load()||chunk->lightingInitialized.load()) return;
-            std::vector<uint16_t> blocks;
+            if (!chunk->generated.load() || chunk->lightingInitialized.load()) return;
             chunk->copyRawBlocks(blocks);
-            std::vector<uint8_t> directLight(
-                static_cast<size_t>(Config::CHUNK_VOLUME), 0);
             lightChanged.insert(chunk);
-        for (int z=0;z<Config::CHUNK_SIZE_Z;++z) for(int x=0;x<Config::CHUNK_SIZE_X;++x) {
-            uint8_t vertical=m_skyLight?15:0;
-            for(int y=Config::WORLD_MAX_Y-1;y>=Config::WORLD_MIN_Y;--y) {
-                const size_t index=localIndex(x,y,z);
-                const BlockId block=static_cast<BlockId>(blocks[index]);
-                const auto props=lookup(block);
-                const uint8_t damping=props.damping;
-                if(damping>=15) vertical=0;
-                else if(vertical>0 && damping>0)
-                    vertical=static_cast<uint8_t>(vertical>damping?vertical-damping:0);
-                const uint8_t emission=props.emission;
-                directLight[index]=static_cast<uint8_t>((vertical<<4)|emission);
-                if(emission>0) {
-                    blockQueue.push({chunk->worldX()+x,y,chunk->worldZ()+z,emission});
-                    hasSources=true;
+
+            // Above the last occupied layer every column has the same light.
+            // Check the frozen blocks and the world's air properties, including
+            // worlds without skylight, before skipping any of the volume.
+            int top = Config::WORLD_MAX_Y - 1;
+            if (!air.damping && !air.emission) {
+                const auto last = std::find_if(blocks.rbegin(), blocks.rend(), [](uint16_t id) {
+                    return id != static_cast<uint16_t>(BlockId::AIR);
+                });
+                top -= static_cast<int>(last - blocks.rbegin()) / (sx * sz);
+            }
+            const uint8_t sunlight = m_skyLight ? 15 : 0;
+            std::vector<uint8_t> directLight(Config::CHUNK_VOLUME, static_cast<uint8_t>(sunlight << 4));
+            std::array<uint8_t, sx * sz> vertical;
+            vertical.fill(sunlight);
+            // Walk contiguous layers, retaining the incoming light per column.
+            for (int y = top; y >= Config::WORLD_MIN_Y; --y) {
+                const size_t base = localIndex(0, y, 0);
+                for (int column = 0; column < sx * sz; ++column) {
+                    const auto i = base + column;
+                    const auto props = lookup(static_cast<BlockId>(blocks[i]));
+                    auto& sky = vertical[column];
+                    sky = sky > props.damping ? static_cast<uint8_t>(sky - props.damping) : 0;
+                    directLight[i] = packLight({sky, props.emission});
+                    if (props.emission) {
+                        blockQueue.push({chunk->worldX() + column % sx, y,
+                                         chunk->worldZ() + column / sx, props.emission});
+                        hasSources = true;
+                    }
                 }
             }
-        }
-        chunk->replaceRawLight(directLight);
-        chunk->lightingInitialized=true;
-        initialized.push_back({chunk,std::move(directLight)});
+
+            // Vertical propagation is already complete. Opaque cells cannot
+            // receive lateral light even when their column is darker.
+            for (int y = Config::WORLD_MIN_Y; y <= top; ++y) {
+                for (int z = 0; z < sz; ++z) for (int x = 0; x < sx; ++x) {
+                    const auto i = localIndex(x, y, z);
+                    const uint8_t sky = directLight[i] >> 4;
+                    if (sky <= 1) continue;
+                    const auto darker = [&](size_t j) {
+                        return (directLight[j] >> 4) + 1 < sky &&
+                               lookup(static_cast<BlockId>(blocks[j])).damping < 15;
+                    };
+                    if ((x && darker(i - 1)) || (x + 1 < sx && darker(i + 1)) ||
+                        (z && darker(i - sx)) || (z + 1 < sz && darker(i + sx)))
+                        skyQueue.push({chunk->worldX() + x, y, chunk->worldZ() + z, sky});
+                }
+            }
+            chunk->replaceRawLight(directLight);
+            chunk->lightingInitialized = true;
+            initialized.push_back({chunk, std::move(directLight)});
         });
 
-    // A horizontal step always costs at least one level. Only queue
-    // sources that can improve their neighbor. Direct columns already
-    // account for vertical propagation, including full sun down air.
-    constexpr int sx = Config::CHUNK_SIZE_X, sz = Config::CHUNK_SIZE_Z;
+    std::vector<uint8_t> neighborLight;
     for (const auto& entry : initialized) {
         Chunk* chunk = entry.chunk;
-        for (int y = Config::WORLD_MIN_Y; y < Config::WORLD_MAX_Y; ++y) {
-            for (int z = 0; z < sz; ++z) for (int x = 0; x < sx; ++x) {
-                const auto i = localIndex(x, y, z);
-                const uint8_t sky = entry.directLight[i] >> 4;
-                if (sky <= 1) continue;
-                const auto darker = [&](size_t j) { return (entry.directLight[j] >> 4) + 1 < sky; };
-                if ((x && darker(i - 1)) || (x + 1 < sx && darker(i + 1)) ||
-                    (z && darker(i - sx)) || (z + 1 < sz && darker(i + sx)))
-                    skyQueue.push({chunk->worldX() + x, y, chunk->worldZ() + z, sky});
-            }
-        }
-
         // Resolve each adjacent chunk once under the store lock. Both old
         // and new chunks can supply light across this seam.
         constexpr int offsets[][2] = {{-1,0},{1,0},{0,-1},{0,1}};
@@ -105,16 +120,22 @@ void WorldLighting::rebuild() {
             const int dx = offset[0], dz = offset[1];
             Chunk* neighbor = store.findUnlocked(chunk->cx + dx, chunk->cz + dz);
             if (!neighbor || !neighbor->generated.load()) continue;
+            // Both directions are seeded here. Visit a new/new seam once.
+            if ((dx < 0 || dz < 0) && lightChanged.contains(neighbor)) continue;
+            neighbor->copyRawState(blocks, neighborLight);
             for (int y = Config::WORLD_MIN_Y; y < Config::WORLD_MAX_Y; ++y) {
                 for (int i = 0; i < (dx ? sz : sx); ++i) {
                     const int x = dx ? (dx < 0 ? 0 : sx - 1) : i;
                     const int z = dz ? (dz < 0 ? 0 : sz - 1) : i;
                     const int nx = x - dx * (sx - 1), nz = z - dz * (sz - 1);
                     const auto local = unpackLight(entry.directLight[localIndex(x, y, z)]);
-                    const auto other = unpackLight(neighbor->getPackedLight(nx, y, nz));
+                    const auto j = localIndex(nx, y, nz);
+                    const auto other = unpackLight(neighborLight[j]);
+                    if (local.sky == other.sky && local.block == other.block) continue;
                     const int wx = chunk->worldX() + x, wz = chunk->worldZ() + z;
                     const auto seed = [&](auto& queue, uint8_t a, uint8_t b) {
-                        if (a > b + 1) queue.push({wx, y, wz, a});
+                        if (a > b + 1 && lookup(static_cast<BlockId>(blocks[j])).damping < 15)
+                            queue.push({wx, y, wz, a});
                         if (b > a + 1) queue.push({wx + dx, y, wz + dz, b});
                     };
                     seed(skyQueue, local.sky, other.sky);
@@ -132,11 +153,19 @@ void WorldLighting::rebuild() {
             if(!origin)continue;
             const uint8_t current=sky?origin->getSkyLight(op.x,op.y,op.z):
                                       origin->getBlockLight(op.x,op.y,op.z);
-            if(current!=node.light||current==0)continue;
+            if(current!=node.light||current<=1)continue;
             for(const auto& d:directions) {
                 const int nx=node.x+d[0],ny=node.y+d[1],nz=node.z+d[2];
-                auto [target,p]=findCell(nx,ny,nz);if(!target)continue;
-                const uint8_t damping=getLightDampening(target->getBlock(p.x,p.y,p.z), m_chunks.content());
+                if (!Config::isValidWorldY(ny)) continue;
+                Chunk* target = origin;
+                glm::ivec3 p{op.x + d[0], ny, op.z + d[2]};
+                if (p.x < 0 || p.x >= sx || p.z < 0 || p.z >= sz) {
+                    const auto adjacent = findCell(nx, ny, nz);
+                    target = adjacent.first;
+                    if (!target) continue;
+                    p = adjacent.second;
+                }
+                const uint8_t damping = lookup(target->getBlock(p.x,p.y,p.z)).damping;
                 if(damping>=15)continue;
                 uint8_t loss=static_cast<uint8_t>(std::max<int>(1,damping));
                 if(sky&&d[1]==-1&&current==15&&damping==0)loss=0;

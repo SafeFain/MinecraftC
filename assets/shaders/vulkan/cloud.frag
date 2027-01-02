@@ -11,7 +11,6 @@ layout(push_constant) uniform CloudUniforms {
     vec4 nearRegion;
 } cloud;
 layout(location=0) flat in vec3 faceNormal;
-layout(location=1) flat in uint faceVisible;
 layout(location=2) in vec2 relativePosition;
 layout(location=3) in vec3 viewRay;
 layout(location=4) in vec2 cellUv;
@@ -19,7 +18,6 @@ layout(location=5) flat in vec4 density;
 layout(location=6) flat in vec3 cellShape;
 layout(location=0) out vec4 outColor;
 void main(){
-    if(faceVisible==0u)discard;
     // Match the chunk streamer's circular region after the far depth clear.
     // Outside it, retain the far terrain's occlusion of the background clouds.
     if(cloud.nearRegion.w>0.0){

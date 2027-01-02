@@ -14,6 +14,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <iterator>
 #include <vector>
@@ -360,6 +361,29 @@ int main() try {
             while(!next()){}
             require(snapshot.loadMetadata().worldTicks==state.worldTicks &&
                     !std::filesystem::exists(staged),"retry did not replace abandoned staging");
+        }
+        {
+            const auto folder=root/"background-checkpoint";
+            SaveStore snapshot(folder);
+            auto state=source;
+            snapshot.saveMetadata(state);
+            ++state.worldTicks;
+            auto publish=captureSimulationCheckpoint(folder,state.worldTicks,[&] {
+                for (int x=0;x<32;++x)
+                    snapshot.saveChunkOverrides(x,-3,{{42,BlockId::STONE}});
+                snapshot.saveMetadata(state);
+            });
+            require(!publish(), "batch published in one staging step");
+            auto worker=std::async(std::launch::async,[publish] {
+                while (!publish()) {}
+            });
+            snapshot.saveChunkOverrides(0,-3,{{42,BlockId::FLOWING_WATER_3}});
+            worker.get();
+            require(snapshot.loadMetadata().worldTicks==state.worldTicks &&
+                    snapshot.loadChunkOverrides(0,-3).at(0).block==BlockId::FLOWING_WATER_3 &&
+                    snapshot.loadChunkOverrides(31,-3).at(0).block==BlockId::STONE &&
+                    !std::filesystem::exists(folder/".tick-commit"),
+                    "background checkpoint overwrote a newer eviction or skipped a partition");
         }
         // Reopen after each possible prefix of the publication renames,
         // including a crash just before deleting the durable manifest.
