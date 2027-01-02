@@ -181,6 +181,9 @@ minecraftc_header_boundary(src/renderer/backend/vulkan/VulkanGlass.h minecraftc_
     src/renderer/backend/vulkan/)
 minecraftc_header_boundary(src/renderer/backend/vulkan/VulkanRendererInternal.h minecraftc_render_vulkan
     src/renderer/backend/vulkan/)
+minecraftc_header_boundary(src/renderer/backend/vulkan/VulkanChunkGeometry.h minecraftc_render_vulkan
+    src/renderer/backend/vulkan/
+    tests/VulkanIndexRebaseTests.cpp)
 minecraftc_header_boundary(src/renderer/GameRenderer.h minecraftc_render_data
     src/app/
     src/entity/

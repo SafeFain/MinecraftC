@@ -93,6 +93,7 @@ if(BUILD_TESTING)
     add_executable(vulkan_index_rebase_tests
         tests/VulkanIndexRebaseTests.cpp)
     target_include_directories(vulkan_index_rebase_tests PRIVATE src)
+    target_link_libraries(vulkan_index_rebase_tests PRIVATE glm::glm)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(vulkan_index_rebase_tests PRIVATE
             -Wall -Wextra -Wpedantic)

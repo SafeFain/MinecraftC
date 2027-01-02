@@ -142,7 +142,7 @@ struct VulkanPluginBackend::State {
             vkUpdateDescriptorSets(device,2,writes.data(),0,nullptr);
             if(request.mesh.viewport.width>0){vkCmdSetViewport(cmd,0,1,&request.mesh.viewport);vkCmdSetScissor(cmd,0,1,&request.mesh.scissor);}
             vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline(request,pass,samples,colors,depthOnly));vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);
-            vkCmdBindVertexBuffers(cmd,0,1,&request.mesh.vertex,&request.mesh.vertexOffset);vkCmdBindIndexBuffer(cmd,request.mesh.index,0,VK_INDEX_TYPE_UINT32);
+            vkCmdBindVertexBuffers(cmd,0,1,&request.mesh.vertex,&request.mesh.vertexOffset);vkCmdBindIndexBuffer(cmd,request.mesh.index,0,request.mesh.indexType);
             struct Push {glm::mat4 mvp;glm::vec4 tint;} push{clipSpaceCorrection()*request.mesh.transform,request.mesh.tint};
             vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(push),&push);
             vkCmdDrawIndexed(cmd,request.mesh.count,1,request.mesh.first,request.mesh.base,0);

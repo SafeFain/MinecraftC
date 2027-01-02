@@ -90,7 +90,9 @@ void VulkanRenderer::Impl::releaseRange(std::vector<FreeRange>& ranges,
 uint32_t VulkanRenderer::Impl::createChunkArenaPage(VkDeviceSize vertexBytes,
                               VkDeviceSize indexBytes) {
     constexpr VkDeviceSize INITIAL_VERTEX_BYTES = 8u * 1024u * 1024u;
-    constexpr VkDeviceSize INITIAL_INDEX_BYTES = 2u * 1024u * 1024u;
+    // Most chunks share opaque and shadow indices and use local 16-bit
+    // addressing. Keep the vertex page size and halve its index reservation.
+    constexpr VkDeviceSize INITIAL_INDEX_BYTES = 1024u * 1024u;
     ChunkArenaPage page;
     page.vertexCapacity = std::max(INITIAL_VERTEX_BYTES, vertexBytes);
     page.indexCapacity = std::max(INITIAL_INDEX_BYTES, indexBytes);
@@ -116,7 +118,22 @@ uint32_t VulkanRenderer::Impl::createChunkArenaPage(VkDeviceSize vertexBytes,
 VulkanRenderer::Impl::GpuMesh VulkanRenderer::Impl::createChunkGeometry(const ChunkMesh& mesh) {
     GpuMesh result;
     result.vertexBytes = mesh.vertices.size() * sizeof(MeshVertex);
-    result.indexBytes = mesh.indices.size() * sizeof(uint32_t);
+    const std::span<const uint32_t> indices(mesh.indices);
+    const auto layout = vkp::chunkIndexLayout(indices, mesh.opaqueIndexCount,
+        mesh.translucentIndexOffset + mesh.translucentIndexCount,
+        mesh.shadowCasterIndexOffset, mesh.shadowCasterIndexCount);
+    result.indexBytes = layout.byteSize();
+    result.indexCount = layout.count;
+    result.indexType = layout.narrow ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
+    result.shadowFirst = layout.shadowFirst;
+    if (mesh.opaqueIndexCount > indices.size() ||
+        mesh.shadowCasterIndexOffset > indices.size() ||
+        mesh.shadowCasterIndexCount > indices.size() - mesh.shadowCasterIndexOffset)
+        throw std::invalid_argument("Invalid chunk index ranges");
+    result.opaqueSections.build(mesh.vertices, indices.first(mesh.opaqueIndexCount));
+    if (mesh.shadowCasterIndexCount && layout.shadowFirst != 0)
+        result.shadowSections.build(mesh.vertices,
+            indices.subspan(layout.shadowFirst, mesh.shadowCasterIndexCount));
     std::optional<VkDeviceSize> vertexOffset;
     std::optional<VkDeviceSize> indexOffset;
     for (uint32_t pageIndex = 0; pageIndex < chunkArenaPages.size(); ++pageIndex) {
@@ -150,24 +167,21 @@ VulkanRenderer::Impl::GpuMesh VulkanRenderer::Impl::createChunkGeometry(const Ch
         vertices.bytes.resize(static_cast<size_t>(result.vertexBytes));
         std::memcpy(vertices.bytes.data(), mesh.vertices.data(), vertices.bytes.size());
         pendingBufferUploads.push_back(std::move(vertices));
-        PendingBufferUpload indices;
-        indices.destination = page.index.handle;
-        indices.destinationOffset = result.indexOffset;
-        indices.bytes.resize(static_cast<size_t>(result.indexBytes));
+        PendingBufferUpload indexUpload;
+        indexUpload.destination = page.index.handle;
+        indexUpload.destinationOffset = result.indexOffset;
         if (result.vertexOffset % sizeof(MeshVertex) != 0)
             throw std::runtime_error("Vulkan Chunk vertex arena is misaligned");
         const VkDeviceSize vertexBase64 = result.vertexOffset / sizeof(MeshVertex);
         if (vertexBase64 > static_cast<VkDeviceSize>(
                 std::numeric_limits<int32_t>::max()))
             throw std::overflow_error("Vulkan Chunk vertex base exceeds int32_t");
-        std::memcpy(indices.bytes.data(), mesh.indices.data(),
-                    indices.bytes.size());
-        pendingBufferUploads.push_back(std::move(indices));
+        layout.encode(indices, indexUpload.bytes);
+        pendingBufferUploads.push_back(std::move(indexUpload));
     } catch (...) {
         destroyGpuMesh(result);
         throw;
     }
-    result.indexCount = static_cast<uint32_t>(mesh.indices.size());
     result.layout = MeshVertexLayout::Chunk;
     return result;
 }

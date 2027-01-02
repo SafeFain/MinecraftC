@@ -82,7 +82,7 @@ void VulkanRenderer::Impl::recordShadowPass(VkCommandBuffer command) {
                 const VkBuffer vertex=arena?chunkArenaPages[mesh.arenaPage].vertex.handle:mesh.vertex.handle;
                 const VkBuffer index=arena?chunkArenaPages[mesh.arenaPage].index.handle:mesh.index.handle;
                 vkCmdBindVertexBuffers(command,0,1,&vertex,&zero);
-                vkCmdBindIndexBuffer(command,index,0,VK_INDEX_TYPE_UINT32);
+                vkCmdBindIndexBuffer(command,index,0,mesh.indexType);
                 ShadowConstants constants;
                 constants.lightMvp=shadowCascades.lightViewProjection[cascade]*submission.model;
                 constants.atlasParams.x=static_cast<float>(submittedShadowAtlasTiles);
@@ -90,13 +90,18 @@ void VulkanRenderer::Impl::recordShadowPass(VkCommandBuffer command) {
                 vkCmdPushConstants(command,shadow.shadowPipelineLayout,
                     VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,
                     0,sizeof(constants),&constants);
-                uint32_t first=static_cast<uint32_t>(submission.mesh->shadowCasterIndexOffset);
-                if(arena)first+=static_cast<uint32_t>(mesh.indexOffset/sizeof(uint32_t));
+                const uint32_t first = arena ? mesh.firstIndex() + mesh.shadowFirst :
+                    static_cast<uint32_t>(submission.mesh->shadowCasterIndexOffset);
                 const int32_t vertexBase=arena?static_cast<int32_t>(
                     mesh.vertexOffset/sizeof(MeshVertex)):0;
-                vkCmdDrawIndexed(command,static_cast<uint32_t>(submission.mesh->shadowCasterIndexCount),
-                                 1,first,vertexBase,0);
-                ++performance.drawCalls;
+                const auto& sections = mesh.shadowFirst == 0
+                    ? mesh.opaqueSections : mesh.shadowSections;
+                sections.draw(constants.lightMvp,
+                    static_cast<uint32_t>(submission.mesh->shadowCasterIndexCount), 0.01f,
+                    [&](uint32_t start, uint32_t count) {
+                        vkCmdDrawIndexed(command, count, 1, first + start, vertexBase, 0);
+                        ++performance.drawCalls;
+                    });
             }
         }
         if(pluginBackend&&Plugins::runtimeFault().empty())pluginBackend->record(command,shadow.shadowRenderPass,VK_SAMPLE_COUNT_1_BIT,MC_RENDER_SHADOWS,0,true);
@@ -253,6 +258,7 @@ void VulkanRenderer::Impl::recordScenePass(VkCommandBuffer command, uint32_t ima
     VkDescriptorSet boundChunkSet = VK_NULL_HANDLE;
     VkBuffer boundVertexBuffer = VK_NULL_HANDLE;
     VkBuffer boundIndexBuffer = VK_NULL_HANDLE;
+    VkIndexType boundIndexType = VK_INDEX_TYPE_UINT32;
     const auto drawBasicSubmissions = [&](const std::vector<DrawCommand>& draws, bool viewModel=false) {
     for (const DrawCommand& draw : draws) {
         const auto meshIt = meshes.find(draw.mesh.value);
@@ -291,9 +297,10 @@ void VulkanRenderer::Impl::recordScenePass(VkCommandBuffer command, uint32_t ima
             boundVertexBuffer = vertexBuffer;
             ++performance.vertexBufferBinds;
         }
-        if (boundIndexBuffer != indexBuffer) {
-            vkCmdBindIndexBuffer(command, indexBuffer, 0, VK_INDEX_TYPE_UINT32);
+        if (boundIndexBuffer != indexBuffer || boundIndexType != mesh.indexType) {
+            vkCmdBindIndexBuffer(command, indexBuffer, 0, mesh.indexType);
             boundIndexBuffer = indexBuffer;
+            boundIndexType = mesh.indexType;
             ++performance.vertexBufferBinds;
         }
         if (boundMaterialSet != material.descriptorSet) {
@@ -331,15 +338,23 @@ void VulkanRenderer::Impl::recordScenePass(VkCommandBuffer command, uint32_t ima
         vkCmdPushConstants(command, swapchain.pipelineLayout,
             VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
             0, sizeof(constants), &constants);
-        const uint32_t firstIndex = arenaMesh
-            ? static_cast<uint32_t>(mesh.indexOffset / sizeof(uint32_t)) +
-                draw.firstIndex
-            : draw.firstIndex;
+        const uint32_t firstIndex = mesh.firstIndex() + draw.firstIndex;
         const int32_t vertexBase = arenaMesh
             ? static_cast<int32_t>(mesh.vertexOffset / sizeof(MeshVertex))
             : 0;
-        vkCmdDrawIndexed(command, count, 1, firstIndex, vertexBase, 0);
-        ++performance.drawCalls;
+        const auto issue = [&](uint32_t start, uint32_t length) {
+            vkCmdDrawIndexed(command, length, 1, firstIndex + start, vertexBase, 0);
+            ++performance.drawCalls;
+        };
+        if (arenaMesh && !draw.lod && !viewModel && draw.firstIndex == 0 &&
+            material.desc.pipeline == MaterialPipeline::ChunkOpaqueCutout) {
+            // Bound the maximum horizontal plant displacement from chunk.vert.
+            const float wind = (0.026f + 0.048f * std::abs(submittedChunkEnvironment.weatherParams.y)) *
+                (1.0f + 0.65f * std::abs(submittedChunkEnvironment.visualParams.x));
+            mesh.opaqueSections.draw(constants.modelViewProjection, count, wind + 0.01f, issue);
+        } else {
+            issue(0, count);
+        }
     }
     };
     if(!pluginReplaces(MC_RENDER_TERRAIN))drawBasicSubmissions(submittedLodDraws);

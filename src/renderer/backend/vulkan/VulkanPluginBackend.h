@@ -12,6 +12,7 @@
 namespace vkp {
 struct PluginSceneSubmission {
     VkBuffer vertex=VK_NULL_HANDLE,index=VK_NULL_HANDLE;
+    VkIndexType indexType=VK_INDEX_TYPE_UINT32;
     VkDeviceSize vertexOffset=0;
     uint32_t first=0,count=0,stride=20,uvOffset=12;
     int32_t base=0;

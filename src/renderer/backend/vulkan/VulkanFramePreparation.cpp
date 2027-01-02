@@ -389,7 +389,11 @@ void VulkanRenderer::Impl::preparePlugins(uint32_t imageIndex) {
             const auto it=meshes.find(draw.mesh.value);if(it==meshes.end())return;
             const auto& mesh=it->second;const bool arena=mesh.arenaPage!=std::numeric_limits<uint32_t>::max();
             vkp::PluginSceneSubmission p;p.vertex=arena?chunkArenaPages[mesh.arenaPage].vertex.handle:mesh.vertex.handle;p.index=arena?chunkArenaPages[mesh.arenaPage].index.handle:mesh.index.handle;
-            p.count=draw.indexCount?draw.indexCount:mesh.indexCount;p.first=draw.firstIndex+(arena?static_cast<uint32_t>(mesh.indexOffset/4):0);p.base=arena?static_cast<int32_t>(mesh.vertexOffset/sizeof(MeshVertex)):0;
+            p.indexType = mesh.indexType;
+            p.count = draw.indexCount ? draw.indexCount : mesh.indexCount;
+            p.first = mesh.firstIndex() + (draw.extensionStage == MC_RENDER_SHADOWS && arena
+                ? mesh.shadowFirst : draw.firstIndex);
+            p.base=arena?static_cast<int32_t>(mesh.vertexOffset/sizeof(MeshVertex)):0;
             p.stride=mesh.layout==MeshVertexLayout::Chunk?sizeof(MeshVertex):sizeof(BasicMeshVertex);p.uvOffset=mesh.layout==MeshVertexLayout::Chunk?28:12;
             p.transform=(draw.useCustomViewProjection?draw.viewProjection:submittedFrame.projection*submittedFrame.view)*draw.model;p.tint=draw.tint;p.lod=draw.lod;
             const auto material=materials.find(draw.material.value);const auto stage=material!=materials.end()&&material->second.desc.pipeline==MaterialPipeline::ChunkTranslucent?static_cast<uint32_t>(MC_RENDER_TRANSLUCENT):draw.extensionStage;
