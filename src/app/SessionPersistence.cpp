@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <exception>
 #include <limits>
+#include <utility>
 
 SessionPersistence::SessionPersistence() = default;
 SessionPersistence::~SessionPersistence() = default;
@@ -47,7 +48,7 @@ bool SessionPersistence::canCheckpoint() const {
 
 void SessionPersistence::detach(DimensionManager& dimensions, Player& player) {
     // A transfer journal owns recovery. A faulted plugin session must not save.
-    if (pending() && !canCheckpoint()) checkpoints = {};
+    if (pending() && !canCheckpoint()) checkpoints.discard();
     else checkpoints.reset();
     dimensions.detach(player, worldMetadata);
     saveStore.reset();
@@ -238,13 +239,18 @@ void SessionPersistence::capture(const Snapshot& snapshot, const Occupants& occu
                                  ThreadPool& workers, GuestRegistry& guests) {
     if (!canCheckpoint()) return;
     const auto tick = snapshot.dimensions.at(snapshot.dimension).ticks;
-    checkpoints.start(captureSimulationCheckpoint(directory(), tick, [&] {
+    bool background = false;
+    auto writer = captureSimulationCheckpoint(directory(), tick, [&] {
         flushDimensions(snapshot.dimensions, occupants);
         collect(snapshot);
         writeMetadata();
     }, [&](size_t count, const auto& encode) {
+        // Keep tiny snapshots incremental. Larger batches can otherwise be
+        // forced through a single frame by a conflicting chunk eviction.
+        background = count > 8;
         ParallelRead::run(&workers, count, 2, encode);
-    }));
+    });
+    checkpoints.start(std::move(writer), background);
     if (Plugins::runtimeFault().empty())
         for (auto [peer, guest] : guests.ordered())
             guests.save(guest, snapshot.dimensions.at(guest.profile.dimension), worldMetadata.worldSpawn);

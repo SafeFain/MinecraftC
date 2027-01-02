@@ -17,10 +17,12 @@
 
 #include <array>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <system_error>
 #include <type_traits>
@@ -300,6 +302,9 @@ std::vector<uint16_t> decodeChunkRle(const Bytes& encoded, size_t expectedSize) 
 // caches and independent piston journals keep their own publication rules.
 bool capturePartition(const std::filesystem::path& path,const Bytes& body, const Plugins::ContentState& registry);
 void recoverCheckpoint(const std::filesystem::path& root);
+// Metadata inspection can initiate recovery too. Only one caller may own
+// the commit marker from its creation through the last partition rename.
+std::mutex publicationMutex;
 struct Envelope { Bytes header; uint64_t hash=0; };
 Envelope encodeEnvelope(const Bytes& payload) {
     if(payload.size()>MAX_PAYLOAD)throw std::runtime_error("Save payload exceeds limit");
@@ -807,12 +812,14 @@ void SaveStore::saveMetadata(const WorldMetadata& metadata) const {
 }
 
 WorldMetadata SaveStore::loadMetadata(bool inspection) const {
+    std::unique_lock publication(publicationMutex);
     CheckedBytes checked = readChecked(m_worldDirectory / "level.bin");
     // The existing header must be v27 before attempting any recovery.
     if (std::filesystem::exists(m_worldDirectory/".tick-commit")) {
         recoverCheckpoint(m_worldDirectory);
         checked=readChecked(m_worldDirectory/"level.bin");
     }
+    publication.unlock();
     const bool recovery=m_policy==SaveReadPolicy::RecoverPlugins;
     Reader reader(std::move(checked.payload), checked.version, inspection, recovery, m_issues, m_content.state());
     WorldMetadata metadata;
@@ -1455,7 +1462,9 @@ struct Checkpoint {
     std::vector<Envelope> envelopes;
     size_t ordinal=0;
     Bytes manifest;
-    bool published=false,done=false;
+    std::mutex cursorMutex;
+    bool published=false;
+    std::atomic<bool> done{false};
     bool step();
 };
 thread_local Checkpoint* capturing=nullptr;
@@ -1481,7 +1490,8 @@ bool capturePartition(const std::filesystem::path& path,const Bytes& body, const
         auto pending=weak.lock();
         if(!pending || pending->done)continue;
         const auto relative=path.lexically_relative(pending->root);
-        if(pending->files.count(relative))while(!pending->step()){}
+        // Keys are frozen at capture. Only the mapped buffers are released.
+        if(std::as_const(pending->files).contains(relative))while(!pending->step()){}
     }
     return false;
 }
@@ -1539,6 +1549,8 @@ void recoverCheckpoint(const std::filesystem::path& root) {
 }
 
 bool Checkpoint::step() {
+    // A direct write may drain this same cursor alongside the autosave job.
+    std::lock_guard lock(cursorMutex);
     if(done)return true;
     if(!published) {
         if(cursor!=files.end()) {
@@ -1554,6 +1566,9 @@ bool Checkpoint::step() {
             ++cursor;
             return false;
         }
+    }
+    std::lock_guard publication(publicationMutex);
+    if(!published) {
         writeEnvelope(root/".tick-commit",manifest);
         published=true;
     }
@@ -1620,6 +1635,7 @@ std::function<bool()> captureSimulationCheckpoint(const std::filesystem::path& r
         if(auto previous=weak.lock();previous && previous->root==root)while(!previous->step()){}
     std::erase_if(outstanding,[](const auto& weak){auto p=weak.lock();return !p || p->done;});
     if(std::filesystem::exists(root/"level.bin")) {
+        std::lock_guard publication(publicationMutex);
         (void)readChecked(root/"level.bin");
         recoverCheckpoint(root);
     }

@@ -186,7 +186,11 @@ latest window ID and inventory revision. Trades retain the quoted offer revision
 3. **Publish.** The checkpoint copies the cursor, nine crafting slots and two
    workstation inputs. Later window changes cannot alter the captured data.
    The detached writer stages one partition per step and retains its cursor
-   on failure. Guest profiles are saved separately through the registry.
+   on failure. For autosaves with more than eight partitions, the first
+   advance starts one background job to stage, verify and publish the batch.
+   Later frames poll for completion. A direct write to a captured partition
+   drains the older snapshot first so a late rename cannot undo an eviction.
+   Guest profiles are saved separately through the registry.
    `saveNow` drains the writer before returning on success.
 
 See [persistence and recovery](runtime.md#edits-workers-and-persistence) for

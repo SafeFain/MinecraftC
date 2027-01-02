@@ -464,7 +464,7 @@ minecraftc_add_engine_library(minecraftc_session_ticks
     src/app/HostTickScheduler.h
     src/app/LocalTickInput.cpp
     src/app/LocalTickInput.h)
-target_link_libraries(minecraftc_session_ticks PUBLIC minecraftc_core glm::glm)
+target_link_libraries(minecraftc_session_ticks PUBLIC minecraftc_core glm::glm PRIVATE Threads::Threads)
 
 minecraftc_add_engine_library(minecraftc_session_lan
     src/app/HostEventQueue.cpp
