@@ -64,8 +64,12 @@ public:
 
     template<class Visit>
     bool retire(Key key, uint64_t fluidTick, Visit visit) {
+        // updateWindow already marked parked timers dirty. Only newly paused
+        // events change that snapshot, even if an autosave has since flushed it.
+        auto events = queue.pauseChunk(key.first, key.second, fluidTick);
+        if (events.empty()) return false;
         auto& bucket = paused[key];
-        for (auto e : queue.pauseChunk(key.first, key.second, fluidTick)) {
+        for (auto e : events) {
             visit(e);
             if (waitingFor({e.position, e.kind})) {
                 forget({e.position, e.kind});
@@ -73,9 +77,7 @@ public:
             }
             bucket.push_back(e);
         }
-        if (!bucket.empty()) return true;
-        paused.erase(key);
-        return false;
+        return true;
     }
 
     template<class Notify, class Leave>

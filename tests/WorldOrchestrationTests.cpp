@@ -9,6 +9,7 @@
 // regression net for the World.cpp component split.
 
 #include "world/WorldRuntime.h"
+#include "world/BlockTimeline.h"
 #include "Config.h"
 #include "game/SaveStore.h"
 #include "renderer/ChunkMeshDevice.h"
@@ -49,13 +50,17 @@ class StubRenderer final : public IChunkMeshDevice {
 public:
     int uploadCount = 0;
     int releaseCount = 0;
+    bool slowRelease = false;
     size_t lastUploadBytes = 0;
 
     void uploadChunkMesh(ChunkMesh& mesh) override {
         ++uploadCount;
         lastUploadBytes = mesh.uploadBytes();
     }
-    void releaseChunkMesh(ChunkMesh&) override { ++releaseCount; }
+    void releaseChunkMesh(ChunkMesh&) override {
+        if (slowRelease) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        ++releaseCount;
+    }
 };
 
 // Worker tasks hold raw World pointers; drain them before the World goes out
@@ -437,6 +442,41 @@ void testWarmChunkBacktrack() {
     }
     std::filesystem::remove_all(root);
     Config::RENDER_DISTANCE = oldRenderDistance;
+}
+
+void testRetirementSlice() {
+    StubRenderer renderer;
+    WorldRuntime world;
+    world.streaming.setRenderDistance(1);
+    world.streaming.update({0.5, 64.0, 0.5}, 0, glm::dvec3(0), 0);
+    for (const auto* chunk : world.getActiveChunks())
+        WorldRuntimeFixture::chunk(world, chunk->cx, chunk->cz)->generated = true;
+    world.presentation.buildMeshesSync(&renderer, 5);
+    require(renderer.uploadCount == 5, "retirement slice needs five resident meshes");
+    renderer.slowRelease = true;
+    for (int frame = 1; frame <= 5; ++frame) {
+        world.streaming.update({160.5, 64.0, 0.5}, 0, glm::dvec3(0), 0);
+        require(renderer.releaseCount == frame, "slow retirement must yield and resume next frame");
+        require(world.streaming.streamingTargetReady() == (frame == 5),
+                "pending retirement must keep the cleanup gate closed");
+    }
+}
+
+void testParkedTimerRetirement() {
+    BlockTimeline timeline;
+    const auto key = std::pair{-1, 0};
+    const auto visit = [](const auto&) {};
+    timeline.events().scheduleAt({-1, 64, 0}, Redstone::EventKind::Water, 27);
+    timeline.setLimited(true);
+    int dirty = 0;
+    timeline.updateWindow(20, [&](auto) { ++dirty; });
+    require(dirty == 1 && !timeline.retire(key, 24, visit),
+            "already parked timers should not trigger a second save");
+    require(timeline.parked(key) && timeline.parked(key)->at(0).due == 7,
+            "retirement changed the parked delay");
+    timeline.touch(key, 30);
+    require(timeline.retire(key, 32, visit) && timeline.parked(key)->at(0).due == 5,
+            "a resumed timer must be saved again on retirement");
 }
 
 void testBudgetedWarmChunkRetirement() {
@@ -1482,6 +1522,8 @@ int main(int argc,char** argv) try {
     testAsyncGeneratedCacheRoundTrip();
     testWarmChunkBacktrack();
     testBudgetedWarmChunkRetirement();
+    testRetirementSlice();
+    testParkedTimerRetirement();
     testBenchmarkGenerationHandoff();
     testStreamingBenchmark();
     testGenerationHandoff();
