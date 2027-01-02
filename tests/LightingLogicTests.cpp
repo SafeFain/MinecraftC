@@ -1,6 +1,7 @@
 #include "world/WorldLighting.h"
 #include "world/ChunkStore.h"
 #include "world/Chunk.h"
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <vector>
@@ -15,8 +16,54 @@ Chunk* tunnel(ChunkStore& store, int cx) {
     chunk->generated = true;
     return chunk;
 }
+
+// A single source in open air has an exact Manhattan falloff. Keep the
+// attenuating column outside its radius so the two channels can be checked
+// independently at every cell, including the four-way seam and empty chunks.
+void checkOpenSeams(bool skylight, bool late) {
+    ChunkStore store;
+    WorldLighting lighting(store);
+    lighting.setSkyLight(skylight);
+    for (int cz : {-1, 0}) for (int cx : {-1, 0}) {
+        auto* chunk = store.get(cx, cz);
+        if (cx == -1 && cz == -1) {
+            chunk->setBlock(15, 40, 15, BlockId::TORCH);
+            chunk->setBlock(15, 200, 15, BlockId::WATER);
+            chunk->setBlock(15, 199, 15, BlockId::LEAVES);
+            chunk->setBlock(15, Config::WORLD_MIN_Y, 15, BlockId::STONE);
+        }
+        if (cx == 0 && cz == 0)
+            chunk->setBlock(0, Config::WORLD_MAX_Y - 1, 0, BlockId::LEAVES);
+        chunk->generated = true;
+        if (late) {
+            lighting.markDirty();
+            lighting.rebuild();
+        }
+    }
+    lighting.rebuild();
+    for (int cz : {-1, 0}) for (int cx : {-1, 0}) {
+        std::vector<uint16_t> blocks;
+        std::vector<uint8_t> light;
+        const auto* chunk = store.find(cx, cz);
+        chunk->copyRawState(blocks, light);
+        for (int i = 0; i < Config::CHUNK_VOLUME; ++i) {
+            int x, y, z;
+            decodeChunkIndex(i, x, z, y);
+            x += chunk->worldX();
+            z += chunk->worldZ();
+            int sky = 15;
+            if (x == 0 && z == 0) sky = 14;
+            if (x == -1 && z == -1 && y <= 200)
+                sky = y == Config::WORLD_MIN_Y ? 0 : y == 200 ? 13 : 14;
+            const int block = std::max(0, 14 - std::abs(x + 1) - std::abs(z + 1) - std::abs(y - 40));
+            require(light[i] == ((skylight ? sky << 4 : 0) | block),
+                    "packed light differs from expected sky or torch falloff across open seams");
+        }
+    }
+}
 }
 int main() {
+    for (bool sky : {false, true}) for (bool late : {false, true}) checkOpenSeams(sky, late);
     ChunkStore store;
     auto* left = tunnel(store, -1);
     WorldLighting lighting(store);
